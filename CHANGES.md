@@ -5,6 +5,12 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ## Unreleased
 
 ### What's new
+
+### Fixed
+
+## 0.43.0
+
+### What's new
 - A review kebbie stopped sending back says on its row how many rounds it took and what is left.
 - kebbie review --last, or v then l, checks only a stopped review's earlier findings, and a pass lets the task through.
 - p on a review kebbie stopped sending back asks to push it without a reviewer's pass.
