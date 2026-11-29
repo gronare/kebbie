@@ -18,6 +18,8 @@ A probe is a throwaway run that tests your change from outside: a scratch repo, 
 - Its package locations in that temp directory: `GEM_HOME` and `BUNDLE_PATH` for Ruby, `NPM_CONFIG_PREFIX` for Node, a virtualenv for Python.
 - `HERDR_BIN_PATH=false` and `HERDR_SOCKET_PATH=<temp>/herdr.sock`, so kebbie inside the probe reaches no real herdr: no Space, no pane and no message lands with the user, the lead or another task.
 
+A probe task is a worktree `wt1.<repo>` on a branch of a scratch repo in that temp directory, with an origin cloned from the repo: kebbie run there acts on the probe task, and in the probe's state you write its subtasks, order and stages as your own.
+
 When the probe ends, the user's machine-wide state is exactly as it was before it ran.
 
 ## Your peers

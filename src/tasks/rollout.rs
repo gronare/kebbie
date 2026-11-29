@@ -225,7 +225,7 @@ pub fn command(cwd: &Path, words: &[String], as_json: bool) -> Result<String> {
     let upstream = default_branch(&repo)?;
     let task = Task { path: &slot.path, upstream: &upstream, address: &address };
     let state = state_dir()?;
-    let caller = crate::permit::caller();
+    let caller = crate::permit::caller_for(&state, &address);
     let said = match words.first().map(String::as_str) {
         None => None,
         Some("assign") => Some(assign_as(&caller, &state, &task, words.get(1).map(String::as_str).unwrap_or_default(), &words[2.min(words.len())..])?),

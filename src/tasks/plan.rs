@@ -696,7 +696,7 @@ pub fn subtasks(cwd: &Path, words: &[String], asked: &Asked) -> Result<String> {
     let mut working = working_now(&state, &address);
     let mut said = None;
     if !words.is_empty() {
-        let caller = crate::permit::caller();
+        let caller = crate::permit::caller_for(&state, &address);
         let word = |at: usize| words.get(at).map(String::as_str);
         said = match (word(0), words.len()) {
             (Some("done"), 1 | 2) => Some(done_as(&caller, &state, &task, word(1), true)?),

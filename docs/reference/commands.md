@@ -539,7 +539,7 @@ The task's work as titled subtasks, in the order they go out. A subtask is a sli
 - In a task's worktree, every word is a subtask's title. Elsewhere, the first word names the task.
 - Each subtask gets a short id from the first two words of its title that carry meaning: `Add the model` is `add-model`. Subtasks an older kebbie recorded as steps keep their step number as id.
 - Put `--` before the titles when one starts with `-`: `kebbie subtasks -- "-v prints the version"`. Without it, kebbie refuses a word it would read as an option, so no title is dropped.
-- With titles, it writes the list, then shows it. A task's agent runs it before its first line of code; you or the lead may run it too, but a task writes only its own subtasks.
+- With titles, it writes the list, then shows it. A task's agent runs it before its first line of code; you or the lead may run it too, but a task writes only its own subtasks. In a probe's state (`KEBBIE_STATE_DIR` naming a state that did not start the task), a task drives a probe task's subtasks, order and stages, never those of a task its own state runs.
 - Listing again keeps each subtask's id and commits under the same title. A changed title at the position of a subtask that holds commits renames it, the pushed ones stay first, and one left out that still holds commits stays, marked `(not in the list)`.
 - Without titles, it shows the subtasks, then the pushable run.
 
@@ -595,7 +595,7 @@ A move runs in the task's worktree, as a replay of its branch from the first com
 - The commit shows `moved from <place>: <why>` in `kebbie order`, the push window and on the phone, until it is pushed.
 - When a commit does not apply in the new order, the branch is left exactly as it was, and kebbie names the commit and the files it conflicts on.
 - It is refused while a push of the task waits in line, since that push's commits stay as they are until it goes out, while the worktree has uncommitted changes to tracked files, and while a rebase runs there.
-- The task runs it for its own commits, the lead and you for any task's.
+- The task runs it for its own commits, the lead and you for any task's; in a probe's state a task runs it for a probe task too, as for kebbie subtasks.
 
 | Option | What it does |
 | --- | --- |

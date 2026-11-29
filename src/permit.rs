@@ -351,6 +351,52 @@ pub fn caller() -> Caller {
     confined_as(found, crate::sandbox::confined)
 }
 
+// The caller of a command that writes a task's plan: in a probe's state, one that did not start the task, a task stands in for a probe task its own state does not run; everywhere else it is caller().
+pub fn caller_for(state: &Path, address: &str) -> Caller {
+    stand_in(caller(), home_roles(task_roles(), |name| std::env::var(name).ok()).as_deref(), state, address)
+}
+
+// A Codex's arguments name no roles folder, so its home is the state kebbie keeps without KEBBIE_STATE_DIR; stand_in still asks the task's own role there.
+pub fn home_roles(chain: Option<PathBuf>, var: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    chain.or_else(|| crate::lead::state_path(|name| if name == crate::lead::STATE_DIR_VAR { None } else { var(name) }).ok().map(|state| state.join("roles")))
+}
+
+pub fn stand_in(found: Caller, home: Option<&Path>, state: &Path, address: &str) -> Caller {
+    match found {
+        Caller::Task(own) if own != address && home.is_some_and(|home| probes(home, &own, state, address)) => Caller::Task(address.to_string()),
+        other => other,
+    }
+}
+
+// home is the roles folder that started the task, proven by the task's own role in it; a target with a role there is a real task, never a probe.
+fn probes(home: &Path, own: &str, state: &Path, address: &str) -> bool {
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let has_role = |name: &str| ["md", "settings.json"].iter().any(|kind| home.join(format!("{name}.{kind}")).is_file());
+    has_role(own) && !has_role(address) && real(home) != real(&state.join("roles"))
+}
+
+// The roles folder of the nearest task's Claude above the caller, read from the file its settings or role came in; none for a Codex or a chain with no task.
+pub fn task_roles_in(processes: &[(u32, u32, String)], pid: u32) -> Option<PathBuf> {
+    let mut current = pid;
+    for _ in 0..64 {
+        let (_, parent, args) = processes.iter().find(|(id, _, _)| *id == current)?;
+        if current != pid && matches!(role_of(args), Some(Caller::Task(_))) {
+            let words: Vec<&str> = args.split_whitespace().collect();
+            let file = ["--settings", "--append-system-prompt-file"].iter().find_map(|flag| words.iter().position(|word| word == flag).and_then(|index| words.get(index + 1)).filter(|word| !word.starts_with('{')))?;
+            return Path::new(file).parent().map(Path::to_path_buf);
+        }
+        if *parent <= 1 || *parent == current {
+            return None;
+        }
+        current = *parent;
+    }
+    None
+}
+
+fn task_roles() -> Option<PathBuf> {
+    crate::sh::run(PS, &["-A", "-o", "pid=,ppid=,args="], None).ok().and_then(|table| task_roles_in(&processes(&table), std::process::id()))
+}
+
 // A sandboxed task can start a chain that reads as the user or the lead, never one that writes kebbie's state.
 pub fn confined_as(found: Caller, sandboxed: impl FnOnce() -> bool) -> Caller {
     match found {
@@ -425,6 +471,40 @@ pub fn describe(caller: &Caller) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_task_stands_in_for_a_probe_task_only_in_a_probes_state_and_never_for_a_real_task() {
+        let root = std::env::temp_dir().join(format!("kebbie-probe-roles-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (home, probe) = (root.join("state"), root.join("probe/kebbie"));
+        fs::create_dir_all(home.join("roles")).unwrap();
+        fs::create_dir_all(&probe).unwrap();
+        for file in ["billing@app.settings.json", "billing@app.md", "search@app.md"] {
+            fs::write(home.join("roles").join(file), "").unwrap();
+        }
+        let table = processes(&format!("  1 0 launchd\n 50 1 claude --settings {}/roles/billing@app.settings.json --append-system-prompt-file x\n 60 50 bash -c kebbie\n 70 60 kebbie subtasks probe A B\n", home.display()));
+        let roles = task_roles_in(&table, 70);
+        assert_eq!(roles.as_deref(), Some(home.join("roles").as_path()), "the roles folder comes from the task's settings file");
+        let task = || Caller::Task("billing@app".to_string());
+        assert_eq!(stand_in(task(), roles.as_deref(), &probe, "probe@repo"), Caller::Task("probe@repo".to_string()), "in a probe's state the task drives the probe task");
+        assert_eq!(stand_in(task(), roles.as_deref(), &home, "probe@repo"), task(), "in the state that started it the task stays itself, so writes_to still refuses another task's plan");
+        assert_eq!(stand_in(task(), roles.as_deref(), &probe, "search@app"), task(), "a task its own state runs is never a probe, whatever state is named");
+        assert_eq!(stand_in(task(), Some(&root), &probe, "probe@repo"), task(), "a roles folder without the task's own role proves nothing");
+        assert_eq!(stand_in(task(), None, &probe, "probe@repo"), task(), "nor does a chain kebbie cannot read");
+        assert_eq!(stand_in(Caller::Agent, roles.as_deref(), &probe, "probe@repo"), Caller::Agent, "only a task stands in");
+        assert_eq!(task_roles_in(&processes(" 1 0 launchd\n 50 1 codex\n 70 50 kebbie subtasks\n"), 70), None, "a Codex names no roles folder");
+        let var = |name: &str| match name { "XDG_STATE_HOME" => Some(root.display().to_string()), "KEBBIE_STATE_DIR" => Some(probe.display().to_string()), _ => None };
+        assert_eq!(home_roles(None, var), Some(root.join("kebbie/roles")), "so its home is the state kebbie keeps without KEBBIE_STATE_DIR");
+        assert_eq!(home_roles(roles.clone(), var), roles, "a Claude's settings file wins");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn every_command_that_writes_a_tasks_plan_reads_its_caller_for_that_state_and_task() {
+        for (name, source) in [("plan.rs", include_str!("tasks/plan.rs")), ("order.rs", include_str!("tasks/order.rs")), ("rollout.rs", include_str!("tasks/rollout.rs"))] {
+            assert!(source.contains("crate::permit::caller_for(&state, &address)") && !source.contains("crate::permit::caller()"), "{name} lets a task drive a probe task in a probe's state");
+        }
+    }
 
     #[test]
     fn a_task_permission_wins_over_the_repo_and_both_go_when_switched_off() {

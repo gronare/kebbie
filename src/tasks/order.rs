@@ -43,7 +43,7 @@ pub fn command(cwd: &Path, words: &[String], asked: &Asked) -> Result<String> {
     let upstream = default_branch(&repo)?;
     let task = Task { path: &slot.path, upstream: &upstream, address: &address };
     let state = state_dir()?;
-    let caller = crate::permit::caller();
+    let caller = crate::permit::caller_for(&state, &address);
     let reason = || asked.because.map(one_line).filter(|reason| !reason.is_empty()).ok_or_else(|| format!("kebbie order {} needs --because \"<why>\": {USAGE}", words[0]));
     let said = match words.first().map(String::as_str) {
         None => None,
