@@ -797,19 +797,37 @@ fn a_session_with_an_inbox_gets_the_message_there_past_a_draft_and_mid_turn_and_
 }
 
 #[test]
+fn a_task_at_its_own_permission_prompt_gets_the_leads_message_through_its_live_inbox_and_nothing_is_typed_into_the_prompt() {
+    let dir = state("inbox-blocked");
+    let blocked = session(Some("w1:p1"), Some("blocked"));
+    let mut never_typed = |_: &str, _: &str, _: &str| -> std::result::Result<Via, crate::typing::Refused> { panic!("nothing is typed into Claude's own prompt") };
+    let said = send_reaching_in(&dir, LEAD_LABEL, &[&blocked], "stop retrying the rm", std::slice::from_ref(&blocked), None, None, &mut never_typed, &s1).unwrap();
+    assert_eq!(said, ["billing@web is waiting for an answer; held, and delivered when it is free."], "without a live inbox it waits");
+    let reader = listen(&dir, "billing@web");
+    assert_eq!(flush_typing_in(&dir, std::slice::from_ref(&blocked), &mut never_typed, &|_, _| false, &|_, _| true, &s1).unwrap().0, 1, "a held message goes once the inbox is live, though the prompt is still open");
+    assert_eq!(reader.join().unwrap(), crate::inbox::frame("[from lead] stop retrying the rm", Some("tok")));
+    let reader = listen(&dir, "billing@web");
+    let said = send_reaching_in(&dir, LEAD_LABEL, &[&blocked], "use git rm instead", std::slice::from_ref(&blocked), None, None, &mut never_typed, &s1).unwrap();
+    assert_eq!(said, ["Told billing@web."], "Claude Code hands it over when the prompt closes, before the next tool call");
+    assert_eq!(reader.join().unwrap(), crate::inbox::frame("[from lead] use git rm instead", Some("tok")));
+    assert!(!load_in(&dir).iter().any(|message| message.held) && fs::read_to_string(log_in(&dir)).unwrap().matches("\"via\":\"inbox\"").count() == 2);
+    assert!(crate::typing::watching_part_in(&dir, "billing@web", "[from lead] use git rm instead"), "the transcript is checked for it, as for any inbox delivery");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn while_the_user_is_away_a_held_rules_check_goes_to_a_working_lead_whose_inbox_is_live_and_waits_its_turn_otherwise() {
     let dir = state("inbox-busy");
     crate::permit::set_away_in(&dir, true, 1).unwrap();
     let lead = Session { address: LEAD_LABEL.to_string(), task: None, pane: Some("w0:p1".to_string()), status: Some("working".to_string()), agent: Some(crate::agent::Agent::Claude), asks: None };
     write_log(&dir, &[json!({ "id": "r1", "at": 1, "from": "kebbie", "to": LEAD_LABEL, "text": "billing@web is ready at a1b2c3d: check it", "state": "held", "kind": RULES_KIND })]);
-    let live = |session: &Session| crate::inbox::live_in(&dir, session.pane.as_deref().unwrap(), &session.address, &s1);
     crate::inbox::record_in(&dir, LEAD_LABEL, Some(&crate::inbox::tests::short_socket().to_string_lossy()), None, Some("s-1")).unwrap();
     let mut typed = |_: &str, _: &str, _: &str| -> std::result::Result<Via, crate::typing::Refused> { panic!("nothing is typed mid-turn") };
-    assert_eq!(flush_typing_in(&dir, std::slice::from_ref(&lead), &mut typed, &|_, _| false, &|_, _| true, &live).unwrap().0, 0, "a recorded inbox nobody listens on is no reason to go mid-turn");
+    assert_eq!(flush_typing_in(&dir, std::slice::from_ref(&lead), &mut typed, &|_, _| false, &|_, _| true, &s1).unwrap().0, 0, "a recorded inbox nobody listens on is no reason to go mid-turn");
     assert_eq!(load_in(&dir)[0].why.as_deref(), Some(BUSY_HOLD));
     let reader = listen(&dir, LEAD_LABEL);
     let mut type_into = |pane: &str, text: &str, address: &str| crate::inbox::prompt_in(&dir, pane, text, address, &s1, &mut |_, _, _| panic!("the inbox takes it"));
-    assert_eq!(flush_typing_in(&dir, std::slice::from_ref(&lead), &mut type_into, &|_, _| false, &|_, _| true, &live).unwrap().0, 1);
+    assert_eq!(flush_typing_in(&dir, std::slice::from_ref(&lead), &mut type_into, &|_, _| false, &|_, _| true, &s1).unwrap().0, 1);
     assert!(reader.join().unwrap().contains("[from kebbie] billing@web is ready at a1b2c3d"));
     assert!(!load_in(&dir)[0].held);
     fs::remove_dir_all(&dir).unwrap();
@@ -828,10 +846,11 @@ fn a_rules_check_the_inbox_took_but_the_transcript_never_shows_is_held_again() {
     let typed = crate::typing::Typed::from_json_text(&fs::read_to_string(&file).unwrap()).unwrap();
     assert!(typed.inbox && typed.label == LEAD_LABEL && typed.text == format!("[from kebbie] {check}\n  {LEAD_CUE}"), "{}", typed.text);
     let wrapped = json!({ "type": "user", "isMeta": true, "origin": { "kind": "peer" }, "timestamp": "2099-01-01T00:00:00.000Z", "message": { "role": "user", "content": format!("<cross-session-message from=\"kebbie\">[from kebbie] {check}\n  {LEAD_CUE}</cross-session-message>") } }).to_string();
-    assert_eq!(crate::typing::advance_inbox(&typed, Some(&wrapped), typed.at_ms + 1000), crate::typing::Outcome::Taken, "Claude Code records a peer message wrapped in <cross-session-message>; its body counts");
+    assert_eq!(crate::typing::advance_inbox(&typed, Some(&wrapped), typed.at_ms + 1000, false), crate::typing::Outcome::Taken, "Claude Code records a peer message wrapped in <cross-session-message>; its body counts");
     assert!(crate::agent::Agent::Claude.user_messages(&wrapped).is_empty(), "and it is never the user's own words");
-    assert_eq!(crate::typing::advance_inbox(&typed, Some(""), typed.at_ms + 60_000), crate::typing::Outcome::Waiting, "a long tool run is waited out");
-    assert_eq!(crate::typing::advance_inbox(&typed, Some(""), typed.at_ms + 600_000), crate::typing::Outcome::NotDelivered);
+    assert_eq!(crate::typing::advance_inbox(&typed, Some(""), typed.at_ms + 60_000, false), crate::typing::Outcome::Waiting, "a long tool run is waited out");
+    assert_eq!(crate::typing::advance_inbox(&typed, Some(""), typed.at_ms + 600_000, false), crate::typing::Outcome::NotDelivered);
+    assert_eq!(crate::typing::advance_inbox(&typed, Some(""), typed.at_ms + 3_600_000, true), crate::typing::Outcome::Waiting, "a session still at its own prompt keeps the message for when it closes, so it is not sent again into the same queue");
     let again = ask_lead_in(&dir, check, std::slice::from_ref(&lead), &mut |_, _, _| panic!("still watched, not asked twice"), &|_, _| false).unwrap();
     assert!(again.contains("already has this rules check"), "{again}");
     fs::remove_file(&file).unwrap();

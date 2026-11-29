@@ -37,9 +37,9 @@ kebbie sorts what it says to the lead in two:
 
 ## It gets each message as it comes
 
-What asks the lead to act goes to it the moment it is sent, whether the lead is idle, mid-turn or you just wrote to it. It arrives through the lead's inbox: Claude Code queues what comes mid-turn and reads it between tool calls, and your text in the input box stays as it is.
+What asks the lead to act goes to it the moment it is sent, whether the lead is idle, mid-turn, at a prompt of its own or you just wrote to it. It arrives through the lead's inbox: Claude Code queues what comes mid-turn or while its prompt is open and reads it between tool calls, and your text in the input box stays as it is.
 
-Without an inbox, kebbie types the message into the lead's pane, and only when its input box is empty. While your text sits there, the message is held, and goes once the box is empty. Several messages that waited go as one, grouped by task, a prompt on a task's screen first, so the lead handles them in one turn. The message log shows each held one with the reason.
+Without an inbox, kebbie types the message into the lead's pane, and only when its input box is empty and no prompt of Claude's own is open. While your text sits there, the message is held, and goes once the box is empty. Several messages that waited go as one, grouped by task, a prompt on a task's screen first, so the lead handles them in one turn. The message log shows each held one with the reason.
 
 ## It writes at the end of a turn
 

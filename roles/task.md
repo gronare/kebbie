@@ -28,7 +28,7 @@ That was at your start; `{kebbie} peers` prints the list now. A task with the sa
 
 ## Messages
 
-`{kebbie} tell <task|task@repo|lead> "<text>"` sends a message; it arrives in their chat as `[from {address}] <text>`, held while they wait for an answer. `<task>` reaches every half of that task. The user sees every message.
+`{kebbie} tell <task|task@repo|lead> "<text>"` sends a message; it arrives in their chat as `[from {address}] <text>`, held while they wait for the user's answer to a question of theirs. `<task>` reaches every half of that task. The user sees every message.
 
 - Tell the peers it affects when you change something they depend on: what changed, where, and what they need to do. Short and self-contained.
 - Tell the lead when something needs coordinating beyond your peers.

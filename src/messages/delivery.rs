@@ -12,13 +12,28 @@ use crate::sh::Result;
 use crate::status::LEAD_LABEL;
 use super::{HAND_KIND, Lock, Message, NOTICE_KIND, PROMPT_KIND, ROTATE_BYTES, RULES_KIND, USER_LABEL, append_in, by_task, holds, load, load_in, new_id, now};
 
+pub const WAITING: &str = "is waiting for an answer";
+
 // Nothing is ever typed into a question: a session waiting for an answer, or with no Claude, gets the message later.
 pub fn hold_reason(session: &Session) -> Option<&'static str> {
     match (&session.pane, session.status.as_deref()) {
         (None, _) => Some("has no Claude running"),
-        (Some(_), Some("blocked")) => Some("is waiting for an answer"),
+        (Some(_), Some("blocked")) => Some(WAITING),
         _ => None,
     }
+}
+
+fn blocked(session: &Session) -> bool {
+    session.pane.is_some() && session.status.as_deref() == Some("blocked")
+}
+
+// A session at a prompt of its Claude's own is reached through its live inbox, which Claude Code hands over once the prompt closes; without one it waits.
+fn reach_hold(dir: &Path, session: &Session, session_of: SessionOf) -> Option<&'static str> {
+    hold_reason(session).filter(|_| !(blocked(session) && live(dir, session, session_of)))
+}
+
+fn live(dir: &Path, session: &Session, session_of: SessionOf) -> bool {
+    session.pane.as_deref().is_some_and(|pane| crate::inbox::live_in(dir, pane, &session.address, session_of))
 }
 
 // Every line after the header is indented, so no text a session sends can start a line with [from you].
@@ -76,16 +91,22 @@ pub(super) fn kebbies_own<'a>(dir: &Path, address: &str, why: &'a str) -> &'a st
 
 pub(super) type TypeInto<'a> = &'a mut dyn FnMut(&str, &str, &str) -> std::result::Result<Via, crate::typing::Refused>;
 
-fn deliver(session: &Session, text: &str, type_into: TypeInto) -> std::result::Result<Via, &'static str> {
-    if let Some(reason) = hold_reason(session) {
+fn deliver(dir: &Path, session: &Session, text: &str, type_into: TypeInto, session_of: SessionOf) -> std::result::Result<Via, &'static str> {
+    if let Some(reason) = reach_hold(dir, session, session_of) {
         return Err(reason);
     }
     let pane = session.pane.as_deref().unwrap_or_default();
+    if blocked(session) {
+        return match crate::inbox::inbox_only_in(dir, pane, text, &session.address, session_of) {
+            Some(Ok(())) => Ok(Via::Inbox),
+            _ => Err(WAITING),
+        };
+    }
     match type_into(pane, text, &session.address) {
         Ok(via) => Ok(via),
         Err(crate::typing::Refused::Draft) => Err(DRAFT_HOLD),
         Err(crate::typing::Refused::Unreadable) => Err("shows no input box to type into"),
-        Err(crate::typing::Refused::Failed(error)) if error.contains("agent_blocked") => Err("is waiting for an answer"),
+        Err(crate::typing::Refused::Failed(error)) if error.contains("agent_blocked") => Err(WAITING),
         Err(crate::typing::Refused::Failed(_)) => Err("could not be reached"),
     }
 }
@@ -129,10 +150,7 @@ pub(super) fn typed_by_user_since(agent: crate::agent::Agent, transcript: &str, 
 
 type Wanted<'a> = &'a dyn Fn(&Message, &Session) -> bool;
 type Live<'a> = &'a dyn Fn(&Session) -> bool;
-
-fn inbox_live(dir: &Path) -> impl Fn(&Session) -> bool + '_ {
-    move |session: &Session| session.pane.as_deref().is_some_and(|pane| crate::inbox::live_in(dir, pane, &session.address, &crate::inbox::herdr_session))
-}
+type SessionOf<'a> = crate::inbox::SessionOf<'a>;
 
 // A rules check or a hand-over waits out its Claude's turn, and goes when its Claude took it after all, or for a rules check when a newer one for the same task or an approval made it moot.
 fn sent_again_waits(dir: &Path, message: &Message, messages: &[Message], session: &Session, wanted: Wanted, live: Live) -> Result<bool> {
@@ -152,11 +170,12 @@ fn sent_again_waits(dir: &Path, message: &Message, messages: &[Message], session
 }
 
 pub(super) fn flush_held_in(dir: &Path, sessions: &[Session], type_into: TypeInto, heard: &dyn Fn(&str, u64) -> bool, wanted: Wanted) -> Result<usize> {
-    flush_typing_in(dir, sessions, type_into, heard, wanted, &inbox_live(dir)).map(|(delivered, _)| delivered)
+    flush_typing_in(dir, sessions, type_into, heard, wanted, &crate::inbox::herdr_session).map(|(delivered, _)| delivered)
 }
 
 // What it delivered, and the sessions it typed into: their boxes hold kebbie's own text for a moment.
-pub(super) fn flush_typing_in(dir: &Path, sessions: &[Session], type_into: TypeInto, heard: &dyn Fn(&str, u64) -> bool, wanted: Wanted, live: Live) -> Result<(usize, HashSet<String>)> {
+pub(super) fn flush_typing_in(dir: &Path, sessions: &[Session], type_into: TypeInto, heard: &dyn Fn(&str, u64) -> bool, wanted: Wanted, session_of: SessionOf) -> Result<(usize, HashSet<String>)> {
+    let live = |session: &Session| live(dir, session, session_of);
     let messages = load_in(dir);
     let open = questions::open_now(&messages);
     let mut delivered = 0;
@@ -174,11 +193,11 @@ pub(super) fn flush_typing_in(dir: &Path, sessions: &[Session], type_into: TypeI
         }
         let Some(session) = sessions.iter().find(|session| session.address == message.to) else { continue };
         let open_question = questions::holding(&open, &session.address);
-        if let Some(why) = question_hold(message.about.as_deref(), open_question).or_else(|| hold_reason(session)) {
+        if let Some(why) = question_hold(message.about.as_deref(), open_question).or_else(|| reach_hold(dir, session, session_of)) {
             note_why(dir, message, why)?;
             continue;
         }
-        if SENT_AGAIN.contains(&message.kind.as_deref().unwrap_or_default()) && sent_again_waits(dir, message, &messages, session, wanted, live)? {
+        if SENT_AGAIN.contains(&message.kind.as_deref().unwrap_or_default()) && sent_again_waits(dir, message, &messages, session, wanted, &live)? {
             continue;
         }
         if session.address == LEAD_LABEL {
@@ -191,7 +210,7 @@ pub(super) fn flush_typing_in(dir: &Path, sessions: &[Session], type_into: TypeI
             crate::routines::trust_answered_in(dir, &message.to);
             continue;
         }
-        match deliver(session, &typed_form(message), type_into) {
+        match deliver(dir, session, &typed_form(message), type_into, session_of) {
             Ok(via) => {
                 if via != Via::Inbox {
                     note_typed(dir, &session.address);
@@ -210,7 +229,7 @@ pub(super) fn flush_typing_in(dir: &Path, sessions: &[Session], type_into: TypeI
     for_lead.sort_by_key(|message| message.kind.as_deref() != Some(crate::menu::KIND));
     if let Some(lead) = sessions.iter().find(|session| session.address == LEAD_LABEL).filter(|_| !for_lead.is_empty()) {
         let text = if let [one] = for_lead.as_slice() { typed_form(one) } else { batch_text(dir, &for_lead) };
-        match deliver(lead, &text, type_into) {
+        match deliver(dir, lead, &text, type_into, session_of) {
             Ok(via) => {
                 if via != Via::Inbox {
                     note_typed(dir, LEAD_LABEL);
@@ -332,7 +351,12 @@ pub fn send_locked(from: &str, recipients: &[&Session], text: &str, sessions: &[
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn send_locked_in(dir: &Path, from: &str, recipients: &[&Session], text: &str, sessions: &[Session], about: Option<&str>, kind: Option<&str>, type_into: TypeInto) -> Result<Vec<String>> {
-    let (_, typed_into) = flush_typing_in(dir, sessions, type_into, &heard, &rules_check_wanted, &inbox_live(dir))?;
+    send_reaching_in(dir, from, recipients, text, sessions, about, kind, type_into, &crate::inbox::herdr_session)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn send_reaching_in(dir: &Path, from: &str, recipients: &[&Session], text: &str, sessions: &[Session], about: Option<&str>, kind: Option<&str>, type_into: TypeInto, session_of: SessionOf) -> Result<Vec<String>> {
+    let (_, typed_into) = flush_typing_in(dir, sessions, type_into, &heard, &rules_check_wanted, session_of)?;
     let mut report = Vec::new();
     for (index, session) in recipients.iter().enumerate() {
         let messages = load_in(dir);
@@ -343,7 +367,7 @@ pub(super) fn send_locked_in(dir: &Path, from: &str, recipients: &[&Session], te
         let outcome = match question_hold(about, questions::holding(&open, &session.address)) {
             Some(reason) => Err(reason),
             None if earlier_held && !answering => Err("still has earlier messages held"),
-            None => match deliver(session, &typed_text(from, &session.address, text), type_into) {
+            None => match deliver(dir, session, &typed_text(from, &session.address, text), type_into, session_of) {
                 Err(DRAFT_HOLD) if typed_into.contains(&session.address) => Err(EARLIER_TYPING),
                 Ok(via) => {
                     if via != Via::Inbox {

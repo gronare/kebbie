@@ -224,7 +224,7 @@ pub fn announce(task: &str, repo: &str) -> Result<()> {
     send("kebbie", &halves, &format!("{me} has started: the same task, in {repo}. Keep it informed of changes it depends on."), &sessions).map(|_| ())
 }
 
-// From kebbie itself, held like any message while the lead waits for an answer; the lead is asked once about a task at a sha.
+// From kebbie itself, held like any message the lead cannot take yet; the lead is asked once about a task at a sha.
 pub fn ask_lead(text: &str) -> Result<String> {
     let sessions = peers::sessions()?;
     let _lock = Lock::take(true)?;

@@ -283,17 +283,18 @@ struct Place {
     transcript: Option<PathBuf>,
     agent: Agent,
     running: bool,
+    blocked: bool,
 }
 
 fn place(target: &str) -> Place {
     let agents = herdr::agents().unwrap_or_default();
-    let Some(agent) = agents.iter().find(|agent| agent["pane_id"] == target || agent["name"] == target) else { return Place { pane: target.to_string(), transcript: None, agent: Agent::Claude, running: false } };
+    let Some(agent) = agents.iter().find(|agent| agent["pane_id"] == target || agent["name"] == target) else { return Place { pane: target.to_string(), transcript: None, agent: Agent::Claude, running: false, blocked: false } };
     let pane = agent["pane_id"].as_str().unwrap_or(target).to_string();
     let session = agent["agent_session"]["value"].as_str().filter(|id| !id.is_empty());
     let cwd = agent["cwd"].as_str().map(Path::new);
     let kind = Agent::of(agent).unwrap_or(Agent::Claude);
     let transcript = session.zip(kind.home()).and_then(|(session, home)| kind.session_transcript(&home, cwd, session));
-    Place { pane, transcript, agent: kind, running: true }
+    Place { pane, transcript, agent: kind, running: true, blocked: agent["agent_status"] == "blocked" }
 }
 
 pub fn transcript_of(target: &str) -> Option<PathBuf> {
@@ -313,10 +314,10 @@ pub enum Outcome {
 }
 
 pub fn advance(typed: &mut Typed) -> Outcome {
-    let Place { pane, transcript, agent, .. } = place(&typed.target);
+    let Place { pane, transcript, agent, blocked, .. } = place(&typed.target);
     let transcript = transcript.and_then(|file| std::fs::read_to_string(file).ok());
     if typed.inbox {
-        return advance_inbox(typed, transcript.as_deref(), now_ms());
+        return advance_inbox(typed, transcript.as_deref(), now_ms(), blocked);
     }
     let mut live = Live { target: typed.target.clone(), pane, transcript: None, agent };
     let shown = live.read();
@@ -367,7 +368,7 @@ struct Live {
 
 impl Live {
     fn at(target: &str) -> (Live, bool) {
-        let Place { pane, transcript, agent, running } = place(target);
+        let Place { pane, transcript, agent, running, .. } = place(target);
         (Live { target: target.to_string(), pane, transcript, agent }, running)
     }
 }
@@ -458,10 +459,12 @@ pub(crate) fn submit_start(input: &mut dyn InputBox, typed: Typed) -> Result<Sub
     }
 }
 
-pub fn advance_inbox(typed: &Typed, transcript: Option<&str>, now_ms: u64) -> Outcome {
+// Claude Code keeps an inbox message while its own prompt is open, so a session still at one has not dropped it.
+pub fn advance_inbox(typed: &Typed, transcript: Option<&str>, now_ms: u64, blocked: bool) -> Outcome {
     let taken = transcript.is_some_and(|transcript| taken_in(transcript, &typed.text, typed.at_ms));
     match step_with(Duration::from_millis(now_ms.saturating_sub(typed.at_ms)), typed.presses, taken, true) {
         Step::Taken => Outcome::Taken,
+        Step::GiveUp if blocked => Outcome::Waiting,
         Step::GiveUp => Outcome::NotDelivered,
         Step::Wait | Step::Enter => Outcome::Waiting,
     }

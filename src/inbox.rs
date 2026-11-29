@@ -157,20 +157,29 @@ pub fn live_in(dir: &Path, pane: &str, address: &str, session_of: SessionOf) -> 
 }
 
 pub fn prompt_in(dir: &Path, target: &str, text: &str, address: &str, session_of: SessionOf, type_into: TypeInto) -> std::result::Result<Via, Refused> {
-    let Some(inbox) = current_in(dir, target, address, session_of) else { return type_into(target, text, address).map(|_| Via::Typed) };
+    match inbox_only_in(dir, target, text, address, session_of) {
+        Some(Ok(())) => Ok(Via::Inbox),
+        Some(Err(())) => type_into(target, text, address).map(|_| Via::TypedAfterInbox),
+        None => type_into(target, text, address).map(|_| Via::Typed),
+    }
+}
+
+// Through the inbox alone, never typed: None with no inbox of the pane's conversation, Err when its socket refused the message.
+pub fn inbox_only_in(dir: &Path, target: &str, text: &str, address: &str, session_of: SessionOf) -> Option<std::result::Result<(), ()>> {
+    let inbox = current_in(dir, target, address, session_of)?;
     let at_ms = crate::typing::now_ms();
-    match send(&inbox, text) {
+    Some(match send(&inbox, text) {
         Ok(()) => {
             let _ = crate::typing::watch_inbox_in(dir, target, text, address, at_ms);
-            Ok(Via::Inbox)
+            Ok(())
         }
         Err(error) => {
             if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) {
                 let _ = record_in(dir, address, None, None, None);
             }
-            type_into(target, text, address).map(|_| Via::TypedAfterInbox)
+            Err(())
         }
-    }
+    })
 }
 
 pub fn herdr_session(pane: &str) -> Option<String> {
