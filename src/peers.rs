@@ -82,7 +82,7 @@ fn known_repos() -> Vec<PathBuf> {
     crate::status::known_repos(&herdr::workspaces().unwrap_or_default(), crate::repo::pooled_checkouts()).into_iter().collect()
 }
 
-// A cwd in a task's own temp folder stands for the task's worktree, so its commands run git there and name the task.
+// A cwd in a task's own temp folder stands for the task's worktree, so its commands run git there and name the task; a git repo made in that folder, a probe's scratch repo, stands for itself.
 pub fn worktree_at(cwd: &Path) -> PathBuf {
     worktree_in(cwd, known_repos)
 }
@@ -101,6 +101,9 @@ fn task_at(cwd: &Path, repos: impl FnOnce() -> Vec<PathBuf>) -> Option<String> {
 fn worktree_of_tmp(cwd: &Path, root: &Path, repos: impl FnOnce() -> Vec<PathBuf>) -> Option<PathBuf> {
     let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
     let tmp = root.join(cwd.strip_prefix(root).ok()?.components().next()?);
+    if cwd.ancestors().take_while(|place| place.starts_with(&tmp)).any(|place| place.join(".git").exists()) {
+        return None;
+    }
     repos().iter().flat_map(|repo| task_slots(repo).unwrap_or_default()).map(|slot| slot.path)
         .find(|worktree| crate::tasks::task_tmp(worktree).is_ok_and(|own| own == tmp))
 }
@@ -520,6 +523,19 @@ mod tests {
         assert_eq!(worktree_of_tmp(&tmp, &crate::tasks::task_tmp_root(), Vec::new), None, "nor does one whose repo kebbie does not know");
         crate::tasks::test_support::cleanup(dir, origin, &slot);
         crate::tasks::test_support::cleanup(other_dir, other_origin, &other_slot);
+    }
+
+    #[test]
+    fn a_scratch_repo_in_a_tasks_temp_folder_stands_for_itself() {
+        let (dir, origin, slot, _) = crate::tasks::test_support::task_with_a_commit("probing");
+        let tmp = crate::tasks::task_tmp(&slot.path).unwrap();
+        let scratch = tmp.join("probe/repo");
+        std::fs::create_dir_all(scratch.join("src")).unwrap();
+        crate::repo::git(&scratch, &["init", "--quiet"]).unwrap();
+        assert_eq!(worktree_in(&scratch.join("src"), || vec![dir.clone()]), scratch.join("src"), "a probe's scratch repo runs its commands in itself, never in the task's worktree");
+        assert_eq!(worktree_in(&tmp.join("probe"), || vec![dir.clone()]), slot.path, "the temp folder around it still stands for the worktree");
+        let _ = std::fs::remove_dir_all(&tmp);
+        crate::tasks::test_support::cleanup(dir, origin, &slot);
     }
 
     #[test]
