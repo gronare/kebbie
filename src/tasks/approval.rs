@@ -58,13 +58,11 @@ pub(crate) fn fingerprint_at(path: &Path, upstream: &str, rev: &str) -> Result<S
 
 fn fingerprint_now(path: &Path, upstream: &str, rev: &str) -> Result<String> {
     let range = format!("{}..{rev}", crate::repo::tracking(upstream));
-    let log = git(path, &["log", "--reverse", "-p", "-U0", "--no-color", "--no-ext-diff", "--text", "--no-textconv", "--format=%x00%B%x01", &range])?;
-    let commits: Vec<String> = log.split('\0').skip(1).map(|commit| {
-        let (message, changes) = commit.split_once('\u{1}').unwrap_or((commit, ""));
+    let commits: Vec<String> = super::accept::patches(path, &["--reverse", &range])?.into_iter().map(|commit| {
         let mut hasher = Fnv::default();
-        hasher.write(message.trim().as_bytes());
+        hasher.write(commit.message.as_bytes());
         hasher.write(&[0xff]);
-        hasher.write(changed_lines(changes).trim().as_bytes());
+        hasher.write(changed_lines(&commit.changes).trim().as_bytes());
         format!("{:016x}", hasher.0)
     }).collect();
     Ok(commits.join("\n"))
@@ -248,6 +246,19 @@ mod tests {
     use crate::tasks::test_support::*;
     use crate::repo::{ahead_behind, git};
     use crate::tasks::history::{reword, squash};
+
+    #[test]
+    fn a_commit_adding_a_png_is_one_fingerprint_line_of_its_own() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let first = commit_png(&slot.path, "a.png", "first logo");
+        let before = fingerprint(&slot.path, &upstream).unwrap();
+        commit_png(&slot.path, "b.png", "second logo");
+        let lines: Vec<String> = fingerprint(&slot.path, &upstream).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 3, "one line per commit, whatever NULs its PNG holds: {lines:?}");
+        assert!(before.lines().all(|line| lines.contains(&line.to_string())), "the second commit leaves the first one's line as it was");
+        assert_eq!(fingerprint_at(&slot.path, &upstream, &first).unwrap(), before);
+        cleanup(dir, origin, &slot);
+    }
 
     #[test]
     fn approving_a_task_with_uncommitted_files_says_they_hold_it_and_how_to_push_the_commits_alone() {

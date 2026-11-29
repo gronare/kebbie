@@ -7,6 +7,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### What's new
 
 ### Fixed
+- kebbie subtasks, acceptances and approvals keep each commit's sha also when a commit adds an image or other binary file.
 
 ## 0.43.0
 

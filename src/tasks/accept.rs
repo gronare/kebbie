@@ -40,11 +40,40 @@ pub(crate) fn set_in(state: &Path, address: &str, code: &str, on: bool) -> Resul
 
 // Each commit's own change against its parent, without its message, line numbers or context, so a clean rebase or a reword keeps it and a changed line does not.
 pub(crate) fn commit_codes(path: &Path, args: &[&str]) -> Result<Vec<(String, String)>> {
-    let log = git(path, &[&["log", "-p", "-U0", "--no-color", "--no-ext-diff", "--text", "--no-textconv", "--format=%x00%H"], args].concat())?;
-    Ok(log.split('\0').skip(1).map(|commit| {
-        let (sha, changes) = commit.split_once('\n').unwrap_or((commit, ""));
-        (sha.trim().to_string(), hashed(changed_lines(changes).trim().as_bytes()))
-    }).collect())
+    Ok(patches(path, args)?.into_iter().map(|commit| (commit.sha, hashed(changed_lines(&commit.changes).trim().as_bytes()))).collect())
+}
+
+pub(super) struct Patch {
+    pub sha: String,
+    pub message: String,
+    pub changes: String,
+}
+
+// Each commit of git log's args with its message and its patch, cut at markers that name the shas git rev-list gave, since a file's bytes under --text carry NULs and any other separator.
+pub(super) fn patches(path: &Path, args: &[&str]) -> Result<Vec<Patch>> {
+    let shas = git(path, &[&["log", "--format=%H"], args].concat())?;
+    let shas: Vec<&str> = shas.lines().map(str::trim).filter(|sha| !sha.is_empty()).collect();
+    if shas.is_empty() {
+        return Ok(Vec::new());
+    }
+    let log = git(path, &[&["log", "-p", "-U0", "--no-color", "--no-ext-diff", "--text", "--no-textconv", "--format=%x00%H%n%B%x01%H"], args].concat())?;
+    let missing = |sha: &str| format!("git log printed no header for commit {sha}");
+    let start = |sha: &str| format!("\0{sha}\n");
+    let mut rest = log.as_str();
+    let mut found = Vec::with_capacity(shas.len());
+    for (at, sha) in shas.iter().enumerate() {
+        let header = start(sha);
+        rest = &rest[rest.find(&header).ok_or_else(|| missing(sha))? + header.len()..];
+        let end = format!("\u{1}{sha}");
+        let (message, after) = rest.split_once(&end).ok_or_else(|| missing(sha))?;
+        let until = match shas.get(at + 1) {
+            Some(next) => after.find(&start(next)).ok_or_else(|| missing(next))?,
+            None => after.len(),
+        };
+        found.push(Patch { sha: sha.to_string(), message: message.trim().to_string(), changes: after[..until].to_string() });
+        rest = &after[until..];
+    }
+    Ok(found)
 }
 
 // Commit codes by the shas of their range, which never change, so a refresh runs git log -p only once the default branch or HEAD moves.
@@ -371,6 +400,18 @@ mod tests {
             assert_eq!(codes.len(), 3);
             assert_ne!(codes[0], codes[1], "two different changes to one file are two codes with {attributes}");
         }
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_commit_adding_a_png_keeps_its_own_sha_and_code() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let shas = [commit_png(&slot.path, "a.png", "first logo"), commit_png(&slot.path, "b.png", "second logo"), commit(&slot.path, "c", "text")];
+        let codes = commit_codes(&slot.path, &["--reverse", &format!("{upstream}..HEAD")]).unwrap();
+        let read: Vec<&str> = codes.iter().map(|(sha, _)| sha.as_str()).skip(1).collect();
+        assert_eq!(read, shas.iter().map(String::as_str).collect::<Vec<_>>(), "a NUL in a file's bytes starts no commit of its own");
+        assert!(codes.iter().all(|(_, code)| *code != hashed(b"")), "{codes:?}");
+        assert_ne!(codes[1].1, codes[2].1, "two different PNGs are two codes");
         cleanup(dir, origin, &slot);
     }
 

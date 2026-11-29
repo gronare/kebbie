@@ -81,6 +81,15 @@ pub(crate) fn commit(path: &Path, file: &str, message: &str) -> String {
     git(path, &["rev-parse", "HEAD"]).unwrap()
 }
 
+// A commit adding a PNG, whose bytes hold NULs that git log --text prints as they are.
+pub(crate) fn commit_png(path: &Path, file: &str, message: &str) -> String {
+    let png = [&b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x10\0\0\0\x10\x08\x06\0\0\0"[..], message.as_bytes(), b"\0\0\0\0IEND\xaeB`\x82"].concat();
+    std::fs::write(path.join(file), png).unwrap();
+    git(path, &["add", file]).unwrap();
+    git(path, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "-m", message]).unwrap();
+    git(path, &["rev-parse", "HEAD"]).unwrap()
+}
+
 // Main moves on first, so the landed commits cannot come out with the task's own shas.
 pub(crate) fn land_on_main(dir: &Path, upstream: &str, land: impl Fn(&Path)) {
     commit(dir, "elsewhere", "someone else's work");
