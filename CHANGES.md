@@ -7,6 +7,12 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### What's new
 
 ### Fixed
+
+## 0.43.1
+
+### What's new
+
+### Fixed
 - kebbie is built with curve25519-dalek 5.1.0, which fixes the security advisory RUSTSEC-2026-0620.
 - A git fetch or push that hangs is stopped and shown as failed, so the pushes behind it go on.
 - A push whose task is busy or waits for a shared machine stays in the push line, and the pushes behind it go first.
