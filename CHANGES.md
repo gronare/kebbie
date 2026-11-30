@@ -10,6 +10,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A message to a task waiting on a permission prompt of its own reaches it when the prompt closes, so the lead can stop a task that keeps asking for the same command.
 - A task can drive a probe task in a scratch repo to check a kebbie command it changed.
 - kebbie subtasks, acceptances and approvals keep each commit's sha also when a commit adds an image or other binary file.
+- A push whose Claude still works, or waits for its turn on a shared machine or simulator, lets the pushes behind it go first after 30 minutes and stays in the push line, with no second push from you.
 
 ## 0.43.0
 

@@ -11,7 +11,7 @@ use super::intent::{self, Intent, Next, Work};
 use super::pool::{Slot, find_task, slots};
 use super::push::{Sent, pushed_fingerprint, rejected};
 
-// How long the head of a line holds a push waiting behind it, or holds the line alone once its Claude stopped without a ready report.
+// How long the head of a line holds a push waiting behind it before it gives way, or holds the line once its Claude stopped without a ready report.
 pub(crate) const CEILING: u64 = 30 * 60;
 
 pub(super) type Read<'a> = &'a dyn Fn(&Intent, &Slot) -> Option<String>;
@@ -69,6 +69,7 @@ enum Turn {
     Handed(String),
     Retry(String),
     Pushed(String),
+    GaveWay(String),
     Out(String),
 }
 
@@ -166,7 +167,11 @@ pub(super) fn drive(state: &Path, repo: &Path, mine: Option<&str>, log: &[Messag
             }
             held.push(queued.address);
         }
-        let Some(head) = next else { break };
+        let Some(head) = next else {
+            clock_waits(state, repo, None, now);
+            break;
+        };
+        clock_waits(state, repo, Some(&head.address), now);
         let ours = mine == Some(head.address.as_str());
         if (mine.is_some() && !ours) || seen.contains(&head.address) {
             break;
@@ -179,10 +184,10 @@ pub(super) fn drive(state: &Path, repo: &Path, mine: Option<&str>, log: &[Messag
         if fixing && matches!(turn, Turn::Pushed(_)) {
             driven.notes.extend(fix_landed(state, &head, &line_now, now));
         }
-        let goes_on = matches!(turn, Turn::Pushed(_) | Turn::Out(_));
+        let goes_on = matches!(turn, Turn::Pushed(_) | Turn::GaveWay(_) | Turn::Out(_));
         let (note, said) = match turn {
             Turn::Waits => break,
-            Turn::Handed(said) | Turn::Retry(said) | Turn::Pushed(said) => (said.clone(), Ok(said)),
+            Turn::Handed(said) | Turn::Retry(said) | Turn::Pushed(said) | Turn::GaveWay(said) => (said.clone(), Ok(said)),
             Turn::Out(why) => (why.clone(), Err(why)),
         };
         driven.notes.push(format!("push: {}: {note}", head.address));
@@ -196,6 +201,13 @@ pub(super) fn drive(state: &Path, repo: &Path, mine: Option<&str>, log: &[Messag
     }
     restamp(state, repo);
     driven
+}
+
+// A push its Claude works on counts its ceiling only as the head; stamped before the head's turn, so the one that takes over in the same round starts fresh.
+fn clock_waits(state: &Path, repo: &Path, head: Option<&str>, now: u64) {
+    for queued in intent::line(state, repo).iter().filter(|queued| head != Some(queued.address.as_str()) && matches!(queued.work, Work::Tests | Work::Conflict)) {
+        let _ = intent::stamp_waited(state, &queued.address, now);
+    }
 }
 
 // The pushes a fix of the red default branch went ahead of: a head whose Claude checks its commits against the red branch hears to rebase onto the fix, and its ceiling counts from now.
@@ -224,9 +236,23 @@ fn unlisted(repo: &Path) -> bool {
     repo.exists() && slots(repo).is_err()
 }
 
-// The ceiling counts from the hand-over or the head's last wait for a build slot, whichever is later; past it the head gives way to a push behind it, and alone it keeps the line while its Claude goes on.
+// The ceiling counts from the hand-over or the push's last wait, for a build slot or behind another head, whichever is later; past it the head makes room for a push behind it, and alone it keeps the line while its Claude goes on.
 fn outlasted(head: &Intent, now: u64, behind: bool, goes_on: bool) -> bool {
     now.saturating_sub(head.at.max(head.waited.unwrap_or(0))) >= CEILING && (behind || !goes_on)
+}
+
+// A head whose Claude is on it goes to the end of the line with its push kept; the fix of a red default branch stays first, as the pushes behind it wait for it anyway.
+fn give_way(state: &Path, head: &Intent, now: u64) -> Turn {
+    if intent::fixes_red_main(state, head) {
+        return Turn::Waits;
+    }
+    let last = intent::line(state, &head.repo).iter().filter(|queued| queued.address != head.address).filter_map(|queued| queued.queued).max();
+    let Some(fresh) = intent::load(state, &head.address) else { return Turn::Waits };
+    let moved = Intent { queued: Some(last.map_or(now, |last| now.max(last + 1))), waited: Some(now), ..fresh };
+    if intent::save(state, &moved).is_err() {
+        return Turn::Waits;
+    }
+    Turn::GaveWay(format!("its Claude is still on it after {} minutes, so it went behind the pushes that waited; it stays in the line and needs no new push", CEILING / 60))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -249,8 +275,16 @@ fn turn(state: &Path, head: &Intent, log: &[Message], now: u64, read: Read, work
     } else {
         head
     };
+    let reports = messages::latest_reports(log);
+    let report = reports.get(&head.address).filter(|report| head.work != Work::Turn && intent::answers_hand_over(head, report, log, read(head, &slot).as_deref()));
+    let since = |state: &str| report.is_some_and(|report| intent::reported_since(head, report, log) && head.seen.as_deref() != Some(report.id.as_str()) && report.report.as_ref().is_some_and(|report| report.state == state));
+    let waits_elsewhere = (since("working") || since("blocked")) && report.is_some_and(|report| now.saturating_sub(report.at) < crate::builds::HELD_AS_WORK);
+    let on_it = working || waits_elsewhere;
     if crate::repo::rebase_in_progress(&slot.path) {
-        if outlasted(head, now, behind, working) {
+        if outlasted(head, now, behind, on_it) {
+            if on_it {
+                return give_way(state, head, now);
+            }
             let whose = if head.work == Work::Turn { "a rebase in its worktree" } else { "its Claude's rebase" };
             return leave(state, head, &format!("{whose} did not finish within {} minutes, so the pushes behind it went on", CEILING / 60));
         }
@@ -264,9 +298,6 @@ fn turn(state: &Path, head: &Intent, log: &[Message], now: u64, read: Read, work
             return leave(state, head, &format!("its commits changed after {} chose push; push it again once they are checked", head.by.word()));
         }
     } else {
-        let reports = messages::latest_reports(log);
-        let report = reports.get(&head.address).filter(|report| intent::answers_hand_over(head, report, log, read(head, &slot).as_deref()));
-        let since = |state: &str| report.is_some_and(|report| intent::reported_since(head, report, log) && head.seen.as_deref() != Some(report.id.as_str()) && report.report.as_ref().is_some_and(|report| report.state == state));
         if since("needs-you") {
             return leave(state, head, "its Claude reported needs-you instead of ready");
         }
@@ -275,7 +306,10 @@ fn turn(state: &Path, head: &Intent, log: &[Message], now: u64, read: Read, work
         }
         match intent::next(head, report, log, Some(&slot), current.as_deref(), approved) {
             Next::Push => {}
-            Next::Wait if outlasted(head, now, behind, working || since("ready")) => {
+            Next::Wait if outlasted(head, now, behind, on_it || since("ready")) => {
+                if on_it && !since("ready") {
+                    return give_way(state, head, now);
+                }
                 let why = if since("ready") { "the lead did not approve its new commits" } else { "its Claude did not report ready" };
                 return leave(state, head, &format!("{why} within {} minutes, so the pushes behind it went on", CEILING / 60));
             }
@@ -789,18 +823,62 @@ mod tests {
         let driven = drive(&state, &dir, None, std::slice::from_ref(&ready), late, &|_, _| None, &|_| false, &mut push);
         assert!(load(&state, &first).is_some(), "it reported ready and waits for the check of its rebased commits, with nobody behind it: {driven:?}");
         super::super::push::join(&state, &Caller::User, &dir, &beta, Through::All).unwrap();
+        let given = load(&state, &first).unwrap().at;
         let driven = drive(&state, &dir, None, &[], late, &|_, _| None, &|queued| queued.address == first, &mut push);
-        assert!(driven.notes[0].contains("its Claude did not report ready within 30 minutes"), "a push waits behind it, so the ceiling holds though its Claude works: {driven:?}");
-        assert_eq!(phase_of(&state, &first), Some(Phase::NeedsYou(Why::LeftLine)));
+        assert!(driven.notes[0].contains("went behind the pushes that waited"), "a push waits behind it, so the ceiling holds though its Claude works: {driven:?}");
         assert!(landed(&origin, &upstream).starts_with("beta\nd on main\n"), "beta went out: {}", landed(&origin, &upstream));
+        let kept = load(&state, &first).unwrap();
+        assert_eq!((kept.at, kept.waited, intent::left(&state, &first)), (given, Some(late), None), "alpha's push is still in the line, its 30 minutes started again");
+        assert_ne!(phase_of(&state, &first), Some(Phase::NeedsYou(Why::LeftLine)), "and nothing asks the user to push it again");
         drop_worktree(&dir, &beta);
-        super::super::push::join(&state, &Caller::User, &dir, &alpha, Through::All).unwrap();
-        drive(&state, &dir, None, &[], 2000, &|_, _| None, &|_| false, &mut push);
-        let handed = load(&state, &first).unwrap().at;
+        let handed = late;
         let driven = drive(&state, &dir, None, &[], handed + CEILING - 1, &|_, _| None, &|_| false, &mut push);
         assert!(driven.notes.is_empty() && load(&state, &first).is_some(), "within the ceiling an idle Claude keeps the head: {driven:?}");
         let driven = drive(&state, &dir, None, &[], handed + CEILING, &|_, _| None, &|_| false, &mut push);
         assert!(driven.notes[0].contains("its Claude did not report ready within 30 minutes") && load(&state, &first).is_none(), "alone, but its Claude stopped without a ready report: it leaves as before: {driven:?}");
+        cleanup(dir, origin, &alpha);
+    }
+
+    #[test]
+    fn heads_that_wait_for_the_machine_take_turns_and_a_push_behind_them_counts_no_time_until_it_is_the_head() {
+        let (dir, origin, alpha, upstream) = task_with_a_commit("alpha");
+        let beta = another_task(&dir, "beta", "e");
+        let gamma = another_task(&dir, "gamma", "CHANGES.md");
+        let state = crate::lead::state_dir().unwrap();
+        let addresses = ["alpha", "beta", "gamma"].map(|task| crate::peers::address(task, &name_of(&dir)));
+        let [first, second, third] = addresses.clone();
+        let _line = Line { state: state.clone(), addresses: addresses.to_vec() };
+        upstream_commit(&dir, "d", "theirs", "d on main");
+        upstream_commit(&dir, "e", "theirs", "e on main");
+        for slot in [&alpha, &beta] {
+            super::super::push::join(&state, &Caller::User, &dir, slot, Through::All).unwrap();
+        }
+        let (typed, mut push) = real_push(&state);
+        drive(&state, &dir, None, &[], 1000, &|_, _| None, &|_| false, &mut push);
+        let handed = load(&state, &first).unwrap().at;
+        super::super::push::join(&state, &Caller::User, &dir, &gamma, Through::All).unwrap();
+        let said = |id: &str, from: &str, at: u64, word: &str| { let mut message = report(id, at, word); message.from = from.to_string(); message };
+        let log = vec![said("a1", &first, handed + CEILING - 5, "blocked")];
+        let gave = handed + CEILING;
+        drive(&state, &dir, None, &log, gave, &|_, _| None, &|_| false, &mut push);
+        assert_eq!(intent::line(&state, &dir).iter().map(|queued| queued.task.as_str()).collect::<Vec<_>>(), ["beta", "gamma", "alpha"], "a blocked head gives way to the back of the line");
+        assert_eq!((typed.borrow().len(), load(&state, &second).unwrap().work), (2, Work::Conflict), "and beta's Claude got its conflict");
+        let turn = load(&state, &second).unwrap().at;
+        drive(&state, &dir, None, &log, turn + CEILING - 1, &|_, _| None, &|_| true, &mut push);
+        assert_eq!(load(&state, &first).unwrap().waited, Some(turn + CEILING - 1), "alpha's clock stands still behind the head");
+        drive(&state, &dir, None, &log, turn + CEILING, &|_, _| None, &|queued| queued.address == second, &mut push);
+        assert!(landed(&origin, &upstream).starts_with("gamma\ne on main\n"), "gamma went out: {}", landed(&origin, &upstream));
+        let line: Vec<String> = intent::line(&state, &dir).into_iter().map(|queued| queued.task).collect();
+        assert_eq!(line, ["alpha", "beta"], "alpha is the head again, at once, with no new push");
+        let back = turn + CEILING;
+        let driven = drive(&state, &dir, None, &log, back + CEILING - 1, &|_, _| None, &|_| false, &mut push);
+        assert!(load(&state, &first).is_some() && driven.notes.is_empty(), "with its own 30 minutes from there: {driven:?}");
+        let stale = log[0].at + crate::builds::HELD_AS_WORK + CEILING;
+        let driven = drive(&state, &dir, None, &log, stale, &|_, _| None, &|_| false, &mut push);
+        assert!(load(&state, &first).is_none() && driven.notes[0].contains("its Claude did not report ready"), "a blocked report counts for 2 hours, so a Claude that stopped for good reaches the user: {driven:?}");
+        assert!(load(&state, &third).is_none());
+        drop_worktree(&dir, &beta);
+        drop_worktree(&dir, &gamma);
         cleanup(dir, origin, &alpha);
     }
 
@@ -882,6 +960,30 @@ mod tests {
         drop_worktree(&dir, &beta);
         let refused = super::super::push::join(&state, &Caller::User, &dir, &alpha, Through::All).unwrap_err();
         assert!(refused.contains("a rebase is under way"), "{refused}");
+        git(&alpha.path, &["rebase", "--abort"]).unwrap();
+        cleanup(dir, origin, &alpha);
+    }
+
+    #[test]
+    fn a_head_mid_rebase_whose_claude_works_gives_way_at_the_ceiling_and_keeps_its_push_and_its_rebase() {
+        let (dir, origin, alpha, upstream) = task_with_a_commit("alpha");
+        let beta = another_task(&dir, "beta", "CHANGES.md");
+        let state = crate::lead::state_dir().unwrap();
+        let (first, second) = (crate::peers::address("alpha", &name_of(&dir)), crate::peers::address("beta", &name_of(&dir)));
+        let _line = Line { state: state.clone(), addresses: vec![first.clone(), second.clone()] };
+        super::super::push::join(&state, &Caller::User, &dir, &alpha, Through::All).unwrap();
+        super::super::push::join(&state, &Caller::User, &dir, &beta, Through::All).unwrap();
+        upstream_commit(&dir, "elsewhere", "x", "someone else's work");
+        assert!(git(&alpha.path, &["rebase", "--exec", "false", &upstream]).is_err());
+        let (_, mut push) = real_push(&state);
+        let late = load(&state, &first).unwrap().at + CEILING;
+        let driven = drive(&state, &dir, None, &[], late, &|_, _| None, &|queued| queued.address == first, &mut push);
+        assert!(driven.notes[0].contains("went behind the pushes that waited"), "{driven:?}");
+        assert!(landed(&origin, &upstream).starts_with("beta\n"), "the push behind it went out: {}", landed(&origin, &upstream));
+        assert_eq!(load(&state, &first).and_then(|kept| kept.waited), Some(late), "its push is still in the line, its 30 minutes started again");
+        assert!(intent::left(&state, &first).is_none() && phase_of(&state, &first) != Some(Phase::NeedsYou(Why::LeftLine)), "nothing asks the user to push it again");
+        assert!(crate::repo::rebase_in_progress(&alpha.path), "its rebase is left alone");
+        drop_worktree(&dir, &beta);
         git(&alpha.path, &["rebase", "--abort"]).unwrap();
         cleanup(dir, origin, &alpha);
     }
@@ -992,6 +1094,79 @@ mod tests {
         crate::ci::forget(&state, &second);
         drop(push);
         drop_worktree(&dir, &beta);
+        cleanup(dir, origin, &alpha);
+    }
+
+    #[test]
+    fn the_fix_of_a_red_main_keeps_the_head_past_the_ceiling_while_its_claude_is_on_it() {
+        let (dir, origin, alpha, upstream) = task_with_a_commit("alpha");
+        let beta = another_task(&dir, "beta", "CHANGES.md");
+        let state = crate::lead::state_dir().unwrap();
+        let (first, second) = (crate::peers::address("alpha", &name_of(&dir)), crate::peers::address("beta", &name_of(&dir)));
+        let _line = Line { state: state.clone(), addresses: vec![first.clone(), second.clone()] };
+        upstream_commit(&dir, "d", "theirs", "d on main");
+        super::super::push::join(&state, &Caller::User, &dir, &alpha, Through::All).unwrap();
+        let (_, mut push) = real_push(&state);
+        drive(&state, &dir, None, &[], 1000, &|_, _| None, &|_| false, &mut push);
+        super::super::push::join(&state, &Caller::User, &dir, &beta, Through::All).unwrap();
+        crate::ci::save(&state, &red_on(&dir, &first, upstream.trim_start_matches("origin/"), false)).unwrap();
+        let handed = load(&state, &first).unwrap();
+        let driven = drive(&state, &dir, None, &[], handed.at + 2 * CEILING, &|_, _| None, &|queued| queued.address == first, &mut push);
+        let kept = load(&state, &first);
+        assert_eq!(kept.as_ref().map(|kept| (kept.work, kept.queued)), Some((Work::Conflict, handed.queued)), "its push and its place are kept: {driven:?}");
+        assert_eq!(intent::line(&state, &dir).iter().map(|queued| queued.task.as_str()).collect::<Vec<_>>(), ["alpha", "beta"]);
+        assert!(driven.notes.is_empty() && !landed(&origin, &upstream).contains("beta"), "beta waits for the fix: {driven:?}");
+        crate::ci::forget(&state, &first);
+        drop_worktree(&dir, &beta);
+        cleanup(dir, origin, &alpha);
+    }
+
+    #[test]
+    fn an_idle_head_that_reported_working_gives_way_behind_a_push_queued_in_the_same_second() {
+        let (dir, origin, alpha, _) = task_with_a_commit("alpha");
+        let beta = another_task(&dir, "beta", "e");
+        let state = crate::lead::state_dir().unwrap();
+        let (first, second) = (crate::peers::address("alpha", &name_of(&dir)), crate::peers::address("beta", &name_of(&dir)));
+        let _line = Line { state: state.clone(), addresses: vec![first.clone(), second.clone()] };
+        upstream_commit(&dir, "d", "theirs", "d on main");
+        upstream_commit(&dir, "e", "theirs", "e on main");
+        super::super::push::join(&state, &Caller::User, &dir, &alpha, Through::All).unwrap();
+        let (_, mut push) = real_push(&state);
+        drive(&state, &dir, None, &[], 1000, &|_, _| None, &|_| false, &mut push);
+        super::super::push::join(&state, &Caller::User, &dir, &beta, Through::All).unwrap();
+        let late = load(&state, &first).unwrap().at + CEILING;
+        save(&state, &Intent { queued: Some(late), ..load(&state, &second).unwrap() }).unwrap();
+        let mut working = report("w1", late - 60, "working");
+        working.from = first.clone();
+        let driven = drive(&state, &dir, None, &[working], late, &|_, _| None, &|_| false, &mut push);
+        assert!(driven.notes[0].contains("went behind the pushes that waited"), "its Claude waits for a run of its own in the background: {driven:?}");
+        assert_eq!(intent::line(&state, &dir).iter().map(|queued| queued.task.as_str()).collect::<Vec<_>>(), ["beta", "alpha"]);
+        assert_eq!(load(&state, &first).and_then(|kept| kept.queued), Some(late + 1), "behind the last in line, whatever its name");
+        drop_worktree(&dir, &beta);
+        cleanup(dir, origin, &alpha);
+    }
+
+    #[test]
+    fn a_push_its_claude_has_counts_no_time_while_a_red_main_holds_it() {
+        let (dir, origin, alpha, upstream) = task_with_a_commit("alpha");
+        let state = crate::lead::state_dir().unwrap();
+        let (first, red) = (crate::peers::address("alpha", &name_of(&dir)), crate::peers::address("red", &name_of(&dir)));
+        let _line = Line { state: state.clone(), addresses: vec![first.clone()] };
+        upstream_commit(&dir, "d", "theirs", "d on main");
+        super::super::push::join(&state, &Caller::User, &dir, &alpha, Through::All).unwrap();
+        let (_, mut push) = real_push(&state);
+        drive(&state, &dir, None, &[], 1000, &|_, _| None, &|_| false, &mut push);
+        let watch = red_on(&dir, &red, upstream.trim_start_matches("origin/"), false);
+        crate::ci::save(&state, &watch).unwrap();
+        crate::ci::hold_red(&state, &watch);
+        let late = load(&state, &first).unwrap().at + 2 * CEILING;
+        let driven = drive(&state, &dir, None, &[], late, &|_, _| None, &|_| false, &mut push);
+        assert!(driven.notes[0].contains("held in the push line while CI is red on main"), "{driven:?}");
+        crate::ci::end_red(&state, &red);
+        crate::ci::forget(&state, &red);
+        let driven = drive(&state, &dir, None, &[], late + 1, &|_, _| None, &|_| false, &mut push);
+        assert!(driven.notes.is_empty() && load(&state, &first).is_some(), "the hold over, it has its 30 minutes: {driven:?}");
+        drop(push);
         cleanup(dir, origin, &alpha);
     }
 

@@ -233,7 +233,7 @@ kebbie keeps one phase per task, and only what changes it writes it: its start, 
 - A task whose turn ended without a report even after kebbie asked for one.
 - A task whose CI failed after a push of only some of its commits, marked `CI failed: <workflow> · <job> · <step>`, and `its Claude says outside the code: <reason>` once its Claude has said so. `C` dismisses it.
 - A push under way whose Claude reported needs-you.
-- A push that left its repo's push line unpushed, marked `out of the push line: <why>`: its Claude did not report ready within 30 minutes while another push waited behind it, or stopped without one alone in the line, it reported needs-you, or it has commits nobody checked since you chose push. Push again and it joins the end of the line.
+- A push that left its repo's push line unpushed, marked `out of the push line: <why>`: its Claude stopped without reporting ready within 30 minutes, it reported needs-you, or it has commits nobody checked since you chose push. A push whose Claude still works, or reported it waits for something else, goes behind the pushes that wait instead and needs no new push. Push again and it joins the end of the line.
 - A push or close kebbie could not finish.
 - A pushed task whose CI was cancelled with no newer run on the branch to follow, and not by a shut deploy window, marked `CI cancelled: <workflow> · <job>`. `G` runs it again, `C` dismisses it, and a later run that passes closes it.
 - A pushed task whose CI gh has not been able to read for 15 minutes, marked `CI unknown`, its row marked `gh cannot read it: <error>` meanwhile. `C` dismisses it.
@@ -270,7 +270,7 @@ A task leaves Ready to push once it is on its way out, and nothing here waits on
 - its turn, as `2nd in line after <title>` while other pushes of its repo go first, and `kebbie pushes it now` at the head;
 - a fix for CI that failed after the push. A push that waits on its tests or a conflict stands under Working meanwhile.
 
-Each repo pushes one task at a time, in the order you pushed them, and rebases a task only when its turn comes. A head whose Claude works keeps its place for as long as it works, and for up to 30 minutes once another push waits behind it; time its build spends waiting for a build slot, or running in one, as its tests in the background do, does not count, for up to 2 hours of a build. See [Pushing](../explanation/trunk-based.md#one-push-line-per-repo).
+Each repo pushes one task at a time, in the order you pushed them, and rebases a task only when its turn comes. A head whose Claude works keeps its place for as long as it works, and for up to 30 minutes once another push waits behind it, then goes behind the pushes that wait; time its build spends waiting for a build slot, or running in one, as its tests in the background do, does not count, for up to 2 hours of a build. See [Pushing](../explanation/trunk-based.md#one-push-line-per-repo).
 
 ### CI running
 
