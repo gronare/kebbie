@@ -7,7 +7,7 @@ use crate::scenarios::lab::{Lab, stderr, stdout};
 #[test]
 fn a_task_build_on_a_disk_below_the_limit_never_runs_and_the_task_is_told_to_free_space_not_to_wait() {
     let lab = Lab::new("disk-full");
-    fs::write(&lab.config, format!("{}[disk]\ntrim_below = \"90%\"\nbuilds_below = \"89%\"\n", fs::read_to_string(&lab.config).unwrap())).unwrap();
+    fs::write(&lab.config, format!("{}[disk]\ntrim_below = \"2000000 GB\"\nbuilds_below = \"1000000 GB\"\n", fs::read_to_string(&lab.config).unwrap())).unwrap();
     crate::executable::write(lab.root.join("bin/cargo"), format!("#!/bin/sh\ntouch '{}'\n", lab.root.join("cargo-ran").display())).unwrap();
     let billing = lab.start("billing", "Add refunds", &[]);
     lab.keeper_round();
