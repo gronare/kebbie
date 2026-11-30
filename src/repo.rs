@@ -257,13 +257,10 @@ pub fn push_from(path: &Path, refspecs: &[&str], state: &Path) -> Result<()> {
     let hooks = push_hooks(path)?;
     let token = crate::push_block::Token::new(state)?;
     let mut command = crate::sh::git_command();
-    command.args(&hooks).args(crate::push_block::unblock_args(path)?).args(["push", "--quiet", "origin"]).args(refspecs).current_dir(path).stdin(std::process::Stdio::null())
-        .env("GIT_TERMINAL_PROMPT", "0").env(crate::push_block::TOKEN_VAR, &token.value);
-    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
-        command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
-    }
-    let output = command.output().map_err(|error| format!("git push: {error}"))?;
-    if output.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&output.stderr).trim().to_string()) }
+    command.args(&hooks).args(crate::push_block::unblock_args(path)?).args(["push", "--quiet", "origin"]).args(refspecs).current_dir(path)
+        .env(crate::push_block::TOKEN_VAR, &token.value);
+    let done = crate::git_remote::output(command, Some(path), "push", crate::git_remote::Ssh::Environment).map_err(|error| format!("git push: {error}"))?;
+    if done.code == Some(0) { Ok(()) } else { Err(done.stderr.trim().to_string()) }
 }
 
 // The user's push runs the repo's hooks, named on the command line past a slot's config a sibling sandboxed task could reach; held in a sandboxed task's own worktree they never run, and a pre-push there stops the push.

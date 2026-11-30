@@ -37,6 +37,7 @@ mod executable;
 mod faults;
 mod fetch;
 mod found;
+mod git_remote;
 mod required_runs;
 mod herdr;
 mod herdr_link;

@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -105,12 +104,9 @@ pub fn shared(repo: &Path, attempt: impl FnMut() -> Result<(), String>) -> Resul
 
 fn fetch(repo: &Path) -> Result<(), String> {
     let mut command = crate::sh::git_command();
-    command.args(["fetch", "--quiet", "--no-tags"]).current_dir(repo).stdin(Stdio::null()).stdout(Stdio::null()).env("GIT_TERMINAL_PROMPT", "0");
-    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
-        command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
-    }
-    let output = command.output().map_err(|error| format!("git fetch: {error}"))?;
-    if output.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&output.stderr).trim().to_string()) }
+    command.args(["fetch", "--quiet", "--no-tags"]).current_dir(repo);
+    let done = crate::git_remote::output(command, Some(repo), "fetch", crate::git_remote::Ssh::Configured).map_err(|error| format!("git fetch: {error}"))?;
+    if done.code == Some(0) { Ok(()) } else { Err(done.stderr.trim().to_string()) }
 }
 
 impl Fetcher {
@@ -232,6 +228,20 @@ mod tests {
     fn failures_are_one_quiet_line_of_repo_names() {
         assert_eq!(failed_note(&[]), "");
         assert_eq!(failed_note(&["kebbie".to_string(), "web".to_string()]), "fetch failed: kebbie, web   ");
+    }
+
+    #[test]
+    fn a_fetch_that_never_ends_is_a_failure_that_lets_go_of_its_lock() {
+        let (repo, pid) = crate::git_remote::test_support::hanging("board-hung");
+        let state = repo.with_file_name("state");
+        let error = crate::git_remote::with_limit(Duration::from_secs(2), || shared_in(&state, &repo, || fetch(&repo), |_| {})).unwrap_err();
+        assert!(error.contains("no answer from the remote"), "{error}");
+        assert!(crate::git_remote::test_support::ended(&pid) && !lock_file(&state, &repo).exists());
+        let mut fetcher = Fetcher::new();
+        fetcher.running.insert(repo.clone());
+        fetcher.sender.send((repo.clone(), Err(error))).unwrap();
+        fetcher.tick(Vec::new());
+        assert_eq!(fetcher.failures(), vec![name_of(&repo)], "the board names it");
     }
 
     #[test]

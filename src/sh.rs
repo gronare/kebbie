@@ -49,22 +49,34 @@ pub fn in_parallel<T: Sync, R: Send>(items: &[T], workers: usize, work: impl Fn(
     done.into_iter().map(|(_, result)| result).collect()
 }
 
+// Every program's output comes through here, so a git that talks to a remote never waits for it without end.
+fn output(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<Timed> {
+    let command = command(program, args, cwd);
+    let verb = if program == "git" { crate::git_remote::verb(args) } else { None };
+    let done = match verb {
+        Some(verb) => crate::git_remote::output(command, cwd, verb, crate::git_remote::Ssh::Configured),
+        None => whole(command),
+    };
+    done.map_err(|error| format!("{program}: {error}"))
+}
+
+pub fn whole(mut command: Command) -> std::io::Result<Timed> {
+    command.output().map(|done| Timed { code: done.status.code(), stdout: String::from_utf8_lossy(&done.stdout).to_string(), stderr: String::from_utf8_lossy(&done.stderr).to_string() })
+}
+
 // The outer error is a program that would not run; the inner one is its stderr when it failed.
 pub fn attempt(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<std::result::Result<String, String>> {
-    let output = command(program, args, cwd).output().map_err(|error| format!("{program}: {error}"))?;
-    if output.status.success() {
-        return Ok(Ok(String::from_utf8_lossy(&output.stdout).trim().to_string()));
-    }
-    Ok(Err(String::from_utf8_lossy(&output.stderr).trim().to_string()))
+    let done = output(program, args, cwd)?;
+    Ok(if done.code == Some(0) { Ok(done.stdout.trim().to_string()) } else { Err(done.stderr.trim().to_string()) })
 }
 
 // Output as the program wrote it, for formats where a leading space is part of the first line.
 pub fn run_untrimmed(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<String> {
-    let output = command(program, args, cwd).output().map_err(|error| format!("{program}: {error}"))?;
-    if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).to_string());
+    let done = output(program, args, cwd)?;
+    if done.code == Some(0) {
+        return Ok(done.stdout);
     }
-    Err(format!("{program} {} failed: {}", args.join(" "), String::from_utf8_lossy(&output.stderr).trim()))
+    Err(format!("{program} {} failed: {}", args.join(" "), done.stderr.trim()))
 }
 
 pub fn run(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<String> {
@@ -75,6 +87,9 @@ pub fn run(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<String> {
 }
 
 pub fn succeeds(program: &str, args: &[&str], cwd: Option<&Path>) -> bool {
+    if program == "git" && crate::git_remote::verb(args).is_some() {
+        return output(program, args, cwd).is_ok_and(|done| done.code == Some(0));
+    }
     command(program, args, cwd).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|status| status.success())
 }
 
@@ -94,7 +109,12 @@ pub fn output_with_timeout(command: Command, timeout: std::time::Duration) -> st
 }
 
 // None once stop says so, its process group stopped; a grandchild that keeps its pipes open is not waited for.
-pub fn output_until(mut command: Command, stop: &dyn Fn() -> bool) -> std::io::Result<Option<Timed>> {
+pub fn output_until(command: Command, stop: &dyn Fn() -> bool) -> std::io::Result<Option<Timed>> {
+    output_ending(command, stop, std::time::Duration::ZERO)
+}
+
+// As output_until, but the group gets TERM and that long to clean up first: a git stopped by KILL alone leaves the lock files it held.
+pub fn output_ending(mut command: Command, stop: &dyn Fn() -> bool, grace: std::time::Duration) -> std::io::Result<Option<Timed>> {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()?;
@@ -115,7 +135,16 @@ pub fn output_until(mut command: Command, stop: &dyn Fn() -> bool) -> std::io::R
             break status;
         }
         if stop() {
-            let _ = Command::new("kill").args(["-s", "KILL", "--", &format!("-{}", child.id())]).stderr(Stdio::null()).status();
+            let group = format!("-{}", child.id());
+            let signal = |name: &str| { let _ = Command::new("kill").args(["-s", name, "--", &group]).stderr(Stdio::null()).status(); };
+            if !grace.is_zero() {
+                signal("TERM");
+                let until = std::time::Instant::now() + grace;
+                while std::time::Instant::now() < until && child.try_wait()?.is_none() {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+            }
+            signal("KILL");
             let _ = child.wait();
             return Ok(None);
         }
@@ -200,7 +229,11 @@ pub mod spawned {
 }
 
 pub fn run_visibly(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<()> {
-    let status = command(program, args, cwd).stdin(Stdio::inherit()).status().map_err(|error| format!("{program}: {error}"))?;
+    let mut command = command(program, args, cwd);
+    if program == "git" && crate::git_remote::verb(args).is_some() {
+        crate::git_remote::keep_alive(&mut command, cwd, crate::git_remote::Ssh::Configured, false);
+    }
+    let status = command.stdin(Stdio::inherit()).status().map_err(|error| format!("{program}: {error}"))?;
     if status.success() { Ok(()) } else { Err(format!("{program} {} failed", args.join(" "))) }
 }
 

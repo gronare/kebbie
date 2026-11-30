@@ -242,6 +242,7 @@ A task's Claude can set its own recipe, never another task's.
 
 Put the task in its repo's push line. When its turn comes, kebbie fetches, rebases it onto origin's default branch, pushes its commits there, then closes it as `done`.
 
+- A remote that does not answer stops the push with the reason, and the next push in the line goes on. See [A remote that never answers](../explanation/architecture.md#a-remote-that-never-answers).
 - Only you may run it, or the lead for a task you gave push permission. Who may push is checked when you ask and again at the turn.
 - The lead is told what landed.
 - Uncommitted changes to tracked files stop a push of all its commits; untracked files do not.

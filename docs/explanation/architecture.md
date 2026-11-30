@@ -107,6 +107,10 @@ Some of kebbie's work runs on a clock rather than on a command. The keeper runs 
 | hour, sent at most once a day | Sends the error signals counted since the last send to kebbie's maintainers. See [Error signals](../how-to/report-a-problem-with-kebbie.md#error-signals). |
 | hour, sent at most once a UTC day | Sends the install signal, so the maintainers can count active installs. See [The install signal](../how-to/report-a-problem-with-kebbie.md#the-install-signal). |
 
+## A remote that never answers
+
+A dead connection never holds the keeper's other jobs or the push line. A fetch is stopped after 4 minutes and a push after 30, and ssh gives up on a connection that stays silent for 45 seconds. A clone you watch has no limit of its own, only ssh's, and a job's fetch on a worker ends with its job. A fetch or push never asks for a password or passphrase: it fails instead, and your own ssh command keeps its options. A stopped fetch counts as failed: the board's header says `fetch failed: <repo>`, and a push whose fetch was stopped leaves the line with the reason, so the next push goes on.
+
 ## One keeper per machine, with no terminal
 
 The keeper logs to `keeper.log` in the state directory. A lock file there keeps it to one per machine. The kernel releases the lock when the keeper exits, so a crashed one never blocks the next.

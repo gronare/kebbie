@@ -172,16 +172,15 @@ pub fn installed(places: &Places) -> Vec<Component> {
 // A fetch must never wait on a password or a passphrase, as the board runs it unseen.
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let mut command = crate::sh::git_command();
-    command.args(args).current_dir(dir).stdin(Stdio::null()).env("GIT_TERMINAL_PROMPT", "0");
-    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
-        command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    command.args(args).current_dir(dir).stdin(Stdio::null());
+    let done = match crate::git_remote::verb(args) {
+        Some(verb) => crate::git_remote::output(command, Some(dir), verb, crate::git_remote::Ssh::Configured),
+        None => crate::sh::whole(command),
+    }.map_err(|error| format!("git: {error}"))?;
+    if done.code == Some(0) {
+        return Ok(done.stdout.trim().to_string());
     }
-    let output = command.output().map_err(|error| format!("git: {error}"))?;
-    if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).trim().to_string());
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    Err(format!("git {} failed: {}", args.join(" "), stderr.trim().lines().last().unwrap_or_default()))
+    Err(format!("git {} failed: {}", args.join(" "), done.stderr.trim().lines().last().unwrap_or_default()))
 }
 
 fn fetched_default(dir: &Path) -> Result<String> {
