@@ -7,11 +7,12 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### What's new
 
 ### Fixed
+- kebbie is built with curve25519-dalek 5.1.0, which fixes the security advisory RUSTSEC-2026-0620.
 - A git fetch or push that hangs is stopped and shown as failed, so the pushes behind it go on.
-- A message to a task waiting on a permission prompt of its own reaches it when the prompt closes, so the lead can stop a task that keeps asking for the same command.
+- A push whose task is busy or waits for a shared machine stays in the push line, and the pushes behind it go first.
+- A message to a task at a permission prompt of its own arrives when the prompt closes.
+- kebbie subtasks, acceptances and approvals keep each commit's sha when a commit adds an image or other binary file.
 - A task can drive a probe task in a scratch repo to check a kebbie command it changed.
-- kebbie subtasks, acceptances and approvals keep each commit's sha also when a commit adds an image or other binary file.
-- A push whose Claude still works, or waits for its turn on a shared machine or simulator, lets the pushes behind it go first after 30 minutes and stays in the push line, with no second push from you.
 
 ## 0.43.0
 
