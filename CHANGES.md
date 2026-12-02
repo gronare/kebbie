@@ -6,6 +6,8 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### What's new
 
+- The lead starts each line that needs you with 🔴, so a reply without one asks nothing of you.
+
 ### Fixed
 
 ## 0.43.1

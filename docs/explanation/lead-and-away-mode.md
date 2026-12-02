@@ -14,7 +14,7 @@ With one Claude, you hold the picture. With five, you cannot: you would spend yo
 
 The lead:
 
-- **briefs you** when you arrive: 1 to 3 lines on what needs you now, by title, in the order `kebbie next` gives,
+- **briefs you** when you arrive: 1 to 3 lines on what needs you now, each starting with 🔴, by title, in the order `kebbie next` gives,
 - **finds work** in your backlog sources and names the one it recommends,
 - **starts tasks** with informed prompts: the ticket, the notes and decisions that bear on it, what other tasks touch, and what done looks like, each by a [recipe](recipes.md) from its playbook; a task it starts leaves you where you are, unless you ask to go there,
 - **answers why** from the notes: a question about why something was built a way starts in the task's note and the vault, archive included, never in the board's tasks, which say only what is going on,
@@ -48,6 +48,8 @@ The lead works without narrating its steps: Claude Code folds its tool calls, an
 - Your question gets its answer and nothing else: no queue lists, recaps or internal ids unless you ask for them. The lead starts or changes nothing in that turn, since you decide from the answer.
 - A fault you point out in kebbie, or in another tool whose repo is among your areas, gets a task that fixes it in code, started by the lead in the same turn.
 - A turn kebbie's messages started says what landed and, by title, what waits for you on the board; with nothing for you it is one line, such as "Noted: 3 updates, nothing for you."
+
+Each line that names something waiting for you starts with 🔴, and no other line carries it: a reply without 🔴 needs nothing from you.
 
 The lead names what waits for you from the board's live state, never from an earlier turn, and hands you no shell command for a step it can take: a step that needs your word waits for your decision, and the lead runs it once you give it. The lead asks you nothing in its chat. A question waits on the board, as a task's question or under Open questions on a backlog item; the only exception is a prompt on a task's own screen. Tasks waiting for work, and tasks left behind, the lead sorts out itself: it drops dead work and sets the rest going again.
 

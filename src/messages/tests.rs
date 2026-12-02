@@ -901,6 +901,8 @@ fn a_message_that_starts_a_lead_turn_asks_it_to_work_silently_and_end_short() {
     assert_eq!(typed_text("billing@app", LEAD_LABEL, "two\nlines"), format!("[from billing@app] two\n  lines\n  {LEAD_CUE}"), "the cue follows the message, indented like its lines, so it reads as kebbie's and never as a sender line");
     let role = include_str!("../../roles/lead.md");
     assert!(role.contains("(kebbie: work silently; …)") && role.contains("**Work silently**") && role.contains("**A turn kebbie's message started** ends in 1 to 3 lines"), "the cue names the role's own words");
+    assert!(LEAD_CUE.contains("🔴 on each that needs the user"), "the cue in each message reminds the lead to mark what needs the user");
+    assert!(role.contains("- **Mark what needs the user**: every line of yours that names something waiting for the user") && role.contains("starts with 🔴, and no other line carries the mark, so a reply without 🔴 asks nothing of them") && role.contains("Each line on what waits for them starts with 🔴.") && role.contains("1 to 3 lines on what needs them now, each starting with 🔴"), "the role gives what needs the user a mark of its own, in every reply, in a turn kebbie started and in a briefing");
     assert!(!cued(USER_LABEL, LEAD_LABEL), "the user's own word gets an answer");
     assert!(!cued("kebbie", "billing@app") && !cued(LEAD_LABEL, "billing@app"), "only the lead's turns");
     let held = fold(&json!({ "id": "m1", "at": 1, "from": "kebbie", "to": LEAD_LABEL, "text": "text", "state": "held", "kind": RULES_KIND }).to_string());
