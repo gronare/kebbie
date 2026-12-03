@@ -891,21 +891,54 @@ mod tests {
         assert!(excluded_matches("/k report *", "/k report --state ready x") && excluded_matches("/k report *", "/k report") && !excluded_matches("/k report *", "/k reports"));
     }
 
+    // Each skill's markdown, read from disk so a skill added later is read too.
+    fn skill_texts(dir: &Path) -> Vec<(String, String)> {
+        let mut texts = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                texts.extend(skill_texts(&path));
+            } else if path.extension().is_some_and(|extension| extension == "md") {
+                texts.push((path.display().to_string(), std::fs::read_to_string(&path).unwrap()));
+            }
+        }
+        texts
+    }
+
+    // The kebbie command a line names after its prefix: `-C <repo>` skipped, two words for the commands whose second word picks a subcommand.
+    fn told_command(rest: &str) -> String {
+        let rest = rest.strip_prefix("-C ").and_then(|after| after.split_once(' ')).map_or(rest, |(_, command)| command);
+        let spelled = &rest[..rest.find(|character: char| !character.is_ascii_lowercase() && character != '-' && character != ' ').unwrap_or(rest.len())];
+        let words: Vec<&str> = spelled.split_whitespace().take(2).collect();
+        match words.as_slice() {
+            [first, second] if ["routine", "backlog", "ci", "issue", "job", "obstacles", "review", "comment"].contains(first) => format!("{first} {second}"),
+            [first, ..] => first.to_string(),
+            [] => String::new(),
+        }
+    }
+
+    // Commands the skills address to the lead, the user or the reviewer, those that run inside the sandbox (done, docs, help), and run and job run, whose place in a sandboxed task is undecided (Projects/kebbie-run-on-i-sandladad-task.md in the vault).
+    const NOT_A_TASKS_SHELL: [&str; 20] = ["done", "docs", "backlog", "start", "move", "status", "obstacles", "obstacles decide", "recipe", "park", "messages", "issues", "update", "doctor", "routes", "help", "evidence", "job suggest", "job run", "run"];
+
+    // A machine with task.sandbox off runs every kebbie command fine, so a command missing from TASK_COMMANDS shows only here or on another install.
     #[test]
     fn every_kebbie_command_a_task_is_told_to_run_leaves_the_sandbox_or_is_the_users() {
-        let told = [include_str!("../../roles/task.md"), include_str!("../peers.rs"), include_str!("../report.rs"), include_str!("../routines.rs")].concat();
+        let mut told: Vec<(String, String)> = [("roles/task.md", include_str!("../../roles/task.md")), ("src/peers.rs", include_str!("../peers.rs")), ("src/report.rs", include_str!("../report.rs")), ("src/routines.rs", include_str!("../routines.rs"))]
+            .iter().flat_map(|(file, text)| text.match_indices("{kebbie} ").map(|(at, prefix)| (file.to_string(), told_command(&text[at + prefix.len()..])))).collect();
+        let skills = skill_texts(&Path::new(env!("CARGO_MANIFEST_DIR")).join("skills"));
+        assert!(skills.iter().any(|(file, _)| file.ends_with("write-backlog-item/SKILL.md")), "the skills are read: {:?}", skills.iter().map(|(file, _)| file).collect::<Vec<_>>());
+        told.extend(skills.iter().flat_map(|(file, text)| text.match_indices("`kebbie ").map(|(at, prefix)| (file.clone(), told_command(&text[at + prefix.len()..])))));
         let excluded = crate::sandbox::excluded("{kebbie}", &Policy::default());
-        let mut seen = Vec::new();
-        for (at, _) in told.match_indices("{kebbie} ") {
-            let words: Vec<&str> = told[at + 9..].split(|character: char| !character.is_ascii_lowercase() && character != '-').take(2).collect();
-            let command = if ["routine", "backlog", "ci", "issue"].contains(&words[0]) { words.join(" ") } else { words[0].to_string() };
-            let line = format!("{{kebbie}} {command}");
-            let user_only = crate::permit::USER_ONLY.iter().any(|guarded| command == *guarded || command.starts_with(&format!("{guarded} ")));
-            assert!(excluded.iter().any(|pattern| excluded_matches(pattern, &line)) || user_only || ["done", "docs"].contains(&command.as_str()), "a task is told to run {line}, which the sandbox would cut off from kebbie's state");
-            seen.push(command);
+        let leaves = |command: &str| excluded.iter().any(|pattern| excluded_matches(pattern, &format!("{{kebbie}} {command}")));
+        let user_only = |command: &str| crate::permit::USER_ONLY.iter().any(|guarded| command == *guarded || command.starts_with(&format!("{guarded} ")));
+        for (file, command) in &told {
+            assert!(leaves(command) || user_only(command) || NOT_A_TASKS_SHELL.contains(&command.as_str()), "{file} tells an agent to run kebbie {command}: add it to TASK_COMMANDS if a task runs it, since inside the sandbox it cannot read kebbie's config or state, or to NOT_A_TASKS_SHELL if only the lead, the user or the reviewer does");
         }
-        for command in ["report", "ask", "obstacle", "found", "tell", "peers", "routine ok", "link", "backlog add", "backlog --search"] {
-            assert!(seen.iter().any(|seen| seen == command), "{command} is no longer in the task's instructions; drop it from TASK_COMMANDS");
+        for command in ["report", "ask", "obstacle", "found", "tell", "peers", "routine ok", "link", "backlog add", "backlog --search", "backlog template", "backlog filed", "areas"] {
+            assert!(told.iter().any(|(_, seen)| seen == command), "{command} is no longer in the task's instructions; drop it from TASK_COMMANDS");
+        }
+        for command in NOT_A_TASKS_SHELL {
+            assert!(told.iter().any(|(_, seen)| seen == command), "no instruction names kebbie {command} any more; drop it from NOT_A_TASKS_SHELL");
         }
     }
 

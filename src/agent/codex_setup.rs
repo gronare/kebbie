@@ -406,7 +406,7 @@ mod tests {
         let forms = rule_forms("/home/u/.local/share/kebbie/current/target/release/kebbie", Path::new("/home/u/.local/bin/kebbie"));
         assert_eq!(forms, ["/home/u/.local/share/kebbie/current/target/release/kebbie", "/home/u/.local/bin/kebbie", "kebbie"]);
         let text = rules_text(&forms);
-        assert_eq!(text.lines().count(), 48, "sixteen commands, three forms");
+        assert_eq!(text.lines().count(), 57, "nineteen commands, three forms");
         assert!(text.contains("prefix_rule(pattern=[\"kebbie\", \"tell\"], decision=\"allow\")\n"));
         assert!(text.contains("prefix_rule(pattern=[\"/home/u/.local/bin/kebbie\", \"routine\", \"ok\"], decision=\"allow\")\n"), "a two-word command is two words of the pattern");
         assert!(text.contains("prefix_rule(pattern=[\"/home/u/.local/share/kebbie/current/target/release/kebbie\", \"backlog\", \"add\"], decision=\"allow\")\n"));
@@ -437,7 +437,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(rules_path(&home)).unwrap(), text);
         assert_eq!(missing_commands(&text), Some(Vec::new()));
         assert_eq!(std::fs::read_to_string(home.join("rules/default.rules")).unwrap(), "prefix_rule(pattern=[\"cargo\", \"test\"], decision=\"allow\")\n", "Codex's own rules stay");
-        assert_eq!(refresh_line(Some(&home), &forms).as_deref(), Some("Codex rules: 16 commands, up to date"));
+        assert_eq!(refresh_line(Some(&home), &forms).as_deref(), Some("Codex rules: 19 commands, up to date"));
         let theirs = format!("{older}prefix_rule(pattern=[\"git\", \"push\"], decision=\"allow\")\n");
         std::fs::write(rules_path(&home), &theirs).unwrap();
         assert_eq!(missing_commands(&theirs), None);

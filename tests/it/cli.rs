@@ -1504,11 +1504,11 @@ fn an_update_rewrites_codexs_rules_for_kebbie_and_only_on_a_machine_set_up_for_c
     let config = "model = \"gpt-6.1-sol\"\n";
     fs::write(codex.join("config.toml"), config).unwrap();
     let said = finish();
-    assert!(said.lines().any(|line| line == "Codex rules: 16 commands, rewrote ~/.codex/rules/kebbie.rules"), "{said}");
+    assert!(said.lines().any(|line| line == "Codex rules: 19 commands, rewrote ~/.codex/rules/kebbie.rules"), "{said}");
     let rules = fs::read_to_string(codex.join("rules/kebbie.rules")).unwrap();
     assert!(rules.contains("prefix_rule(pattern=[\"kebbie\", \"obstacle\"], decision=\"allow\")\n") && rules.contains("\"backlog\", \"--search\""), "{rules}");
     assert_eq!((fs::read_to_string(codex.join("rules/default.rules")).unwrap(), fs::read_to_string(codex.join("config.toml")).unwrap()), (default.to_string(), config.to_string()), "Codex's own rules and config stay");
-    assert!(finish().lines().any(|line| line == "Codex rules: 16 commands, up to date"));
+    assert!(finish().lines().any(|line| line == "Codex rules: 19 commands, up to date"));
 }
 
 #[test]

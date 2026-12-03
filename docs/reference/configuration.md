@@ -124,7 +124,7 @@ The Where column says which file may set a key: `either`, `config.toml only` or 
 - A task's shell writes only in its worktree, its temp folder, the package caches (`~/.cargo/registry`, `~/.cargo/git`, `~/.npm`, `~/.cache`) and the repo's shared `.git` folder, except its hooks, config and the other pooled worktrees' git dirs.
 - It reaches only crates.io, static.crates.io, index.crates.io, registry.npmjs.org, github.com, objects.githubusercontent.com, pypi.org and files.pythonhosted.org, and no Unix socket.
 - On macOS it may listen on local ports for a dev server.
-- kebbie's own task commands (`peers`, `tell`, `ask`, `report`, `subtasks`, `order`, `routine ok`, `link`, `backlog add`, `backlog --search`, `config`) run outside it.
+- kebbie's own task commands (`peers`, `tell`, `ask`, `obstacle`, `found`, `report`, `subtasks`, `steps`, `stages`, `order`, `accepted`, `routine ok`, `link`, `backlog add`, `backlog --search`, `backlog template`, `backlog filed`, `areas`, `config`) run outside it.
 - On Linux it needs bubblewrap, socat and the seccomp filter (`npm install -g @anthropic-ai/sandbox-runtime`). Without them kebbie refuses to start a task or a review and names what to install.
 - `false` runs them unsandboxed, where a task's shell can pass as you to kebbie's user-only commands. `kebbie doctor`, a task's start and the board's Areas page say so.
 - A profile's `[sandbox] enabled` wins over it.
