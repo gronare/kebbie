@@ -41,7 +41,8 @@ pub(crate) struct Wait {
     pub gone_since: Option<u64>,
     pub why: Option<String>,
     pub starts_at: Option<u64>,
-    pub for_files: Vec<String>,
+    // The tasks it waits for only to be out of the way, as one that changes the same files or holds the fix slot ahead: any ending lets this one through.
+    pub out_of_the_way: Vec<String>,
     pub notes: Vec<String>,
 }
 
@@ -55,7 +56,7 @@ impl Wait {
             "task": self.task, "repo": self.repo,
             "after": self.after.iter().map(|dep| json!({ "address": dep.address, "repo": dep.repo })).collect::<Vec<_>>(),
             "prompt": self.prompt, "mode": self.mode, "profile": self.profile, "backlog": self.backlog, "by": self.by.key(), "at": self.at,
-            "blocked": self.blocked, "gone_since": self.gone_since, "why": self.why, "starts_at": self.starts_at, "for_files": self.for_files, "notes": self.notes,
+            "blocked": self.blocked, "gone_since": self.gone_since, "why": self.why, "starts_at": self.starts_at, "for_files": self.out_of_the_way, "notes": self.notes,
         })
     }
 
@@ -74,7 +75,7 @@ impl Wait {
             after: Some(after).filter(|after| !after.is_empty() || starts_at.is_some())?,
             prompt: text("prompt").filter(|prompt| !prompt.trim().is_empty())?,
             mode: text("mode"), profile: text("profile"), backlog: text("backlog"), by, at: value["at"].as_u64()?, blocked: text("blocked"), gone_since: value["gone_since"].as_u64(), why: text("why"), starts_at,
-            for_files: value["for_files"].as_array().into_iter().flatten().filter_map(|address| address.as_str().map(str::to_string)).collect(),
+            out_of_the_way: value["for_files"].as_array().into_iter().flatten().filter_map(|address| address.as_str().map(str::to_string)).collect(),
             notes: value["notes"].as_array().into_iter().flatten().filter_map(|note| note.as_str().map(str::to_string)).collect(),
         })
     }
@@ -325,10 +326,10 @@ pub(crate) enum Next {
     Blocked(String),
 }
 
-// A task waited for only because both change the same files is out of the way once it ends, however it ends.
+// A task waited for only to be out of the way is so once it ends, however it ends.
 fn released(wait: &Wait, address: &str, state: DepState) -> DepState {
     match state {
-        DepState::Ended(_) | DepState::CiFailed | DepState::CiPending if wait.for_files.iter().any(|soft| soft == address) => DepState::Done,
+        DepState::Ended(_) | DepState::CiFailed | DepState::CiPending if wait.out_of_the_way.iter().any(|soft| soft == address) => DepState::Done,
         state => state,
     }
 }
@@ -345,7 +346,7 @@ pub(crate) fn next(wait: &Wait, facts: &Facts, now: u64) -> Next {
     if let Some((address, _)) = states.iter().find(|(_, state)| *state == DepState::CiFailed) {
         return Next::Blocked(red_ci(address, &wait.task));
     }
-    let soft = |address: &str| wait.for_files.iter().any(|soft| soft == address);
+    let soft = |address: &str| wait.out_of_the_way.iter().any(|soft| soft == address);
     let graced = wait.gone_since.is_some_and(|since| now.saturating_sub(since) >= GRACE);
     if states.iter().any(|(_, state)| *state == DepState::Gone) && !graced {
         return Next::Missing;
@@ -655,6 +656,7 @@ pub(crate) struct Asked<'a> {
     pub why: Option<&'a str>,
     pub starts_at: Option<u64>,
     pub overlap: bool,
+    pub after_out_of_the_way: bool,
 }
 
 // Every half is checked before any is written, so a refusal changes nothing.
@@ -669,21 +671,24 @@ pub(crate) fn queue_in(state: &Path, caller: &Caller, repos: &[PathBuf], asked: 
     let mut planned = Vec::new();
     for repo in repos {
         let me = peers::address(&task, &name_of(repo));
-        let mut for_files = Vec::new();
+        let mut out_of_the_way = Vec::new();
         let plan = if asked.after.is_empty() && asked.starts_at.is_none() && behind.is_empty() { Plan::Now } else {
             let mut deps = match plan(&me, asked.prompt, asked.after, known)? {
                 Plan::Now => Vec::new(),
                 Plan::Queue(deps) => deps,
             };
+            if asked.after_out_of_the_way {
+                out_of_the_way.extend(deps.iter().map(|dep| dep.address.clone()));
+            }
             for dep in behind.iter().map(|behind| &behind.dep) {
                 if !deps.iter().any(|known| known.address == dep.address) {
                     deps.push(dep.clone());
-                    for_files.push(dep.address.clone());
+                    out_of_the_way.push(dep.address.clone());
                 }
             }
             if deps.is_empty() { Plan::Now } else { Plan::Queue(deps) }
         };
-        planned.push((repo, plan, for_files));
+        planned.push((repo, plan, out_of_the_way));
     }
     if asked.starts_at.is_none() && planned.iter().all(|(_, plan, _)| *plan == Plan::Now) {
         return Ok(None);
@@ -701,13 +706,13 @@ pub(crate) fn queue_in(state: &Path, caller: &Caller, repos: &[PathBuf], asked: 
     };
     let _lock = Lock::take(state, true);
     let mut said = Vec::new();
-    for (repo, plan, for_files) in planned {
+    for (repo, plan, out_of_the_way) in planned {
         let after = match plan {
             Plan::Queue(after) => after,
             Plan::Now if asked.starts_at.is_some() => Vec::new(),
             Plan::Now => continue,
         };
-        let wait = Wait { task: task.clone(), repo: repo.clone(), after, prompt: asked.prompt.to_string(), mode: asked.mode.map(str::to_string), profile: asked.profile.map(str::to_string), backlog: asked.backlog.map(str::to_string), by: by.clone(), at: now, blocked: None, gone_since: None, why: why.clone(), starts_at: asked.starts_at, for_files, notes: Vec::new() };
+        let wait = Wait { task: task.clone(), repo: repo.clone(), after, prompt: asked.prompt.to_string(), mode: asked.mode.map(str::to_string), profile: asked.profile.map(str::to_string), backlog: asked.backlog.map(str::to_string), by: by.clone(), at: now, blocked: None, gone_since: None, why: why.clone(), starts_at: asked.starts_at, out_of_the_way, notes: Vec::new() };
         save(state, &wait)?;
         if let Some(title) = asked.title.map(str::to_string).or_else(|| prompt_title(asked.prompt)) {
             crate::status::keep_title(state, &wait.address(), &crate::title::readable(&title, &name_of(repo)));
@@ -726,10 +731,13 @@ fn names(wait: &Wait) -> String {
 
 fn starts_when(wait: &Wait, now: u64) -> String {
     let at = wait.starts_at.map(|at| crate::when::shown(at, now, &crate::recover::local_offset));
+    let over = if wait.after.iter().all(|dep| wait.out_of_the_way.contains(&dep.address)) {
+        if wait.after.len() == 1 { "ends" } else { "end" }
+    } else if wait.after.len() == 1 { "is done" } else { "are done" };
     match (wait.after.is_empty(), at) {
         (true, Some(at)) => format!("at {at}"),
-        (false, Some(at)) => format!("once {} {} done, not before {at}", names(wait), if wait.after.len() == 1 { "is" } else { "are" }),
-        (_, None) => format!("once {} {} done", names(wait), if wait.after.len() == 1 { "is" } else { "are" }),
+        (false, Some(at)) => format!("once {} {over}, not before {at}", names(wait)),
+        (_, None) => format!("once {} {over}", names(wait)),
     }
 }
 
@@ -1048,7 +1056,7 @@ mod tests {
     }
 
     fn wait_for(task: &str, repo: &str, after: &[&str]) -> Wait {
-        Wait { task: task.to_string(), repo: PathBuf::from(format!("/repos/{repo}")), after: after.iter().map(|address| dep(address)).collect(), prompt: "Use the rounding field".to_string(), mode: None, profile: None, backlog: None, by: By::Lead, at: 100, blocked: None, gone_since: None, why: None, starts_at: None, for_files: Vec::new(), notes: Vec::new() }
+        Wait { task: task.to_string(), repo: PathBuf::from(format!("/repos/{repo}")), after: after.iter().map(|address| dep(address)).collect(), prompt: "Use the rounding field".to_string(), mode: None, profile: None, backlog: None, by: By::Lead, at: 100, blocked: None, gone_since: None, why: None, starts_at: None, out_of_the_way: Vec::new(), notes: Vec::new() }
     }
 
     fn end(address: &str, at: u64, how: &str, landed: Option<&str>) -> Message {
@@ -1107,7 +1115,7 @@ mod tests {
         let mut known = known(&["board@kebbie", "docs@kebbie"], Vec::new(), &[]);
         let running = |address: &str, file: &str| super::super::overlap::Running { address: address.into(), repo: PathBuf::from("/repos/kebbie"), files: vec![file.into()], prompt: String::new() };
         known.running = vec![running("board@kebbie", "src/status.rs"), running("docs@kebbie", "README.md")];
-        let asked = |prompt, overlap| Asked { name: "faults", prompt, after: &[], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap };
+        let asked = |prompt, overlap| Asked { name: "faults", prompt, after: &[], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap, after_out_of_the_way: false };
         let kebbie = [PathBuf::from("/repos/kebbie")];
         assert_eq!(queue_in(&state, &Caller::Lead, &kebbie, &asked("Show faults in src/status.rs", false), &known, 100).unwrap(), None, "--now starts it as usual");
         assert_eq!(queue_in(&state, &Caller::Lead, &kebbie, &asked("Show faults in src/notify.rs", true), &known, 100).unwrap(), None, "no running task changes that file");
@@ -1116,7 +1124,7 @@ mod tests {
         assert_eq!(refused, "faults was not started: it would go behind board@kebbie: both change src/status.rs, and only the user or the lead queues a task; kebbie start faults --now starts it anyway");
         assert!(all(&state).is_empty(), "a refusal writes nothing");
         let said = queue_in(&state, &Caller::Lead, &kebbie, &asked("Show faults in src/status.rs", true), &known, 100).unwrap().unwrap();
-        assert!(said.contains("once board@kebbie is done") && said.ends_with("Queued behind board@kebbie: both change src/status.rs; kebbie after faults --now starts it anyway."), "{said}");
+        assert!(said.contains("once board@kebbie ends") && said.ends_with("Queued behind board@kebbie: both change src/status.rs; kebbie after faults --now starts it anyway."), "{said}");
         let wait = load(&state, "faults@kebbie").unwrap();
         assert_eq!(wait.after, vec![Dep { address: "board@kebbie".into(), repo: PathBuf::from("/repos/kebbie") }]);
         assert_eq!(wait.why.as_deref(), Some("both change src/status.rs"), "the Queued row names the task already, so the reason names the files");
@@ -1126,13 +1134,13 @@ mod tests {
         let wait = load(&state, "faults@kebbie").unwrap();
         assert_eq!(wait.after.iter().map(|dep| dep.address.as_str()).collect::<Vec<_>>(), ["docs@kebbie", "board@kebbie"], "the asked wait and the overlap both hold");
         assert_eq!(wait.why.as_deref(), Some("it builds on the docs; both change src/status.rs"));
-        assert_eq!((wait.for_files.as_slice(), load(&state, "faults@kebbie").unwrap().for_files), (["board@kebbie".to_string()].as_slice(), vec!["board@kebbie".to_string()]), "only the overlap is soft, and it is kept on disk");
+        assert_eq!((wait.out_of_the_way.as_slice(), load(&state, "faults@kebbie").unwrap().out_of_the_way), (["board@kebbie".to_string()].as_slice(), vec!["board@kebbie".to_string()]), "only the overlap is soft, and it is kept on disk");
         fs::remove_dir_all(state).unwrap();
     }
 
     #[test]
     fn a_wait_only_for_shared_files_starts_once_that_task_ends_however_it_ends() {
-        let soft = Wait { for_files: vec!["board@kebbie".into()], ..wait_for("faults", "kebbie", &["board@kebbie"]) };
+        let soft = Wait { out_of_the_way: vec!["board@kebbie".into()], ..wait_for("faults", "kebbie", &["board@kebbie"]) };
         let hard = wait_for("faults", "kebbie", &["board@kebbie"]);
         let mut red = facts(&[end("board@kebbie", 200, "done", None)], &[]);
         red.ci.insert("board@kebbie".into(), false);
@@ -1152,11 +1160,31 @@ mod tests {
     }
 
     #[test]
+    fn a_task_queued_only_for_a_free_place_starts_once_the_one_ahead_ends_however_it_ends() {
+        let state = crate::sh::test_dir("after-place");
+        let known = known(&["fault-r90@kebbie"], Vec::new(), &[]);
+        let asked = Asked { name: "fault-r91", prompt: "Fix the restart record", after: &["fault-r90"], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap: false, after_out_of_the_way: true };
+        let said = queue_in(&state, &Caller::Lead, &[PathBuf::from("/repos/kebbie")], &asked, &known, 100).unwrap().unwrap();
+        assert!(said.contains("once fault-r90@kebbie ends"), "{said}");
+        let wait = load(&state, "fault-r91@kebbie").unwrap();
+        assert_eq!(wait.out_of_the_way, ["fault-r90@kebbie"], "the place in line is kept on disk");
+        let gone = Wait { gone_since: Some(100), ..wait.clone() };
+        assert_eq!(next(&gone, &facts(&[], &[]), 100 + GRACE), Next::Start, "the one ahead gone from the pool without an end on record");
+        for how in ["dropped", "reset", "done"] {
+            assert_eq!(next(&wait, &facts(&[end("fault-r90@kebbie", 200, how, None)], &[]), 300), Next::Start, "{how}");
+        }
+        let asked = Asked { after_out_of_the_way: false, name: "fault-r92", ..asked };
+        queue_in(&state, &Caller::Lead, &[PathBuf::from("/repos/kebbie")], &asked, &known, 100).unwrap().unwrap();
+        assert!(load(&state, "fault-r92@kebbie").unwrap().out_of_the_way.is_empty(), "a wait asked for by name holds until that task is done");
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
     fn a_task_across_repos_queues_every_half_when_one_half_overlaps() {
         let state = crate::sh::test_dir("after-overlap-halves");
         let mut known = known(&["board@kebbie"], Vec::new(), &[]);
         known.running = vec![super::super::overlap::Running { address: "board@kebbie".into(), repo: PathBuf::from("/repos/kebbie"), files: vec!["src/status.rs".into()], prompt: String::new() }];
-        let asked = Asked { name: "faults", prompt: "Show faults in src/status.rs and hub/src/page.ts", after: &[], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap: true };
+        let asked = Asked { name: "faults", prompt: "Show faults in src/status.rs and hub/src/page.ts", after: &[], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap: true, after_out_of_the_way: false };
         queue_in(&state, &Caller::Lead, &[PathBuf::from("/repos/kebbie"), PathBuf::from("/repos/hub")], &asked, &known, 100).unwrap().unwrap();
         let halves = all(&state).into_iter().map(|wait| (wait.address(), wait.after.into_iter().map(|dep| dep.address).collect::<Vec<_>>())).collect::<HashMap<_, _>>();
         assert_eq!(halves.get("faults@hub"), Some(&vec!["board@kebbie".to_string()]), "the half with no overlap waits too, so the task starts whole");
@@ -1168,7 +1196,7 @@ mod tests {
     fn a_task_can_wait_for_a_time_alone_or_as_well_as_another_task() {
         let state = crate::sh::test_dir("after-at");
         let known = known(&["billing@api"], Vec::new(), &[]);
-        let asked = Asked { name: "nightly", prompt: "Run the import", after: &[], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: Some(1_000), overlap: false };
+        let asked = Asked { name: "nightly", prompt: "Run the import", after: &[], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: Some(1_000), overlap: false, after_out_of_the_way: false };
         let said = queue_in(&state, &Caller::User, &[PathBuf::from("/repos/web")], &asked, &known, 100).unwrap().unwrap();
         assert!(said.starts_with("Queued nightly@web: it starts from the default branch at "), "a wait for a time alone queues, with nothing to wait for: {said}");
         let wait = load(&state, "nightly@web").unwrap();
@@ -1222,7 +1250,7 @@ mod tests {
         assert_eq!(crate::title::readable("kebbie — Queued row says what it waits for", "kebbie"), "Queued row says what it waits for", "a vault note's title drops its repo");
         let state = crate::sh::test_dir("after-title");
         let known = known(&["billing@api"], Vec::new(), &[]);
-        let asked = |title| Asked { name: "web-billing", prompt: "use the rounding field. Then bill.", after: &["billing@api"], mode: None, profile: None, backlog: None, title, why: Some("it needs the rounding field"), starts_at: None, overlap: false };
+        let asked = |title| Asked { name: "web-billing", prompt: "use the rounding field. Then bill.", after: &["billing@api"], mode: None, profile: None, backlog: None, title, why: Some("it needs the rounding field"), starts_at: None, overlap: false, after_out_of_the_way: false };
         queue_in(&state, &Caller::Lead, &[PathBuf::from("/repos/web")], &asked(None), &known, 100).unwrap().unwrap();
         assert_eq!(crate::status::kept_title(&state, "web-billing@web").as_deref(), Some("Use the rounding field"));
         assert_eq!(load(&state, "web-billing@web").unwrap().why.as_deref(), Some("it needs the rounding field"), "the reason is kept with the wait");
@@ -1261,7 +1289,7 @@ mod tests {
         assert_ne!(git(&dir, &["rev-parse", &upstream]).unwrap(), landed, "the main checkout has not fetched what billing landed");
         let state = state_of(&dir);
         let address = peers::address("billing", &name_of(&dir));
-        let wait = Wait { task: "search".to_string(), repo: dir.clone(), after: vec![Dep { address: address.clone(), repo: dir.clone() }], prompt: "Search the invoices".to_string(), mode: None, profile: None, backlog: None, by: By::User, at: 100, blocked: None, gone_since: None, why: None, starts_at: None, for_files: Vec::new(), notes: Vec::new() };
+        let wait = Wait { task: "search".to_string(), repo: dir.clone(), after: vec![Dep { address: address.clone(), repo: dir.clone() }], prompt: "Search the invoices".to_string(), mode: None, profile: None, backlog: None, by: By::User, at: 100, blocked: None, gone_since: None, why: None, starts_at: None, out_of_the_way: Vec::new(), notes: Vec::new() };
         save(&state, &wait).unwrap();
         let mut told = Vec::new();
         tick_in(&state, &[end(&address, 200, "done", Some("abc fourth"))], 210, &mut super::super::launch::begin, &mut |said| told.push(said));
@@ -1327,7 +1355,7 @@ mod tests {
         let billing = peers::address("billing", &name_of(&dir));
         let before = slots(&dir).unwrap().len();
         let known = Known { open: vec![Dep { address: billing.clone(), repo: dir.clone() }], waits: Vec::new(), ends: HashMap::new(), running: Vec::new(), tracked: Default::default() };
-        let said = queue_in(&state, &Caller::User, std::slice::from_ref(&dir), &Asked { name: "search", prompt: "Search the invoices", after: &["billing"], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap: false }, &known, 100).unwrap().unwrap();
+        let said = queue_in(&state, &Caller::User, std::slice::from_ref(&dir), &Asked { name: "search", prompt: "Search the invoices", after: &["billing"], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap: false, after_out_of_the_way: false }, &known, 100).unwrap().unwrap();
         assert!(said.contains("no worktree, Space or Claude"), "{said}");
         assert_eq!(slots(&dir).unwrap().len(), before, "no worktree is claimed or made");
         assert!(!crate::repo::branch_exists(&dir, "search"), "no branch either");
@@ -1342,7 +1370,7 @@ mod tests {
         let known = known(&[], Vec::new(), &[end("billing@api", 50, "done", None)]);
         assert_eq!(plan("web-billing@web", "Use it", &["billing@api"], &known).unwrap(), Plan::Now);
         assert_eq!(plan("web-billing@web", "Use it", &["billing"], &known).unwrap(), Plan::Now);
-        let asked = Asked { name: "web-billing", prompt: "Use it", after: &["billing"], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap: false };
+        let asked = Asked { name: "web-billing", prompt: "Use it", after: &["billing"], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap: false, after_out_of_the_way: false };
         assert_eq!(queue_in(&state, &Caller::Lead, &[PathBuf::from("/repos/web")], &asked, &known, 100).unwrap(), None, "the caller starts it as usual");
         assert!(all(&state).is_empty() && !dir(&state).join("web-billing@web.json").exists());
         fs::remove_dir_all(state).unwrap();
@@ -1441,7 +1469,7 @@ mod tests {
     fn waiting_on(dir: &Path, task: &str) -> (PathBuf, Wait) {
         let state = state_of(dir);
         let address = peers::address(task, &name_of(dir));
-        let wait = Wait { task: "search".to_string(), repo: dir.to_path_buf(), after: vec![Dep { address, repo: dir.to_path_buf() }], prompt: "Search".to_string(), mode: None, profile: None, backlog: None, by: By::User, at: 100, blocked: None, gone_since: None, why: None, starts_at: None, for_files: Vec::new(), notes: Vec::new() };
+        let wait = Wait { task: "search".to_string(), repo: dir.to_path_buf(), after: vec![Dep { address, repo: dir.to_path_buf() }], prompt: "Search".to_string(), mode: None, profile: None, backlog: None, by: By::User, at: 100, blocked: None, gone_since: None, why: None, starts_at: None, out_of_the_way: Vec::new(), notes: Vec::new() };
         save(&state, &wait).unwrap();
         (state, wait)
     }
@@ -1671,7 +1699,7 @@ mod tests {
         let (dir, origin, slot, _) = task_with_a_commit("billing");
         let state = state_of(&dir);
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(CLAIM_HOLDS + 5);
-        let lost = Wait { task: "search".to_string(), repo: dir.clone(), after: vec![Dep { address: "x@y".to_string(), repo: dir.clone() }], prompt: "Search".to_string(), mode: None, profile: None, backlog: None, by: By::User, at: 100, blocked: None, gone_since: None, why: None, starts_at: None, for_files: Vec::new(), notes: Vec::new() };
+        let lost = Wait { task: "search".to_string(), repo: dir.clone(), after: vec![Dep { address: "x@y".to_string(), repo: dir.clone() }], prompt: "Search".to_string(), mode: None, profile: None, backlog: None, by: By::User, at: 100, blocked: None, gone_since: None, why: None, starts_at: None, out_of_the_way: Vec::new(), notes: Vec::new() };
         let running = Wait { task: "billing".to_string(), ..lost.clone() };
         for wait in [&lost, &running] {
             crate::state::write(&claimed_file(&state, &wait.address()), wait.to_json().to_string()).unwrap();
@@ -1819,7 +1847,7 @@ mod tests {
         let known = known(&["a@x"], vec![b], &[]);
         let error = plan("a@x", "Do a", &["b"], &known).unwrap_err();
         assert_eq!(error, "a@x cannot wait in a circle: a@x → b@x → a@x");
-        let asked = Asked { name: "a", prompt: "Do a", after: &["b"], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap: false };
+        let asked = Asked { name: "a", prompt: "Do a", after: &["b"], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap: false, after_out_of_the_way: false };
         assert!(queue_in(&state, &Caller::User, &[PathBuf::from("/repos/x")], &asked, &known, 100).is_err());
         assert_eq!(all(&state).iter().map(Wait::address).collect::<Vec<_>>(), ["b@x"]);
         fs::remove_dir_all(state).unwrap();
@@ -1841,7 +1869,7 @@ mod tests {
         for asked in ["nothing", "billing@web", "search"] {
             assert!(plan("web-billing@web", "Use it", &[asked], &known).unwrap_err().contains("no task, queued task or task done by that name"), "{asked}");
         }
-        let asked = Asked { name: "web-billing", prompt: "Use it", after: &["billing", "nothing"], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap: false };
+        let asked = Asked { name: "web-billing", prompt: "Use it", after: &["billing", "nothing"], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap: false, after_out_of_the_way: false };
         assert!(queue_in(&state, &Caller::User, &[PathBuf::from("/repos/web")], &asked, &known, 100).is_err());
         assert!(all(&state).is_empty(), "one unknown name refuses the whole wait");
         fs::remove_dir_all(state).unwrap();
@@ -1862,7 +1890,7 @@ mod tests {
     fn only_the_user_or_the_lead_can_queue_or_change_a_wait() {
         let state = crate::sh::test_dir("after-who");
         let known = known(&["billing@api"], Vec::new(), &[]);
-        let asked = Asked { name: "web-billing", prompt: "Use it", after: &["billing"], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap: false };
+        let asked = Asked { name: "web-billing", prompt: "Use it", after: &["billing"], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap: false, after_out_of_the_way: false };
         for caller in [Caller::Task("billing@api".to_string()), Caller::Agent] {
             assert!(queue_in(&state, &caller, &[PathBuf::from("/repos/web")], &asked, &known, 100).unwrap_err().contains("only the user or the lead"));
             assert!(all(&state).is_empty());

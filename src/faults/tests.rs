@@ -482,6 +482,10 @@ fn a_pointed_out_fault_starts_its_fix_at_once_past_the_daily_cap_and_two_build_a
     assert_eq!(in_flight(&state, |task| task != "fault-aa0001").unwrap(), ["fault-aa0002", "fault-aa0003"], "an ended one is let go");
     assert_eq!(in_flight(&state, |_| true).unwrap(), ["fault-aa0002", "fault-aa0003"]);
     fs::remove_dir_all(state).unwrap();
+    let source = include_str!("watch.rs");
+    let queue_fix = &source[source.find("\npub fn queue_fix(").unwrap()..];
+    let queue_fix = &queue_fix[..queue_fix.find("\n}\n").unwrap()];
+    assert!(queue_fix.contains("after: &after,") && queue_fix.contains("after_out_of_the_way: true"), "a fix waits for the one ahead only for its place, so it starts however that one ends");
 }
 
 #[test]

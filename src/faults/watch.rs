@@ -657,7 +657,7 @@ pub fn queue_fix(state: &Path, issue: &Issue, came_back: bool, pointed: bool, ch
     let prompt = fix_prompt(issue, came_back, &quotes);
     let why = format!("the fault watcher: fixes kebbie issue {}", issue.id);
     let after: Vec<&str> = start.after.iter().map(String::as_str).collect();
-    crate::tasks::queue_as(&Caller::Lead, &[repo], &crate::tasks::QueueAsked { name: &name, prompt: &prompt, after: &after, mode: None, profile: None, backlog: None, title: Some(&issue.title), why: Some(&why), starts_at: Some(start.at), overlap: !pointed })?;
+    crate::tasks::queue_as(&Caller::Lead, &[repo], &crate::tasks::QueueAsked { name: &name, prompt: &prompt, after: &after, mode: None, profile: None, backlog: None, title: Some(&issue.title), why: Some(&why), starts_at: Some(start.at), overlap: !pointed, after_out_of_the_way: true })?;
     super::started_fix(state, &name)?;
     if start.counted {
         super::count_fix(state, start.at, now)?;
@@ -668,7 +668,7 @@ pub fn queue_fix(state: &Path, issue: &Issue, came_back: bool, pointed: bool, ch
     kept.history.push(format!("fix task {name} queued by the fault watcher"));
     issues::save(&dir, &kept)?;
     let when = match (start.after.first(), start.at > now) {
-        (Some(before), _) => format!(" It starts once {before} is done, as {AT_ONCE} fix tasks build at a time at most."),
+        (Some(before), _) => format!(" It starts once {before} ends, however it ends, as {AT_ONCE} fix tasks build at a time at most."),
         (None, true) => format!(" It starts {} UTC, as {} fix tasks a day start at most.", crate::keeper::stamp(start.at), super::DAILY_FIXES),
         (None, false) => String::new(),
     };

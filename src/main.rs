@@ -739,7 +739,7 @@ fn run(arguments: &Arguments) -> Result<String> {
                 if arguments.value("--from").is_some() {
                     return Err("kebbie start --after and --at start from the default branch, so they take no --from".to_string());
                 }
-                if let Some(queued) = tasks::queue(&repos, &tasks::QueueAsked { name, prompt: prompt.unwrap_or_default(), after: &after, mode: arguments.value("--mode"), profile: arguments.value("--profile"), backlog: arguments.value("--backlog"), title: None, why: arguments.value("--why"), starts_at, overlap })? {
+                if let Some(queued) = tasks::queue(&repos, &tasks::QueueAsked { name, prompt: prompt.unwrap_or_default(), after: &after, mode: arguments.value("--mode"), profile: arguments.value("--profile"), backlog: arguments.value("--backlog"), title: None, why: arguments.value("--why"), starts_at, overlap, after_out_of_the_way: false })? {
                     keep(&vec![true; repos.len()], true);
                     return Ok(queued);
                 }
