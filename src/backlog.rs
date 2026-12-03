@@ -687,7 +687,7 @@ pub fn search(query: Option<&str>) -> Result<String> {
 pub fn search_in(backlog: &Backlog, found: &[crate::found::Item], query: &str) -> String {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let mut lines: Vec<String> = backlog.entries.iter().filter(|entry| matches_all(&format!("{} {} {} {}", entry.title, entry.summary, entry.reference, entry.area), &words))
-        .map(|entry| format!("  [{}] {}  ({} · {})", entry.priority, entry.title, entry.reference, entry.area)).collect();
+        .map(|entry| listed(entry, None)).collect();
     lines.extend(found.iter().filter(|item| matches_all(&format!("{} {}", item.line, item.repo), &words)).map(|item| format!("  [found] {}  (found:{} · {})", item.line, item.id, item.found_by())));
     if lines.is_empty() {
         return format!("Nothing in the backlog or under {} holds \"{query}\". Try other words before you file it as new.", crate::found::SECTION);
@@ -722,6 +722,8 @@ mod tests {
         assert_eq!(said, "2 items for \"Suite RED\", from the backlog as kebbie last read it and from Found by tasks:\n  [high] The suite is red inside a task  (local:suite-red · app)\n  [found] The suite is red in a task's sandbox  (found:f3 · found 2× · by a, b)");
         assert!(search_in(&backlog, &found, "worktree").contains("suite-red"), "the summary counts");
         assert!(search_in(&backlog, &found, "vault rounding").starts_with("Nothing in the backlog"));
+        let drafting = Backlog { entries: vec![Entry { shape: crate::backlog_file::Shape { state: Some(crate::backlog_file::State::Drafting), ..Default::default() }, ..entry("vault") }], ..backlog };
+        assert_eq!(search_in(&drafting, &[], "fix"), "1 item for \"fix\", from the backlog as kebbie last read it and from Found by tasks:\n  [high] Fix it  (ABC-1 · app)  drafting", "a task sees the state of what it filed, as the list shows it");
     }
 
     fn entry(source: &str) -> Entry {
