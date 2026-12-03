@@ -70,18 +70,34 @@ pub fn done(cwd: &Path, name: Option<&str>) -> Result<String> {
 // landed: the commits a push already out named, which the branch no longer holds.
 pub fn done_landed(cwd: &Path, name: Option<&str>, landed: Option<&str>) -> Result<String> {
     let repo = main_checkout(cwd)?;
-    let task = task_of(&find_task(&repo, name, cwd)?).to_string();
     let state = state_dir()?;
-    let address = peers::address(&task, &name_of(&repo));
+    let slot = match to_close(&repo, name, cwd, &state)? {
+        ToClose::Open(slot) => slot,
+        ToClose::Closed(closed) => return Ok(closed.to_string()),
+    };
+    let address = peers::address(task_of(&slot), &name_of(&repo));
     let vault = crate::task_note::linked(&state, &address).and_then(|_| crate::vault_cli::detect());
     close_task(cwd, name, vault.as_ref(), landed).map(|closed| closed.to_string())
 }
 
+enum ToClose {
+    Open(Slot),
+    Closed(Notice),
+}
+
+// Every close looks its task up here, so one closed before answers Closed already rather than No task.
+fn to_close(repo: &Path, name: Option<&str>, cwd: &Path, state: &Path) -> Result<ToClose> {
+    match find_task(repo, name, cwd) {
+        Ok(slot) => Ok(ToClose::Open(slot)),
+        Err(error) => closed_before(repo, name, state).map(ToClose::Closed).ok_or(error),
+    }
+}
+
 pub(super) fn close_task(cwd: &Path, name: Option<&str>, vault: Option<&crate::vault_cli::Cli>, landed: Option<&str>) -> Result<Notice> {
     let repo = main_checkout(cwd)?;
-    let found = match find_task(&repo, name, cwd) {
-        Ok(found) => found,
-        Err(error) => return closed_before(&repo, name, &state_dir()?).ok_or(error),
+    let found = match to_close(&repo, name, cwd, &state_dir()?)? {
+        ToClose::Open(found) => found,
+        ToClose::Closed(closed) => return Ok(closed),
     };
     let _closing = Closing::take(&state_dir()?, &peers::address(task_of(&found), &name_of(&repo)))?;
     let slot = find_task(&repo, name, cwd)?;
@@ -130,6 +146,7 @@ fn closed_before(repo: &Path, name: Option<&str>, state: &Path) -> Option<Notice
     let address = peers::address(task, &name_of(repo));
     let end = messages::load_in(state).into_iter().rfind(|message| message.ended && message.to == address)?;
     (messages::ended_how(&end) == Some("done")).then_some(())?;
+    super::after::load(state, &address).is_none().then_some(())?;
     forget_closed(task, repo, state);
     Some(Notice::new(Tone::Done, "Closed already: its work is on the default branch").detail("task", task))
 }
@@ -781,7 +798,22 @@ mod tests {
         assert!(said.contains("Closed already"), "the second close of a close cut off past its end finishes it: {said}");
         assert!(closed_before(&repo, None, &dir).is_none(), "without a name there is no task to look up");
         assert!(closed_before(&repo, Some("search"), &dir).is_none());
+        queued(&dir, "billing", &repo, "Fix billing again");
+        assert!(closed_before(&repo, Some("billing"), &dir).is_none(), "a task queued again under the name is not closed, and keeps what it holds");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn kebbie_done_on_a_task_closed_already_says_so() {
+        let repo = repo();
+        let task = format!("closed-{}", std::process::id());
+        let state = crate::lead::state_dir().unwrap();
+        let never = done(&repo, Some(&task)).unwrap_err();
+        assert!(never.contains("No task"), "a task never closed is not there: {never}");
+        messages::log_end_in(&state, &task, &name_of(&repo), "done", Some("abc1234 Bill"), None).unwrap();
+        let again = done(&repo, Some(&task)).unwrap_or_else(|error| error);
+        assert!(again.contains("Closed already"), "done on a task whose worktree is freed reads its end on record: {again}");
+        std::fs::remove_dir_all(repo).unwrap();
     }
 
     #[test]
