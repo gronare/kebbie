@@ -85,3 +85,32 @@ fn after_a_kebbie_update_restart_leaves_a_busy_task_a_drafted_one_and_a_codex_ta
         assert!(resumed(&lab, task).is_none(), "{task} was not restarted");
     }
 }
+
+// herdr's own restore after a reboot: a new agent process, resumed as a plain claude --resume without kebbie's role.
+fn rebooted(lab: &Lab, task: &str, session: &str) -> std::process::Child {
+    let process = std::process::Command::new("sleep").arg("300").spawn().unwrap();
+    fs::write(lab.root.join("pid"), process.id().to_string()).unwrap();
+    fs::write(lab.root.join(format!("argv-p_{task}")), json!(["claude", "--resume", session]).to_string()).unwrap();
+    process
+}
+
+#[test]
+fn a_task_left_without_its_role_by_a_second_reboot_is_restarted_with_it_again() {
+    let lab = Lab::new("restart-reboots");
+    let worktree = lab.start("search", "Add the search page", &[]);
+    with_session(&lab, "search", &worktree, false);
+    let mut first = rebooted(&lab, "search", "s-search");
+    let said = lab.ok(&["restart"]);
+    assert!(said.contains("  search: restarted, as it runs without its task role"), "the first reboot's loss is mended: {said}");
+    let mut second = rebooted(&lab, "search", "s-search");
+    let said = lab.ok(&["restart"]);
+    assert!(said.contains("  search: restarted, as it runs without its task role"), "a record from the restart after an earlier reboot holds nothing back: {said}");
+    assert!(resumed(&lab, "search").is_some());
+    fs::write(lab.root.join("argv-p_search"), json!(["claude", "--resume", "s-search"]).to_string()).unwrap();
+    let said = lab.ok(&["restart"]);
+    assert!(said.contains("  search: stale, held: it runs without its task role after a restart already; restarting again would not mend it"), "the process a restart started without its role is not restarted again: {said}");
+    for process in [&mut first, &mut second] {
+        let _ = process.kill();
+        let _ = process.wait();
+    }
+}

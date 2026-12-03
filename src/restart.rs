@@ -512,6 +512,8 @@ fn load_asked(state: &Path) -> Map<String, Value> {
 }
 
 const COOLDOWN: u64 = 30 * 60;
+// ps gives a start to the second, read against a clock that moves on before kebbie reads it.
+const START_SLACK: u64 = 5;
 
 fn restarted_file(state: &Path) -> Result<PathBuf> {
     Ok(restart_dir(state)?.join("restarted.json"))
@@ -535,7 +537,13 @@ pub fn on_installed(reasons: &mut Vec<String>, started: Option<&str>, installed:
     }
 }
 
-// Why a stale session must not be restarted again: kebbie restarted it lately, or a restart left it where it was, on the same Claude Code or on the kebbie it was restarted to leave; `now` is the entry this restart would record.
+// A missing role or broken hooks belong to one process: a reboot or herdr's restore starts another, which a restart can mend again.
+fn same_process(last: &Value, now: &Value) -> bool {
+    let start = |entry: &Value| entry["start"].as_u64();
+    last["pid"].as_u64().is_some() && last["pid"] == now["pid"] && start(last).zip(start(now)).is_some_and(|(last, now)| last.abs_diff(now) <= START_SLACK)
+}
+
+// Why a stale session must not be restarted again: kebbie restarted it lately, or a restart left it where it was, on the same Claude Code, in the same process without its role or hooks, or on the kebbie it was restarted to leave; `now` is the entry this restart would record.
 pub fn held_back(last: Option<&Value>, now: &Value, manual: bool) -> Option<String> {
     let last = last?;
     let when = last["at"].as_u64()?;
@@ -543,7 +551,8 @@ pub fn held_back(last: Option<&Value>, now: &Value, manual: bool) -> Option<Stri
     let reasons: Vec<&str> = now["reasons"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     let same_claude = !sticky(now).is_empty() && last["exe"] == now["exe"] && sticky(last) == sticky(now);
     let same_kebbie = !manual && reasons.contains(&KEBBIE_UPDATE) && !now["kebbie"].is_null() && last["kebbie"] == now["kebbie"] && last["started"] == now["started"];
-    let held = |reason: &&str| (same_claude && sticky(now).contains(reason)) || (same_kebbie && *reason == KEBBIE_UPDATE);
+    let same_process = same_process(last, now);
+    let held = |reason: &&str| (same_claude && sticky(now).contains(reason) && (binary_reason(reason) || same_process)) || (same_kebbie && *reason == KEBBIE_UPDATE);
     if !reasons.is_empty() && reasons.iter().all(held) {
         let left = sticky(now);
         return Some(if same_claude && left.iter().any(|reason| binary_reason(reason)) {
@@ -825,6 +834,18 @@ pub fn note_attempt<T>(restarted: &mut Map<String, Value>, session: &str, entry:
     true
 }
 
+// The record names the process the restart started, so it holds back only that one; with none read, it holds back nothing that a process carries.
+pub fn after_restart(mut record: Value, started: Option<(u32, u64)>) -> Value {
+    record["pid"] = started.map_or(Value::Null, |(pid, _)| json!(pid));
+    record["start"] = started.map_or(Value::Null, |(_, start)| json!(start));
+    record
+}
+
+fn spawned(pane: &Pane) -> Option<(u32, u64)> {
+    let process = agent_process(&herdr::process_info(&pane.pane).ok()?, pane.agent)?;
+    Some((process.pid, started(process.pid)?))
+}
+
 pub fn told_failure(label: &str, error: &str) -> Option<String> {
     refusal(error).is_none().then(|| format!("Restarting {label} failed: {error}"))
 }
@@ -1011,7 +1032,7 @@ pub fn run_counted(mode: Mode, memory: &mut Memory, only: Option<&str>, counted:
         } else {
             (None, None)
         };
-        let record = json!({ "at": at, "exe": exe.as_deref().map(|exe| exe.to_string_lossy().to_string()), "reasons": reasons, "kebbie": kebbie, "started": started_on });
+        let record = json!({ "at": at, "exe": exe.as_deref().map(|exe| exe.to_string_lossy().to_string()), "reasons": reasons, "kebbie": kebbie, "started": started_on, "pid": process.pid, "start": start });
         if !reasons.is_empty() && let Some(why) = held_back(restarted.get(&session), &record, matches!(mode, Mode::Manual { .. } | Mode::Restore)) {
             lines.push(Line { label: pane.label.clone(), said: format!("{HELD}{why}"), stale: lead, reasons: reasons.clone() });
             continue;
@@ -1050,6 +1071,7 @@ pub fn run_counted(mode: Mode, memory: &mut Memory, only: Option<&str>, counted:
             continue;
         }
         let done = SessionLock::take(&state, &session).and_then(|_lock| perform(&pane, process.cwd.as_deref(), args.as_ref().map_or(Some(&[][..]), Option::as_deref), &session, lead));
+        let record = after_restart(record, done.is_ok().then(|| spawned(&pane)).flatten());
         if note_attempt(&mut restarted, &session, record, &done) {
             crate::state::write(&restarted_file(&state)?, Value::Object(restarted.clone()).to_string())?;
         }
@@ -1179,9 +1201,9 @@ mod tests {
         assert!(run.find("hooks_gone_in").unwrap() < run.find("held_back(").unwrap(), "the reason counts like any other, so a busy session restarts once idle");
         assert!(sticky(&json!({ "reasons": [HOOKS_GONE] })) == [HOOKS_GONE], "a restart that left the hooks broken is not repeated");
         let exe = "/v/2.1.310";
-        let held = held_back(Some(&entry(1000, exe, &[HOOKS_GONE], None, None)), &entry(99_999, exe, &[HOOKS_GONE], None, None), true).unwrap();
+        let held = held_back(Some(&in_process(entry(1000, exe, &[HOOKS_GONE], None, None))), &in_process(entry(99_999, exe, &[HOOKS_GONE], None, None)), true).unwrap();
         assert_eq!(held, "its hooks run a kebbie that is gone after a restart already; restarting again would not mend it", "the held line names its own reason, not Claude Code's version");
-        let held = held_back(Some(&entry(1000, exe, &[NO_ROLE], None, None)), &entry(99_999, exe, &[NO_ROLE], None, None), true).unwrap();
+        let held = held_back(Some(&in_process(entry(1000, exe, &[NO_ROLE], None, None))), &in_process(entry(99_999, exe, &[NO_ROLE], None, None)), true).unwrap();
         assert_eq!(held, "it runs without its task role after a restart already; restarting again would not mend it");
         let restarted = Line { label: "billing@app".to_string(), said: "restarted".to_string(), stale: false, reasons: vec![HOOKS_GONE.to_string()] };
         assert_eq!(report(&with_reasons(vec![restarted.clone()]))[1], "  billing@app: restarted, as its hooks run a kebbie that is gone", "kebbie restart says why it restarted a session");
@@ -1207,9 +1229,31 @@ mod tests {
         assert_eq!((restore(false), restore(true)), (Verdict::Restart, Verdict::Restart), "with restart.auto off and the user in its pane, the restored lead gets its role back");
         assert_eq!(decide(Mode::Restore, true, &facts(true, false, false, 0), || false), Verdict::Busy, "a turn is never cut off");
         assert_eq!(with_draft(Mode::Restore, Verdict::Restart, || Draft::Unreadable), Verdict::Drafted, "a box kebbie cannot read may hold what the user typed since");
-        let entry = |at: u64| json!({ "at": at, "exe": "/bin/claude", "reasons": [LEAD_NO_ROLE] });
+        let entry = |at: u64| json!({ "at": at, "exe": "/bin/claude", "reasons": [LEAD_NO_ROLE], "pid": 4242, "start": 7 });
         assert!(held_back(Some(&entry(0)), &entry(10), true).is_some_and(|why| why.contains("restarting again would not mend it")), "a restart that left it without its role is not repeated");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn in_process(mut entry: Value) -> Value {
+        (entry["pid"], entry["start"]) = (json!(4242), json!(5000));
+        entry
+    }
+
+    #[test]
+    fn a_restart_that_left_a_session_without_its_role_holds_back_only_the_process_it_started() {
+        let exe = "/v/2.1.310";
+        let restarted = after_restart(entry(1000, exe, &[NO_ROLE], None, None), Some((4242, 1003)));
+        let now = |pid: u64, start: u64| json!({ "at": 99_999, "exe": exe, "reasons": [NO_ROLE], "pid": pid, "start": start });
+        assert!(held_back(Some(&restarted), &now(4242, 1003 + START_SLACK), true).is_some(), "the Claude the restart started without its role is not restarted again");
+        assert_eq!(held_back(Some(&restarted), &now(777, 90_000), true), None, "a reboot or herdr's restore started another Claude without its role, which a restart mends again");
+        assert_eq!(held_back(Some(&restarted), &now(4242, 90_000), true), None, "a process id used again after a reboot is another process");
+        assert_eq!(held_back(Some(&entry(1000, exe, &[NO_ROLE], None, None)), &now(4242, 1003), true), None, "a record that names no process, written before kebbie kept one, holds nothing back");
+        assert_eq!(held_back(Some(&after_restart(entry(1000, exe, &[LEAD_NO_ROLE], None, None), None)), &json!({ "at": 99_999, "exe": exe, "reasons": [LEAD_NO_ROLE], "pid": 4242, "start": 1003 }), true), None, "a restart whose new process could not be read holds nothing back");
+        let newer = ["a newer Claude Code"];
+        assert!(held_back(Some(&after_restart(entry(1000, exe, &newer, None, None), Some((4242, 1003)))), &json!({ "at": 99_999, "exe": exe, "reasons": newer, "pid": 777, "start": 90_000 }), true).is_some(), "the shell starts the same older Claude Code in any process");
+        let source = include_str!("restart.rs");
+        let run = &source[source.find("\npub fn run_counted(").unwrap()..];
+        assert!(run.find("after_restart(record").unwrap() < run.find("note_attempt(").unwrap(), "the record kept names the process the restart started");
     }
 
     #[test]

@@ -9,6 +9,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - The lead starts each line that needs you with 🔴, so a reply without one asks nothing of you.
 
 ### Fixed
+- After every reboot, kebbie restart gives each task that herdr resumed its role back, not only after the first.
 - A task in the sandbox can show the backlog template, mark a kept row filed and list the areas when it files a backlog item, and a backlog search shows each item's state.
 
 ## 0.43.1
