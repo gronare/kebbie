@@ -79,7 +79,11 @@ pub fn done_landed(cwd: &Path, name: Option<&str>, landed: Option<&str>) -> Resu
 
 pub(super) fn close_task(cwd: &Path, name: Option<&str>, vault: Option<&crate::vault_cli::Cli>, landed: Option<&str>) -> Result<Notice> {
     let repo = main_checkout(cwd)?;
-    let _closing = Closing::take(&state_dir()?, &peers::address(task_of(&find_task(&repo, name, cwd)?), &name_of(&repo)))?;
+    let found = match find_task(&repo, name, cwd) {
+        Ok(found) => found,
+        Err(error) => return closed_before(&repo, name, &state_dir()?).ok_or(error),
+    };
+    let _closing = Closing::take(&state_dir()?, &peers::address(task_of(&found), &name_of(&repo)))?;
     let slot = find_task(&repo, name, cwd)?;
     fetch(&repo)?;
     let upstream = default_branch(&repo)?;
@@ -88,26 +92,8 @@ pub(super) fn close_task(cwd: &Path, name: Option<&str>, vault: Option<&crate::v
     let state = crate::lead::state_dir()?;
     let landed = landed.map(str::to_string).or_else(|| crate::ci::load(&state, &address).map(|watch| watch.pushed.commits).filter(|commits| !commits.is_empty()))
         .or_else(|| git(&slot.path, &["log", "--reverse", "--format=%h %s", &format!("{}..HEAD", crate::repo::tracking(&upstream))]).ok().filter(|commits| !commits.is_empty()));
-    let finished = finish(&repo, &slot, &upstream, &crate::lead::state_dir()?, vault)?;
-    forget_session(task_of(&slot), &repo);
-    forget_approval(task_of(&slot), &repo);
-    super::plan::forget(task_of(&slot), &repo);
-    crate::kebbie_questions::forget(&peers::address(task_of(&slot), &name_of(&repo)));
-    crate::commit_tests::forget(task_of(&slot), &repo);
-    super::accept::forget(task_of(&slot), &repo);
-    crate::permit::forget(&peers::address(task_of(&slot), &name_of(&repo)));
-    super::follow::forget(&peers::address(task_of(&slot), &name_of(&repo)));
-    super::park::forget(&peers::address(task_of(&slot), &name_of(&repo)));
-    crate::review::forget(task_of(&slot), &repo);
-    crate::assessment::forget(task_of(&slot), &repo);
-    crate::obstacle::forget(task_of(&slot), &repo);
-    crate::rules_check::forget(task_of(&slot), &repo);
-    crate::report::forget_card(task_of(&slot), &repo);
-    crate::evidence::forget(task_of(&slot), &repo);
-    super::after::settle_ci(&state, &address);
-    crate::recover::forget(&state, &address);
-    forget_held_prompt(&address);
-    end_life(task_of(&slot), &repo, "done", landed.as_deref(), None);
+    let finished = finish_landed(&repo, &slot, &upstream, &crate::lead::state_dir()?, vault, landed.as_deref())?;
+    forget_closed(task_of(&slot), &repo, &state);
     let finished = name_open_halves(finished, task_of(&slot), &repo, &state, "done");
     Ok(match close_space(workspace) {
         Some(error) => finished.detail("space", error),
@@ -115,7 +101,45 @@ pub(super) fn close_task(cwd: &Path, name: Option<&str>, vault: Option<&crate::v
     })
 }
 
+// What a closed task leaves behind goes, so a later task by the same name starts clean.
+fn forget_closed(task: &str, repo: &Path, state: &Path) {
+    let address = peers::address(task, &name_of(repo));
+    forget_session(task, repo);
+    forget_approval(task, repo);
+    super::plan::forget(task, repo);
+    crate::kebbie_questions::forget(&address);
+    crate::commit_tests::forget(task, repo);
+    super::accept::forget(task, repo);
+    crate::permit::forget(&address);
+    super::follow::forget(&address);
+    super::park::forget(&address);
+    crate::review::forget(task, repo);
+    crate::assessment::forget(task, repo);
+    crate::obstacle::forget(task, repo);
+    crate::rules_check::forget(task, repo);
+    crate::report::forget_card(task, repo);
+    crate::evidence::forget(task, repo);
+    super::after::settle_ci(state, &address);
+    crate::recover::forget(state, &address);
+    forget_held_prompt(&address);
+}
+
+// A close cut off once the task's end was on record finished its work already: closing it again finishes the rest and says so.
+fn closed_before(repo: &Path, name: Option<&str>, state: &Path) -> Option<Notice> {
+    let task = name?;
+    let address = peers::address(task, &name_of(repo));
+    let end = messages::load_in(state).into_iter().rfind(|message| message.ended && message.to == address)?;
+    (messages::ended_how(&end) == Some("done")).then_some(())?;
+    forget_closed(task, repo, state);
+    Some(Notice::new(Tone::Done, "Closed already: its work is on the default branch").detail("task", task))
+}
+
+#[cfg(test)]
 pub(super) fn finish(repo: &Path, slot: &Slot, upstream: &str, state: &Path, vault: Option<&crate::vault_cli::Cli>) -> Result<Notice> {
+    finish_landed(repo, slot, upstream, state, vault, None)
+}
+
+pub(super) fn finish_landed(repo: &Path, slot: &Slot, upstream: &str, state: &Path, vault: Option<&crate::vault_cli::Cli>, landed: Option<&str>) -> Result<Notice> {
     let task = task_of(slot);
     if !is_clean(&slot.path)? {
         return Notice::new(Tone::You, "Not closed: it has uncommitted changes").you("Commit them in its Space, or drop the task.").detail("task", task).err();
@@ -128,6 +152,8 @@ pub(super) fn finish(repo: &Path, slot: &Slot, upstream: &str, state: &Path, vau
         let main = upstream.trim_start_matches("origin/");
         return Notice::new(Tone::You, format!("Not closed: some of its commits are not on {main}")).you("Push them first, or drop the task.").detail("task", task).detail("commits", missing.join("\n")).err();
     }
+    // The end goes on record before the worktree is freed, so a close cut off past here never leaves a task that is neither open nor done.
+    messages::log_end_in(state, task, &name_of(repo), "done", landed, None).map_err(|error| format!("Not closed: kebbie could not record that {task} is done, so its worktree stays as it is: {error}"))?;
     let freed = release(repo, slot, upstream)?;
     let address = peers::address(task, &name_of(repo));
     forget_address(state, &address);
@@ -475,17 +501,17 @@ mod tests {
     fn done_drop_and_reset_forget_the_approval() {
         let source = include_str!("finish.rs");
         let body = |name: &str| { let start = source.find(&format!("\nfn {name}(")).or_else(|| source.find(&format!("\npub fn {name}("))).or_else(|| source.find(&format!("\npub(super) fn {name}("))).unwrap(); &source[start..start + source[start..].find("\n}\n").unwrap()] };
-        assert!(body("done").contains("done_landed(") && body("done_landed").contains("close_task(") && body("close_task").contains("forget_approval("));
+        assert!(body("done").contains("done_landed(") && body("done_landed").contains("close_task(") && body("close_task").contains("forget_closed(") && body("forget_closed").contains("forget_approval("));
         assert!(body("discard").contains("forget_approval("));
         assert!(body("reset").contains("discard("));
-        assert!(body("close_task").contains("review::forget(") && body("discard").contains("review::forget("), "a later task by the same name must not show this one's review");
-        assert!(body("close_task").contains("report::forget_card(") && body("discard").contains("report::forget_card("), "a later task by the same name must not show this one's card");
-        assert!(body("close_task").contains("evidence::forget(") && body("discard").contains("evidence::forget("), "a later task by the same name must not show this one's test runs");
-        assert!(body("close_task").contains("permit::forget(") && body("discard").contains("permit::forget("), "done, drop and reset take the push permission back");
-        assert!(body("close_task").contains("follow::forget(") && body("discard").contains("follow::forget("), "a later task by the same name must not follow main unasked");
-        assert!(body("close_task").contains("park::forget(") && body("discard").contains("park::forget("), "a later task by the same name must not start out parked");
-        assert!(body("finish").contains("forget_address(") && body("discard").contains("forget_address("), "a later task by the same name must not inherit this one's Problem pass or title");
-        assert!(body("close_task").contains("forget_held_prompt(") && body("discard").contains("forget_held_prompt("), "a prompt still held for the task is never typed into a later task by the same name");
+        assert!(body("forget_closed").contains("review::forget(") && body("discard").contains("review::forget("), "a later task by the same name must not show this one's review");
+        assert!(body("forget_closed").contains("report::forget_card(") && body("discard").contains("report::forget_card("), "a later task by the same name must not show this one's card");
+        assert!(body("forget_closed").contains("evidence::forget(") && body("discard").contains("evidence::forget("), "a later task by the same name must not show this one's test runs");
+        assert!(body("forget_closed").contains("permit::forget(") && body("discard").contains("permit::forget("), "done, drop and reset take the push permission back");
+        assert!(body("forget_closed").contains("follow::forget(") && body("discard").contains("follow::forget("), "a later task by the same name must not follow main unasked");
+        assert!(body("forget_closed").contains("park::forget(") && body("discard").contains("park::forget("), "a later task by the same name must not start out parked");
+        assert!(body("finish_landed").contains("forget_address(") && body("discard").contains("forget_address("), "a later task by the same name must not inherit this one's Problem pass or title");
+        assert!(body("forget_closed").contains("forget_held_prompt(") && body("discard").contains("forget_held_prompt("), "a prompt still held for the task is never typed into a later task by the same name");
         assert!(source.contains("\npub fn drop(cwd: &Path, name: Option<&str>, force: bool) -> Result<String> {\n    discard(cwd, name, force, \"dropped\", None)"));
         assert!(source.contains("discard(cwd, None, false, \"dropped\", Some(ROUTINE_OK))"), "a routine's ok closes like a drop, marked ok");
     }
@@ -720,6 +746,55 @@ mod tests {
         assert!(missing[0].starts_with(&fourth) && missing[0].ends_with("fourth"), "{missing:?}");
         git(&dir, &["update-ref", &format!("refs/remotes/{upstream}"), "billing"]).unwrap();
         assert!(missing_from(&slot.path, &upstream).unwrap().is_empty());
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_close_records_the_task_done_before_it_frees_the_worktree() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        git(&dir, &["update-ref", &format!("refs/remotes/{upstream}"), "billing"]).unwrap();
+        let state = state_of(&dir);
+        let record = crate::tasks::pool::task_record(&slot.path).unwrap();
+        let git_dir = record.parent().unwrap().to_path_buf();
+        let writable = std::fs::metadata(&git_dir).unwrap().permissions();
+        let mut locked = writable.clone();
+        locked.set_readonly(true);
+        std::fs::set_permissions(&git_dir, locked).unwrap();
+        let cut_off = finish_landed(&dir, &slot, &upstream, &state, None, Some("abc1234 Bill in cents"));
+        std::fs::set_permissions(&git_dir, writable).unwrap();
+        assert!(cut_off.is_err(), "the release stopped partway");
+        let end = messages::load_in(&state).into_iter().rfind(|message| message.ended && message.to == peers::address("billing", &name_of(&dir)));
+        assert_eq!(end.as_ref().and_then(messages::ended_how), Some("done"), "a close cut off while it frees the worktree has the task done on record, so a task waiting for it never reads it as gone");
+        assert_eq!(end.and_then(|end| end.landed).as_deref(), Some("abc1234 Bill in cents"));
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn closing_a_task_again_once_its_end_is_on_record_says_it_is_closed() {
+        let dir = crate::sh::test_dir("closed-before");
+        let repo = dir.join("web");
+        assert!(closed_before(&repo, Some("billing"), &dir).is_none(), "a task never ended is not closed");
+        messages::log_end_in(&dir, "billing", "web", "dropped", None, None).unwrap();
+        assert!(closed_before(&repo, Some("billing"), &dir).is_none(), "a dropped task was not closed as done");
+        messages::log_end_in(&dir, "billing", "web", "done", Some("abc1234 Bill"), None).unwrap();
+        let said = closed_before(&repo, Some("billing"), &dir).map(|closed| closed.to_string()).unwrap_or_default();
+        assert!(said.contains("Closed already"), "the second close of a close cut off past its end finishes it: {said}");
+        assert!(closed_before(&repo, None, &dir).is_none(), "without a name there is no task to look up");
+        assert!(closed_before(&repo, Some("search"), &dir).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_branch_git_cannot_delete_never_fails_a_release() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        git(&dir, &["update-ref", &format!("refs/remotes/{upstream}"), "billing"]).unwrap();
+        let lock = dir.join(".git/refs/heads/billing.lock");
+        std::fs::write(&lock, "").unwrap();
+        let freed = release(&dir, &slot, &upstream);
+        std::fs::remove_file(&lock).unwrap();
+        let freed = freed.unwrap().unwrap_or_default();
+        assert!(freed.contains("kept branch billing, as git could not delete it"), "{freed}");
+        assert!(find_task(&dir, Some("billing"), &dir).is_err(), "the slot is free all the same");
         cleanup(dir, origin, &slot);
     }
 }

@@ -167,18 +167,21 @@ pub(super) fn release_with(repo: &Path, slot: &Slot, upstream: &str, folders: &[
         match (on != task).then(|| super::finish::unlanded(repo, upstream, task)) {
             Some(Ok(missing)) if !missing.is_empty() => kept = Some(format!("kept branch {task}, which has {} not on {default}", crate::board::widgets::plural(missing.len(), "commit"))),
             Some(Err(error)) => kept = Some(format!("kept branch {task}, as its commits could not be compared with {default}: {error}")),
-            _ => {
-                git(repo, &["branch", "-D", task])?;
-            }
+            _ => kept = deleted(repo, task),
         }
     }
     // The slot may be on a branch the user had before the task, with commits only there; only one created since the slot was claimed is the task's.
     if on != task && mine(&on) && claimed.is_some_and(|claimed| created_since(repo, &on, claimed)) {
-        git(repo, &["branch", "-D", &on])?;
+        kept = kept.into_iter().chain(deleted(repo, &on)).reduce(|one, other| format!("{one}; {other}"));
     }
     let freed = tidy(repo, &slot.path, upstream, folders);
     let said: Vec<String> = ran.into_iter().chain(kept).chain(freed).collect();
     Ok((!said.is_empty()).then(|| said.join("; ")))
+}
+
+// The slot is free by now, so a branch that will not go is said in the freed line and never fails the release.
+fn deleted(repo: &Path, branch: &str) -> Option<String> {
+    git(repo, &["branch", "-D", branch]).err().map(|error| format!("kept branch {branch}, as git could not delete it: {error}"))
 }
 
 fn created_since(repo: &Path, branch: &str, since: std::time::SystemTime) -> bool {

@@ -1315,7 +1315,8 @@ mod tests {
         let source = include_str!("finish.rs");
         let close = &source[source.find("\npub(super) fn close_task(").unwrap()..];
         let close = &close[..close.find("\n}\n").unwrap()];
-        assert!(close.contains("end_life(task_of(&slot), &repo, \"done\", landed.as_deref(), None)") && close.contains("watch.pushed.commits"), "done records the commits the push or its CI watch named");
+        let finish = &source[source.find("\npub(super) fn finish_landed(").unwrap()..];
+        assert!(close.contains("finish_landed(&repo, &slot, &upstream, &crate::lead::state_dir()?, vault, landed.as_deref())") && close.contains("watch.pushed.commits") && finish.contains("messages::log_end_in(state, task, &name_of(repo), \"done\", landed, None)"), "done records the commits the push or its CI watch named");
         fs::remove_dir_all(state).unwrap();
     }
 
@@ -1432,8 +1433,8 @@ mod tests {
         crate::ci::forget(&state, "billing@api");
         assert_eq!(ticked(&state, &log, 220).0.len(), 1, "green: the watch is gone and it starts");
         let source = include_str!("finish.rs");
-        let close = &source[source.find("\npub(super) fn close_task(").unwrap()..];
-        assert!(close[..close.find("\n}\n").unwrap()].contains("super::after::settle_ci(&state, &address)"));
+        let forget = &source[source.find("\nfn forget_closed(").unwrap()..];
+        assert!(forget[..forget.find("\n}\n").unwrap()].contains("super::after::settle_ci(state, &address)"));
         fs::remove_dir_all(state).unwrap();
     }
 

@@ -263,8 +263,12 @@ pub fn shown_report(messages: &[Message], report: &Message) -> Message {
 
 // The end of a task's life, so a later task by the same name does not inherit its reports; landed is the "sha subject" lines a done task put on the default branch.
 pub fn log_end(task: &str, repo: &str, how: &str, landed: Option<&str>, kind: Option<&str>) -> Result<()> {
+    log_end_in(&state_dir()?, task, repo, how, landed, kind)
+}
+
+pub fn log_end_in(dir: &Path, task: &str, repo: &str, how: &str, landed: Option<&str>, kind: Option<&str>) -> Result<()> {
     let id = new_id("end");
-    append(&json!({ "id": id, "at": now(), "from": "kebbie", "to": peers::address(task, repo), "text": format!("{task} ended ({how})"), "state": "ended", "landed": landed, "kind": kind }))
+    append_in(dir, &json!({ "id": id, "at": now(), "from": "kebbie", "to": peers::address(task, repo), "text": format!("{task} ended ({how})"), "state": "ended", "landed": landed, "kind": kind }), ROTATE_BYTES)
 }
 
 pub fn ended_how(message: &Message) -> Option<&str> {

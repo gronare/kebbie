@@ -10,6 +10,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 - After every reboot, kebbie restart gives each task that herdr resumed its role back, not only after the first.
+- A task whose close was cut off by a restart or an update still counts as done, so a task waiting for it starts, and closing it again says it is closed already.
 - A task in the sandbox can show the backlog template, mark a kept row filed and list the areas when it files a backlog item, and a backlog search shows each item's state.
 
 ## 0.43.1
