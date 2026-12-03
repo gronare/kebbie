@@ -613,29 +613,67 @@ fn hook_file(state: &Path, address: &str) -> PathBuf {
     state.join("evidence").join(format!("{address}.hook.json"))
 }
 
-// What the hook saw besides test runs: when it last ran, and commands that looked like test runs but are not in the list.
+// What the hook saw besides test runs: when it last ran, when it last ran a command that could check something, since when a check waits for one, whether its next firing is kebbie's own report still running, and commands that looked like test runs but are not in the list.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Seen {
     pub at: Option<u64>,
+    pub ran: Option<u64>,
+    pub check_since: Option<u64>,
+    pub skip_next: bool,
     pub unrecorded: Vec<String>,
 }
 
 pub fn seen_in(state: &Path, address: &str) -> Seen {
     let value: Value = fs::read_to_string(hook_file(state, address)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-    Seen { at: value["at"].as_u64(), unrecorded: value["unrecorded"].as_array().into_iter().flatten().filter_map(|command| command.as_str().map(str::to_string)).collect() }
+    Seen { at: value["at"].as_u64(), ran: value["ran"].as_u64(), check_since: value["check_since"].as_u64(), skip_next: value["skip_next"].as_bool().unwrap_or(false), unrecorded: value["unrecorded"].as_array().into_iter().flatten().filter_map(|command| command.as_str().map(str::to_string)).collect() }
 }
 
-fn note_seen(state: &Path, address: &str, unrecorded: Option<String>, at: u64) {
+pub(crate) fn note_seen(state: &Path, address: &str, command: &str, unrecorded: Option<String>, at: u64) {
     let _lock = Lock::take(state, address);
     let mut seen = seen_in(state, address);
     seen.at = Some(at);
+    if seen.skip_next {
+        seen.skip_next = false;
+    } else if checks_something(command) {
+        seen.ran = Some(at);
+    }
     if let Some(command) = unrecorded.map(|command| command.trim_start_matches("./").to_string()) {
         seen.unrecorded.retain(|known| *known != command);
         seen.unrecorded.push(command);
         let start = seen.unrecorded.len().saturating_sub(UNRECORDED_KEPT);
         seen.unrecorded.drain(..start);
     }
-    let _ = crate::state::write(&hook_file(state, address), json!({ "at": seen.at, "unrecorded": seen.unrecorded }).to_string());
+    write_seen(state, address, &seen);
+}
+
+fn write_seen(state: &Path, address: &str, seen: &Seen) {
+    let _ = crate::state::write(&hook_file(state, address), json!({ "at": seen.at, "ran": seen.ran, "check_since": seen.check_since, "skip_next": seen.skip_next, "unrecorded": seen.unrecorded }).to_string());
+}
+
+// Called from inside a task's own kebbie report, whose hook fires once it ends: that firing is skipped, so a report never counts as the command that ran the check; since, when given, is when the check began to wait for one.
+pub fn hold_for_check(state: &Path, address: &str, since: Option<u64>) {
+    let _lock = Lock::take(state, address);
+    let mut seen = seen_in(state, address);
+    seen.skip_next = true;
+    seen.check_since = since.or(seen.check_since);
+    write_seen(state, address, &seen);
+}
+
+// A check holds only once the task ran a command after it began to wait for one; a task whose hook never ran, a Codex one, cannot show that and is taken at its word.
+pub fn ran_since(seen: &Seen, since: Option<u64>) -> bool {
+    since.is_none_or(|since| seen.at.is_none() || seen.ran.is_some_and(|ran| ran >= since))
+}
+
+// kebbie's commands that only speak to the board, and cd, echo and true, show nothing a check after the push could have seen; every other command might.
+const ONLY_SPEAKS: [&str; 10] = ["report", "tell", "ask", "subtasks", "peers", "found", "order", "stages", "obstacle", "link"];
+
+pub fn checks_something(command: &str) -> bool {
+    shell::pieces(command).iter().any(|(piece, _)| {
+        let words = shell::split_words(piece);
+        let program = words.first().map(|word| word.trim_matches(['\'', '"'])).unwrap_or_default();
+        let speaks = program.rsplit('/').next() == Some("kebbie") && words.get(1).is_some_and(|word| ONLY_SPEAKS.contains(word));
+        !(speaks || ["cd", "echo", "true", ":"].contains(&program))
+    })
 }
 
 // The newest test-like command a task ran that kebbie still leaves out, as the board says it.
@@ -1012,9 +1050,10 @@ pub fn hook(address: &str, input: &str) -> String {
     let listed = settings.map(|settings| listed_for(&settings)).unwrap_or_else(|_| commands(&[]));
     let mut said = Vec::new();
     if payload.tool_name() == Some("Bash") && let Ok(state) = state_dir() {
-        let missed = unrecorded(payload.command().unwrap_or_default(), &listed);
+        let command = payload.command().unwrap_or_default();
+        let missed = unrecorded(command, &listed);
         said.extend(missed.as_deref().map(unrecorded_context));
-        note_seen(&state, address, missed, crate::messages::now());
+        note_seen(&state, address, command, missed, crate::messages::now());
     }
     let settled: Vec<Run> = state_dir().map(|state| settle(&state, address, &listed, crate::messages::now())).unwrap_or_default().into_iter().filter(|run| !run.lint).collect();
     let mut passed = passed_in(address, &settled);
@@ -1525,7 +1564,7 @@ mod tests {
         assert_eq!(unrecorded("ls spec | xargs bin/rails test", &list).as_deref(), Some("xargs bin/rails test"));
         assert_eq!(unrecorded("cd x; script/test", &list), None, "a recorded run needs no note");
         assert_eq!(unrecorded("cd x; make test", &list).as_deref(), Some("make test"), "after a separate statement too");
-        let seen = Seen { at: Some(1), unrecorded: vec!["do script/test".to_string()] };
+        let seen = Seen { at: Some(1), ran: None, check_since: None, skip_next: false, unrecorded: vec!["do script/test".to_string()] };
         assert_eq!(unrecorded_note(&seen, &list).as_deref(), Some("do script/test is not recorded as a test run: kebbie cannot tell its result inside a loop, a condition or xargs"));
         let brief = brief(&[], |_| true, |run: &Run| shown(run, |_| true, true), Hook::Works, &["do script/test".to_string(), "make test".to_string()]);
         assert!(brief.contains("It also ran `make test`, which looks like a test run but is not in task.test_commands") && brief.contains("It also ran `do script/test` inside a loop"), "{brief}");
@@ -2174,10 +2213,10 @@ test result: ok. 3 passed; 0 failed; 0 ignored
         assert!(brief(&[], |_| true, judge, Hook::Works, &["script/test".to_string()]).contains("It also ran `script/test`, which looks like a test run but is not in task.test_commands"));
         let state = crate::sh::test_dir("evidence-hook-health");
         assert_eq!(hook_in(&state, "billing@app", &Seen::default()), Hook::NeverRan);
-        assert_eq!(hook_in(&state, "billing@app", &Seen { at: Some(1), unrecorded: Vec::new() }), Hook::Works);
+        assert_eq!(hook_in(&state, "billing@app", &Seen { at: Some(1), ran: None, check_since: None, skip_next: false, unrecorded: Vec::new() }), Hook::Works);
         fs::create_dir_all(state.join("roles")).unwrap();
         fs::write(state.join("roles/billing@app.settings.json"), crate::agent::claude::settings("/home/u/.local/share/kebbie/gone/target/release/kebbie", "billing@app", None, None)).unwrap();
-        assert_eq!(hook_in(&state, "billing@app", &Seen { at: Some(1), unrecorded: Vec::new() }), Hook::Broken, "settings whose hooks run a kebbie binary that is gone");
+        assert_eq!(hook_in(&state, "billing@app", &Seen { at: Some(1), ran: None, check_since: None, skip_next: false, unrecorded: Vec::new() }), Hook::Broken, "settings whose hooks run a kebbie binary that is gone");
         fs::remove_dir_all(state).unwrap();
     }
 
@@ -2196,20 +2235,35 @@ test result: ok. 3 passed; 0 failed; 0 ignored
     }
 
     #[test]
+    fn only_a_command_that_could_check_something_counts_as_run() {
+        for command in ["curl -s https://api.example/key", "KEBBIE_STATE_DIR=/tmp/p/kebbie kebbie report --state ready \"x\"", "kebbie ci", "cd /src && cargo test", "echo hi | grep h", "gh run list"] {
+            assert!(checks_something(command), "{command}");
+        }
+        for command in ["kebbie report --state ready --next nothing \"held; 401 | done\"", "'/opt/kebbie/kebbie' tell lead \"a && b\"", "cd /src/wt1.app && /bin/kebbie ask --verify \"x\"", "echo done; true", ""] {
+            assert!(!checks_something(command), "{command}");
+        }
+        let state = crate::sh::test_dir("evidence-ran");
+        note_seen(&state, "billing@app", "curl -s x", None, 3);
+        note_seen(&state, "billing@app", "kebbie report --state ready \"held\"", None, 4);
+        assert_eq!((seen_in(&state, "billing@app").at, seen_in(&state, "billing@app").ran), (Some(4), Some(3)), "a report is the hook running, not a check");
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
     fn the_hook_notes_that_it_ran_and_which_test_like_commands_the_list_leaves_out() {
         let state = crate::sh::test_dir("evidence-seen");
         assert_eq!(seen_in(&state, "billing@app"), Seen::default());
-        note_seen(&state, "billing@app", None, 10);
+        note_seen(&state, "billing@app", "ls", None, 10);
         assert_eq!(seen_in(&state, "billing@app").at, Some(10));
         for (at, command) in [(11, "script/test"), (12, "bin/test"), (13, "./script/test"), (14, "make test"), (15, "tox")] {
-            note_seen(&state, "billing@app", Some(command.to_string()), at);
+            note_seen(&state, "billing@app", command, Some(command.to_string()), at);
         }
         let seen = seen_in(&state, "billing@app");
         assert_eq!((seen.at, seen.unrecorded.clone()), (Some(15), vec!["script/test".to_string(), "make test".to_string(), "tox".to_string()]), "./script/test and script/test are one entry");
         assert_eq!(unrecorded_note(&seen, &listed(&[])).as_deref(), Some("tox is not recorded as a test run: add it to task.test_commands"));
         assert_eq!(unrecorded_note(&seen, &listed(&["tox", "make test"])).as_deref(), Some("script/test is not recorded as a test run: add it to task.test_commands"), "once listed, the note moves on");
         assert_eq!(unrecorded_note(&seen, &listed(&["tox", "make test", "script/test"])), None);
-        let dotted = Seen { at: Some(16), unrecorded: vec!["./script/test".to_string()] };
+        let dotted = Seen { at: Some(16), ran: None, check_since: None, skip_next: false, unrecorded: vec!["./script/test".to_string()] };
         assert_eq!(unrecorded_note(&dotted, &listed(&["script/test"])), None, "./script/test runs the listed script/test, so the row never asks to add it");
         let source = include_str!("evidence.rs");
         let hook = &source[source.find("\npub fn hook(").unwrap()..];

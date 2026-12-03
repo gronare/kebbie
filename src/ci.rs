@@ -1082,7 +1082,7 @@ fn undeployed(state: &Path, watch: &Watch) -> Event {
 pub fn check_message(landed: &str, what: &str) -> String {
     format!(
         "{landed}. Run the check you named for after the push now: {what}\n\
-         When it holds, run kebbie report --state ready --next nothing \"<what you saw>\": kebbie then closes this task as done. \
+         When it holds, run kebbie report --state ready --next nothing \"<the command you ran and what it showed>\": kebbie then closes this task as done, and refuses the report while you have run no command since this message. \
          When it does not hold, change nothing and run kebbie report --state needs-you --next \"<what failed, in the user's words>\" \"<what you saw>\": the user decides what follows."
     )
 }

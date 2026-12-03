@@ -546,13 +546,18 @@ fn unpushed_on(state: &Path, address: &str, path: &Path, upstream: &str) -> Opti
 
 // A ready report with no watch over the push left is that the task's check held: it meets each stage waiting on its check whose fix is not still to push, since a fix in the stage's own subtask asks for its check again once pushed.
 pub fn check_reported_later(state: &Path, address: &str, unpushed: &[String], now: u64) -> Option<Rolled> {
-    let plans = plan::load(state, address)?.stages;
-    let fixing: Vec<String> = unpushed.iter().filter_map(|subtask| stage_for(&plans, subtask)).collect();
-    let held: Vec<String> = plans.iter().filter(|stage| stage.kind == RequirementKind::Check && stage.kept == Some(StageState::Waiting) && !fixing.contains(&stage.id)).map(|stage| stage.id.clone()).collect();
+    let held = open_checks_met_by(state, address, unpushed);
     if held.is_empty() {
         return None;
     }
     Some(check_held(state, address, &held, now))
+}
+
+// The stages waiting on their check that a ready report would meet: those whose fix is not still to push.
+pub fn open_checks_met_by(state: &Path, address: &str, unpushed: &[String]) -> Vec<String> {
+    let Some(plans) = plan::load(state, address).map(|plan| plan.stages) else { return Vec::new() };
+    let fixing: Vec<String> = unpushed.iter().filter_map(|subtask| stage_for(&plans, subtask)).collect();
+    plans.iter().filter(|stage| stage.kind == RequirementKind::Check && stage.kept == Some(StageState::Waiting) && !fixing.contains(&stage.id)).map(|stage| stage.id.clone()).collect()
 }
 
 // A stage that failed holds every stage after it; the task and the lead hear what failed, and the task raises it as an obstacle when the cause is not its own to fix.

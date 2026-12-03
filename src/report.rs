@@ -115,7 +115,7 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
         crate::verify_after::name(&state, &me, verify)?;
         kept.push_str(" kebbie asks the user to verify it once the push is out and CI is green, and closes the task on Verified.");
     }
-    settle_open_check(cwd, &state, &me, &report.state);
+    kept.push_str(&settle_open_check(cwd, &state, &me, &report.state));
     show_in_sidebar(&report);
     if report.state == "ready" && crate::task_note::linked(&state, &me).is_some() && let Some(cli) = crate::vault_cli::detect() {
         crate::task_note::heartbeat(&cli, &state, &me);
@@ -151,6 +151,10 @@ fn check_reported(state: &Path, me: &str, watch: &crate::ci::Watch, report: &Rep
     let staged = !watch.pushed.stages.is_empty();
     match report.state.as_str() {
         "ready" if ahead == 0 || staged => {
+            if !crate::evidence::ran_since(&crate::evidence::seen_in(state, me), watch.checking().and_then(|check| check.asked)) {
+                crate::evidence::hold_for_check(state, me, None);
+                return Err(unrun_check(&check));
+            }
             let passed = crate::ci::Check { passed: true, ..watch.pushed.check.clone().unwrap_or_default() };
             crate::ci::save(state, &crate::ci::Watch { pushed: crate::ci::Pushed { check: Some(passed), ..watch.pushed.clone() }, ..watch.clone() })?;
             messages::log_report(me, report, summary)?;
@@ -168,6 +172,7 @@ fn check_reported(state: &Path, me: &str, watch: &crate::ci::Watch, report: &Rep
             crate::ci::forget(state, me);
             if staged {
                 crate::tasks::rollout::check_open(state, me, &watch.pushed.stages, &format!("the check did not hold: {}", report.next));
+                crate::evidence::hold_for_check(state, me, Some(messages::now()));
             }
             if let Err(error) = messages::to_lead(messages::ToLead::CiHanded, &format!("The check {me} ran after its push did not hold ({check}): {}. It waits for the user under Needs you.", report.next)) {
                 eprintln!("Could not tell the lead: {error}");
@@ -182,11 +187,30 @@ fn check_reported(state: &Path, me: &str, watch: &crate::ci::Watch, report: &Rep
     }
 }
 
+fn unrun_check(what: &str) -> String {
+    format!("Not reported: kebbie saw you run no command since it asked you to run your check after the push ({what}), so it does not take it as holding. Run the check now, in the shell, in a command of its own, then report ready again with the command you ran and what it showed as the summary; when it does not hold, report needs-you with what failed.")
+}
+
 // With no watch over the push left, a ready report settles a stage whose check stayed open, as it does while the watch runs.
-fn settle_open_check(cwd: &Path, state: &Path, me: &str, reported: &str) {
-    if reported == "ready" && crate::ci::load(state, me).is_none() && let Some(unpushed) = crate::tasks::rollout::unpushed_subtasks(state, me, cwd) {
-        crate::tasks::rollout::check_reported_later(state, me, &unpushed, messages::now());
+fn settle_open_check(cwd: &Path, state: &Path, me: &str, reported: &str) -> String {
+    settle_open_check_with(state, me, reported, || crate::tasks::rollout::unpushed_subtasks(state, me, cwd))
+}
+
+fn settle_open_check_with(state: &Path, me: &str, reported: &str, unpushed: impl FnOnce() -> Option<Vec<String>>) -> String {
+    if reported != "ready" || crate::ci::load(state, me).is_some() {
+        return String::new();
     }
+    let Some(unpushed) = unpushed() else { return String::new() };
+    if crate::tasks::rollout::open_checks_met_by(state, me, &unpushed).is_empty() {
+        return String::new();
+    }
+    let seen = crate::evidence::seen_in(state, me);
+    if !crate::evidence::ran_since(&seen, seen.check_since) {
+        crate::evidence::hold_for_check(state, me, None);
+        return " The stage's check stays open: kebbie saw you run no command since it did not hold. Run it again now, in the shell, in a command of its own, then report ready again with the command you ran and what it showed.".to_string();
+    }
+    crate::tasks::rollout::check_reported_later(state, me, &unpushed, messages::now());
+    String::new()
 }
 
 // A task done with nothing to push, a research task or a routine's findings, would wait for the user to close it by hand; kebbie asks instead, beside whatever else the task waits on.
@@ -752,6 +776,35 @@ mod tests {
     }
 
     #[test]
+    fn a_check_reported_held_before_any_command_ran_since_it_was_asked_is_refused() {
+        use crate::ci::{Check, Pushed, State, Watch};
+        let state = crate::sh::test_dir("report-unrun-check");
+        let me = format!("unrun-{}@app", std::process::id());
+        let check = Check { what: "the old key gets 401".to_string(), asked: Some(10), passed: false, build: None };
+        let watch = Watch { address: me.clone(), repo: PathBuf::from("/src/app"), slug: String::new(), sha: "abcdef0".to_string(), started_at: 0, checked_at: None, close: true, runs: Vec::new(), state: State::Running, error: None, erring_since: None, following: None, pushed: Pushed { check: Some(check), ..Pushed::default() } };
+        let ready = Report { state: "ready".to_string(), next: "nothing".to_string(), head: None, after: Vec::new() };
+        let passed = || crate::ci::load(&state, &me).and_then(|watch| watch.pushed.check).map(|check| check.passed);
+        crate::ci::save(&state, &watch).unwrap();
+        crate::evidence::note_seen(&state, &me, "cargo build", None, 5);
+        let refused = check_reported(&state, &me, &watch, &ready, "the old key gets 401", 0).unwrap_err();
+        assert!(refused.contains("no command since it asked you to run your check") && refused.contains("the old key gets 401"), "{refused}");
+        assert_eq!(passed(), Some(false), "the task stays open");
+        for (at, command) in [(11, "kebbie report --state ready --next nothing \"held; 401\""), (12, "'/opt/kebbie/kebbie' tell lead \"checked\" && echo done"), (13, "cd /src/wt1.app")] {
+            crate::evidence::note_seen(&state, &me, command, None, at);
+            assert!(check_reported(&state, &me, &watch, &ready, "held", 0).is_err(), "{command} checks nothing");
+        }
+        crate::evidence::note_seen(&state, &me, "cd /src/wt1.app; K=/opt/kebbie/kebbie; $K report --state ready --next nothing \"held\"", None, 14);
+        assert!(check_reported(&state, &me, &watch, &ready, "held", 0).is_err(), "the refused report's own hook firing is not the check, however the report is spelled");
+        crate::evidence::note_seen(&state, &me, "cd /src/wt1.app; K=/opt/kebbie/kebbie; $K report --state ready --next nothing \"held\"", None, 15);
+        crate::evidence::note_seen(&state, &me, "curl -s -o /dev/null -w '%{http_code}' https://api.example/old-key | tail -1", None, 16);
+        assert!(check_reported(&state, &me, &watch, &ready, "curl gave 401", 0).unwrap().unwrap().contains("held"));
+        assert_eq!(passed(), Some(true));
+        let hookless = crate::evidence::Seen::default();
+        assert!(crate::evidence::ran_since(&hookless, Some(10)), "a task whose hook never ran, a Codex one, is taken at its word");
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
     fn while_the_check_runs_a_report_is_its_outcome() {
         use crate::ci::{Check, Pushed, State, Watch};
         use crate::phase::Phase;
@@ -828,6 +881,18 @@ mod tests {
             let stages = crate::tasks::rollout::stages_in(&state, &me);
             assert_eq!((stages[0].state, stages[0].note.as_deref(), stages[1].state), (StageState::Waiting, Some(what), StageState::Locked), "{reported} keeps what failed on the board");
         }
+        crate::evidence::note_seen(&state, &me, "cargo build", None, 5);
+        crate::evidence::hold_for_check(&state, &me, Some(10));
+        crate::evidence::note_seen(&state, &me, "K=/opt/kebbie/kebbie; $K report --state needs-you --next \"x\" \"users.mail\"", None, 10);
+        let said = settle_open_check_with(&state, &me, "ready", || Some(Vec::new()));
+        assert!(said.contains("The stage's check stays open: kebbie saw you run no command since it did not hold"), "{said}");
+        assert_eq!(crate::tasks::rollout::stages_in(&state, &me)[0].state, StageState::Waiting, "a ready report with no command run since the check did not hold meets nothing");
+        crate::evidence::note_seen(&state, &me, "K=/opt/kebbie/kebbie; $K report --state ready \"held\"", None, 11);
+        assert!(!settle_open_check_with(&state, &me, "ready", || Some(Vec::new())).is_empty(), "the refused report's own hook firing is not the check");
+        crate::evidence::note_seen(&state, &me, "K=/opt/kebbie/kebbie; $K report --state ready \"held\"", None, 12);
+        crate::evidence::note_seen(&state, &me, "psql -c 'select count(*) from reports where mail is not null'", None, 13);
+        assert_eq!(settle_open_check_with(&state, &me, "ready", || Some(Vec::new())), "");
+        assert_eq!(crate::tasks::rollout::stages_in(&state, &me)[0].state, StageState::Met, "run since, the check held");
         fs::remove_dir_all(state).unwrap();
     }
 
