@@ -51,13 +51,20 @@ pub fn load(state: &Path, question: &str) -> Option<Read> {
     serde_json::from_str(&std::fs::read_to_string(file(state, question)).ok()?).ok()
 }
 
-pub fn row(read: Option<&Read>) -> String {
-    let lead = TITLE.to_lowercase();
+fn threads(read: Option<&Read>) -> String {
     match read {
-        None => format!("{lead} · its comments not read yet"),
-        Some(Read { error: Some(error), .. }) => format!("{lead} · its comments could not be read: {error}"),
-        Some(read) => format!("{lead} · {}", crate::status::plural(read.open(), "open thread")),
+        None => "its comments not read yet".to_string(),
+        Some(Read { error: Some(error), .. }) => format!("its comments could not be read: {error}"),
+        Some(read) => crate::status::plural(read.open(), "open thread"),
     }
+}
+
+pub fn row(read: Option<&Read>) -> String {
+    format!("{} · {}", TITLE.to_lowercase(), threads(read))
+}
+
+pub fn title(read: Option<&Read>) -> String {
+    format!("{TITLE} · {}", threads(read))
 }
 
 #[cfg(test)]
@@ -80,6 +87,7 @@ mod tests {
         read.threads.insert("t1".to_string(), Thread { comments: 2, resolved: false });
         read.threads.insert("t2".to_string(), Thread { comments: 1, resolved: true });
         assert_eq!(row(Some(&read)), "mock to review · 1 open thread");
+        assert_eq!(title(Some(&read)), "Mock to review · 1 open thread");
         read.error = Some("Claude Code has no artifact tools".to_string());
         assert_eq!(row(Some(&read)), "mock to review · its comments could not be read: Claude Code has no artifact tools");
         let state = crate::sh::test_dir("mock-read");

@@ -172,9 +172,10 @@ fn question(item: &status::Item) -> Option<Question> {
     let message = item.question.as_ref()?;
     let asked = message.question.as_ref()?;
     let next = item.report.as_ref().and_then(|report| report.next_for_you()).or_else(|| message.next_for_you());
-    let (title, body) = match title_and_body(&message.text, next) {
-        (_, Some(body)) if body.chars().count() > MAX_QUESTION_BODY_CHARS => (None, None),
-        split => split,
+    let (title, body) = match (asked.mock.as_deref(), title_and_body(&message.text, next)) {
+        (Some(url), _) => (Some(crate::mock::title(item.mock.as_ref())), Some(message.text.replace(url, "").trim().to_string()).filter(|body| !body.is_empty())),
+        (None, (_, Some(body))) if body.chars().count() > MAX_QUESTION_BODY_CHARS => (None, None),
+        (None, split) => split,
     };
     let meanings = asked.options.iter().map(|(_, meaning)| meaning.as_str());
     let links = question_links(&std::iter::once(message.text.as_str()).chain(meanings).collect::<Vec<_>>().join("\n"), Vec::new());
@@ -671,6 +672,28 @@ pub(crate) mod tests {
         assert_eq!(question.text, one, "the whole text stays for a phone that reads no title");
         assert_eq!(question.links, [Link { kind: LinkKind::Mock, label: "Mockup".to_string(), url: "https://claude.ai/artifact/PtjPD12V3DKH1RV5e1dfn3".to_string() }]);
         assert_eq!(kebbie_hub_protocol::Payload::Board(board.clone()).validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_mock_to_review_reaches_the_phone_with_its_open_threads_its_link_and_done() {
+        let url = "https://claude.ai/artifact/PtjPD12V3DKH1RV5e1dfn3";
+        let mut item = asking("refunds", "shop");
+        let message = item.question.as_mut().unwrap();
+        message.text = format!("The refunds page, totals on top. {url}");
+        let asked = message.question.as_mut().unwrap();
+        (asked.options, asked.recommend, asked.plan, asked.mock) = (vec![(crate::mock::DONE.0.to_string(), crate::mock::DONE.1.to_string())], 1, None, Some(url.to_string()));
+        let mut read = crate::mock::Read::default();
+        read.threads.insert("t1".to_string(), crate::mock::Thread { comments: 1, resolved: false });
+        item.mock = Some(read);
+        let board = build(&[item.clone()], &[], Vec::new(), None, &Seen::default());
+        let question = board.items[0].question.as_ref().unwrap();
+        assert_eq!((question.title.as_deref(), question.body.as_deref()), (Some("Mock to review · 1 open thread"), Some("The refunds page, totals on top.")));
+        assert_eq!(question.links.first().map(|link| (link.kind, link.url.as_str())), Some((LinkKind::Mock, url)));
+        assert_eq!(question.options.iter().map(|option| option.label.as_str()).collect::<Vec<_>>(), ["Done"]);
+        assert_eq!(kebbie_hub_protocol::Payload::Board(board.clone()).validate(), Ok(()));
+        item.mock = None;
+        let board = build(&[item], &[], Vec::new(), None, &Seen::default());
+        assert_eq!(board.items[0].question.as_ref().unwrap().title.as_deref(), Some("Mock to review · its comments not read yet"));
     }
 
     #[test]
