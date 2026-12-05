@@ -533,7 +533,7 @@ fn answered_as(caller: &crate::permit::Caller, to: &str) -> Result<String> {
     let own = match caller {
         Caller::User | Caller::Lead => None,
         Caller::Task(address) => Some(address.as_str()),
-        Caller::Agent | Caller::Sandboxed | Caller::LeadSandboxed | Caller::Hub { .. } | Caller::Keeper => return Err(format!("marking a question answered is the user's or the lead's; {} cannot", crate::permit::describe(caller))),
+        Caller::ProjectLead(_) | Caller::Agent | Caller::Sandboxed | Caller::LeadSandboxed | Caller::Hub { .. } | Caller::Keeper => return Err(format!("marking a question answered is the user's or the lead's; {} cannot", crate::permit::describe(caller))),
     };
     let _lock = Lock::take(true)?;
     let messages = messages::load();
@@ -562,6 +562,11 @@ fn lead_settles(caller: &crate::permit::Caller, away: bool, keep: bool) -> Resul
     Ok(())
 }
 
+// A project's lead settles a question of method only for its own project's task.
+fn settles_for(state: &Path, caller: &crate::permit::Caller, from: &str, away: bool) -> Result<()> {
+    lead_settles(&crate::permit::for_tasks(state, caller, &[from.to_string()]), away, false)
+}
+
 // A bare task name must not pick one half's question when both halves wait on one.
 fn open_from(open: &[&Message], to: &str) -> Result<Message> {
     let found: Vec<&&Message> = open.iter().filter(|question| of_task(question, to)).collect();
@@ -578,11 +583,15 @@ pub fn decide(to: &str, answer: &str) -> Result<String> {
         return Err("kebbie decide needs the answer: kebbie decide <task> \"<answer>\"".to_string());
     }
     let away = crate::permit::away_since().is_some();
-    lead_settles(&crate::permit::caller(), away, false)?;
+    let caller = crate::permit::caller();
+    if !matches!(caller, crate::permit::Caller::ProjectLead(_)) {
+        lead_settles(&caller, away, false)?;
+    }
     let sessions = peers::sessions()?;
     let _lock = Lock::take(true)?;
     let messages = messages::load();
     let question = open_from(&open_now(&messages), to)?;
+    settles_for(&state_dir()?, &caller, &question.from, away)?;
     let task = sessions.iter().find(|session| session.address == question.from).ok_or_else(|| format!("{} has no session to answer", question.from))?;
     let text = format!("Your question is about how to build it, so this is the lead's call, not the user's: {}", answer.trim());
     let report = messages::send_locked(LEAD_LABEL, &[task], &text, &sessions, Some(&question.id), Some("decision"))?;
@@ -782,6 +791,24 @@ mod tests {
         for caller in [Caller::User, Caller::Task("billing@web".to_string()), Caller::Agent] {
             assert!(lead_settles(&caller, true, false).unwrap_err().contains("only the lead settles"));
         }
+    }
+
+    #[test]
+    fn a_project_lead_settles_its_own_projects_question_of_method_and_no_other() {
+        use crate::permit::Caller;
+        let state = crate::sh::test_dir("questions-project-lead");
+        crate::projects::join(&state, "cart@api", "shop").unwrap();
+        crate::projects::join(&state, "invoice@api", "billing").unwrap();
+        let shop = Caller::ProjectLead("shop".to_string());
+        assert!(settles_for(&state, &shop, "cart@api", false).is_ok());
+        assert!(settles_for(&state, &shop, "invoice@api", false).unwrap_err().contains("the project lead of shop cannot"), "another project's task");
+        assert!(settles_for(&state, &shop, "search@api", false).is_err(), "a task in no project");
+        assert!(settles_for(&state, &Caller::Lead, "search@api", false).is_ok() && settles_for(&state, &Caller::User, "cart@api", false).is_err());
+        let source = include_str!("questions.rs");
+        let decide = &source[source.find("pub fn decide(").unwrap()..source.find("pub fn defer(").unwrap()];
+        let (checked, sent) = (decide.find("settles_for(&state_dir()?, &caller, &question.from, away)?;").unwrap(), decide.find("messages::send_locked(").unwrap());
+        assert!(checked < sent, "decide answers the task only once settles_for let the caller");
+        std::fs::remove_dir_all(state).unwrap();
     }
 
     #[test]

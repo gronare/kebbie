@@ -77,6 +77,7 @@ mod push_guard;
 mod push_target;
 mod kube_guard;
 mod questions;
+mod project_lead;
 mod projects;
 mod recipe;
 mod recover;
@@ -345,6 +346,7 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
   kebbie project start <name> [\"<goal>\"] [--from vault:<note>] --repo <repo> …
                                   start a project from its goal, or from a plan you wrote in the vault; its repos need a
                                   first commit on origin
+  kebbie project open <name>      open the project lead's Space again, on a new conversation
   kebbie project close <name>     close a project once its work is done
   kebbie recipe [task] [\"<recipe>: <why>\"]
                                   the playbook's recipes; a task's recipe and why; or a new one for it, shown under its
@@ -725,6 +727,7 @@ fn run(arguments: &Arguments) -> Result<String> {
             let state = lead::state_dir()?;
             let addresses = tasks::slug(name).map(|task| repos.iter().map(|repo| peers::address(&task, &repo::name_of(repo))).collect::<Vec<_>>())?;
             let recipe = recipe::asked_of(&caller, arguments.value("--recipe"), addresses.iter().all(|address| recipe::load(&state, address).is_some()))?;
+            projects::may_start_in(&caller, arguments.value("--project"))?;
             let project = arguments.value("--project").map(|project| projects::taking(&state, project, &addresses)).transpose()?;
             let mut prompt = arguments.rest(2).join(" ");
             if let Some((recipe, why)) = recipe.as_ref().filter(|_| !prompt.trim().is_empty()) {
@@ -750,7 +753,7 @@ fn run(arguments: &Arguments) -> Result<String> {
                 if arguments.value("--from").is_some() {
                     return Err("kebbie start --after and --at start from the default branch, so they take no --from".to_string());
                 }
-                if let Some(queued) = tasks::queue(&repos, &tasks::QueueAsked { name, prompt: prompt.unwrap_or_default(), after: &after, mode: arguments.value("--mode"), profile: arguments.value("--profile"), backlog: arguments.value("--backlog"), title: None, why: arguments.value("--why"), starts_at, overlap, after_out_of_the_way: false })? {
+                if let Some(queued) = tasks::queue_as(&projects::queues_as(&caller), &repos, &tasks::QueueAsked { name, prompt: prompt.unwrap_or_default(), after: &after, mode: arguments.value("--mode"), profile: arguments.value("--profile"), backlog: arguments.value("--backlog"), title: None, why: arguments.value("--why"), starts_at, overlap, after_out_of_the_way: false })? {
                     keep(&vec![true; repos.len()], true);
                     return Ok(queued);
                 }
@@ -783,6 +786,7 @@ fn run(arguments: &Arguments) -> Result<String> {
         }
         Some("status") => status_text(),
         Some("next") => next::print(),
+        Some("board") if arguments.value("--project").is_some() => board::run(false, arguments.value("--project").map(str::to_string)),
         Some("board") => setup_guide::board(arguments.flag("--overlay")),
         Some("areas") => areas::print(),
         Some("routes") => Ok(routes::print(arguments.flag("--plain-http"))),

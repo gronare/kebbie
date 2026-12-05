@@ -158,21 +158,34 @@ pub fn approve(cwd: &Path, name: Option<&str>) -> Result<String> {
     approve_as(&crate::permit::caller(), cwd, name)
 }
 
+fn refused(caller: &crate::permit::Caller) -> String {
+    format!("approve is the lead's check of a task's commits; {} cannot approve them", crate::permit::describe(caller))
+}
+
+// Whose approval it is: the user's, the lead's, or a project's lead's on its own project's task, as the lead's.
+fn approver(state: &Path, caller: &crate::permit::Caller, address: &str) -> Result<ApprovedBy> {
+    match crate::permit::for_tasks(state, caller, &[address.to_string()]) {
+        crate::permit::Caller::Lead => Ok(ApprovedBy::Lead),
+        crate::permit::Caller::User => Ok(ApprovedBy::User),
+        other => Err(refused(&other)),
+    }
+}
+
 // Read from the Claude above, not the folder, which kebbie -C or a cd sets to anything.
 fn approve_as(caller: &crate::permit::Caller, cwd: &Path, name: Option<&str>) -> Result<String> {
     use crate::permit::Caller;
-    if !matches!(caller, Caller::Lead | Caller::User) {
-        return Err(format!("approve is the lead's check of a task's commits; {} cannot approve them", crate::permit::describe(caller)));
+    if !matches!(caller, Caller::Lead | Caller::User | Caller::ProjectLead(_)) {
+        return Err(refused(caller));
     }
     let repo = main_checkout(cwd)?;
     let slot = find_task(&repo, name, cwd)?;
     let task = task_of(&slot);
+    let address = peers::address(task, &name_of(&repo));
+    let by = approver(&state_dir()?, caller, &address)?;
     let upstream = default_branch(&repo)?;
     if ahead_behind(&slot.path, &upstream)?.0 == 0 {
         return Err(format!("{task} has no commits to approve"));
     }
-    let address = peers::address(task, &name_of(&repo));
-    let by = if matches!(caller, Caller::Lead) { ApprovedBy::Lead } else { ApprovedBy::User };
     record_approval(&state_dir()?, &address, &fingerprint(&slot.path, &upstream)?, by)?;
     Ok(approved_said(&address, &crate::repo::uncommitted(&slot.path)?))
 }
@@ -400,6 +413,22 @@ mod tests {
         for caller in [Caller::Lead, Caller::User] {
             assert!(!approve_as(&caller, Path::new("/nowhere"), Some("billing")).unwrap_err().contains("lead's check"));
         }
+    }
+
+    #[test]
+    fn a_project_lead_approves_its_own_projects_task_and_no_other() {
+        use crate::permit::Caller;
+        let state = crate::sh::test_dir("approval-project-lead");
+        crate::projects::join(&state, "cart@app", "shop").unwrap();
+        crate::projects::join(&state, "invoice@app", "billing").unwrap();
+        let shop = Caller::ProjectLead("shop".to_string());
+        assert_eq!(approver(&state, &shop, "cart@app").unwrap(), ApprovedBy::Lead);
+        assert!(approver(&state, &shop, "invoice@app").unwrap_err().contains("the project lead of shop cannot approve"), "another project's task");
+        assert!(approver(&state, &shop, "search@app").is_err(), "a task in no project");
+        assert_eq!((approver(&state, &Caller::User, "search@app").unwrap(), approver(&state, &Caller::Lead, "search@app").unwrap()), (ApprovedBy::User, ApprovedBy::Lead));
+        let source = include_str!("approval.rs");
+        let body = &source[source.find("fn approve_as(").unwrap()..source.find("// The approval is of the commits alone").unwrap()];
+        assert!(body.contains("let by = approver(&state_dir()?, caller, &address)?;") && body.contains("record_approval(&state_dir()?, &address, &fingerprint(&slot.path, &upstream)?, by)?"), "approve records only what approver allows");
     }
 
     #[test]

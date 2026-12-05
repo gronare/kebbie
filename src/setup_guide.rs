@@ -2196,7 +2196,7 @@ pub fn run(env: &Env, at: Step) -> Result<String> {
             println!("{}\n", guide.text());
             crate::lead::show()
         }
-        After::Board => crate::board::run(false),
+        After::Board => crate::board::run(false, None),
         After::Done if matches!(next, Next::Connect) => Ok(String::new()),
         After::Done => Ok(guide.text()),
     }
@@ -2225,7 +2225,7 @@ pub fn board(overlay: bool) -> Result<String> {
             let _ = crate::lead::restart(false, false, false);
         }
     }
-    crate::board::run(overlay)
+    crate::board::run(overlay, None)
 }
 
 #[cfg(test)]

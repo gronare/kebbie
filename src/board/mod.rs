@@ -191,6 +191,7 @@ struct App {
     backlog_selected: usize,
     mode: Mode,
     overlay: bool,
+    project: Option<String>,
     loaded: bool,
     error: Option<String>,
     screens: crate::behind::Reader<String>,
@@ -440,7 +441,7 @@ impl App {
 
     fn set_tasks(&mut self, items: Vec<Item>) {
         let rank = |item: &Item| self.groups.iter().position(|group| *group == item.group()).unwrap_or(usize::MAX);
-        let mut tasks: Vec<Item> = items.into_iter().filter(Item::is_task).collect();
+        let mut tasks: Vec<Item> = items.into_iter().filter(Item::is_task).filter(|item| self.project.is_none() || item.project == self.project).collect();
         tasks.sort_by_key(rank);
         self.tasks = tasks;
     }
@@ -1329,7 +1330,7 @@ impl App {
     fn new(sources: Vec<Source>, backlog: Backlog, overlay: bool, refresh: Sender<()>) -> Self {
         App {
             column: Column::Work, tasks: Vec::new(), checkouts: Vec::new(), backlog, found: Vec::new(), work_selected: 0, backlog_selected: 0,
-            mode: Mode::Normal, overlay, loaded: false, error: None, screens: Default::default(), refresh, quit: false, leaving: false, wanted_task: None, hits: Vec::new(), links: Vec::new(),
+            mode: Mode::Normal, overlay, project: None, loaded: false, error: None, screens: Default::default(), refresh, quit: false, leaving: false, wanted_task: None, hits: Vec::new(), links: Vec::new(),
             page: Page::Work, areas: area_page::Page::new(sources.clone()), routines: routine_page::Page::new(config::path(), config::repos_dir()), settings: settings_page::Page::new(settings_page::Paths::current(), None), sources, fetch_failures: Vec::new(), away: false,
             messages: Vec::new(), fold: Fold::Line, seen: 0, fold_file: None, in_messages: false, message_back: 0, after_message: None, questions: Vec::new(), answering: None, sending: None, offers: Vec::new(), offer_panel: Default::default(), reporter: Default::default(), fixed: None, fixed_seen: 0, usage: None, ongoing: Vec::new(), groups: Group::ALL.to_vec(), ongoing_at: OngoingAt::default(), next_question: false, tab_questions: false, parked_open: false,
             details: HashMap::new(), detail_requests: None, detail_results: None, asked_details: HashMap::new(),
@@ -1343,7 +1344,12 @@ impl App {
     }
 }
 
-pub fn run(overlay: bool) -> Result<String> {
+// A project's board shows that project's tasks; the main board runs the routines and restarts, so neither a project's board nor an overlay runs them a second time.
+fn runs_routines(overlay: bool, project: Option<&str>) -> bool {
+    !overlay && project.is_none()
+}
+
+pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
     if std::env::var_os(RESTART_STATE).is_some() {
         crate::sh::adopt_children();
     }
@@ -1353,11 +1359,13 @@ pub fn run(overlay: bool) -> Result<String> {
     let (snapshots, refresh) = spawn_refresher(std::env::var("HERDR_PANE_ID").ok().filter(|_| !overlay));
     spawn_ci_watcher(refresh.clone());
     let mut app = App::new(sources, backlog::load(), overlay, refresh);
+    let helper = !runs_routines(overlay, project.as_deref());
+    app.project = project;
     app.away = permit::away_since().is_some();
     let (update_notices, recheck) = spawn_update_checker();
     app.recheck = Some(recheck);
-    let restarter = spawn_restarter(overlay);
-    spawn_routine_runner(overlay);
+    let restarter = spawn_restarter(helper);
+    spawn_routine_runner(helper);
     if !overlay {
         crate::vault_snapshot::spawn_board_refresher();
     }
@@ -1679,6 +1687,15 @@ mod tests {
             assert_eq!(choice.key, map.char(act), "{}'s letter is the table's", choice.label);
             assert!(keys::TABLE.iter().any(|row| row.act == act), "{} is offered but not in the table", choice.label);
         }
+    }
+
+    #[test]
+    fn only_the_main_board_runs_the_routines_and_restarts() {
+        assert!(runs_routines(false, None));
+        assert!(!runs_routines(false, Some("shop")) && !runs_routines(true, None));
+        let run = include_str!("mod.rs");
+        let body = &run[run.find("pub fn run(overlay: bool, project: Option<String>)").unwrap()..];
+        assert!(body.contains("spawn_restarter(helper)") && body.contains("spawn_routine_runner(helper)"), "both spawners take the board's helper flag");
     }
 
     #[test]

@@ -195,6 +195,7 @@ pub fn return_brief(log: &[Message], since: u64, waiting: &[Message]) -> String 
 pub enum Caller {
     User,
     Lead,
+    ProjectLead(String),
     Task(String),
     Agent,
     Sandboxed,
@@ -233,6 +234,7 @@ fn role_of(args: &str) -> Option<Caller> {
     let name = settings.and_then(|file| Path::new(file).file_name()).map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
     Some(match name.strip_suffix(".settings.json") {
         Some(crate::status::LEAD_LABEL) => Caller::Lead,
+        Some(address) if crate::peers::is_lead_label(address) => Caller::ProjectLead(address.trim_end_matches(crate::projects::LEAD_SUFFIX).to_string()),
         Some(address) if address.contains('@') && !address.ends_with(".review") => Caller::Task(address.to_string()),
         _ => Caller::Agent,
     })
@@ -286,10 +288,13 @@ pub fn caller_in(processes: &[(u32, u32, String)], pid: u32) -> Caller {
     if roles.contains(&Caller::Agent) || !rooted {
         return Caller::Agent;
     }
+    if let Some(project_lead) = roles.iter().find(|role| matches!(role, Caller::ProjectLead(_))) {
+        return project_lead.clone();
+    }
     if roles.contains(&Caller::Lead) {
         return Caller::Lead;
     }
-    if !hosted && processes.iter().any(|(_, _, args)| matches!(role_of(args), Some(Caller::Lead | Caller::Task(_)))) {
+    if !hosted && processes.iter().any(|(_, _, args)| matches!(role_of(args), Some(Caller::Lead | Caller::ProjectLead(_) | Caller::Task(_)))) {
         return Caller::Agent;
     }
     Caller::User
@@ -443,6 +448,14 @@ pub fn with_lead_hint(error: String, lead_without_role: impl FnOnce() -> bool) -
     error
 }
 
+// A project's lead acts as the lead on its own project's tasks, and on no other task.
+pub fn for_tasks(state: &Path, caller: &Caller, addresses: &[String]) -> Caller {
+    match caller {
+        Caller::ProjectLead(project) if !addresses.is_empty() && addresses.iter().all(|address| crate::projects::member_of(state, address).as_deref() == Some(project.as_str())) => Caller::Lead,
+        other => other.clone(),
+    }
+}
+
 pub fn user_only(what: &str) -> Result<()> {
     user_only_as(&caller(), what)
 }
@@ -459,6 +472,7 @@ pub fn describe(caller: &Caller) -> String {
         Caller::User => "the user".to_string(),
         Caller::Hub { name, .. } => format!("the user, from {name}"),
         Caller::Lead => "the lead".to_string(),
+        Caller::ProjectLead(project) => format!("the project lead of {project}"),
         Caller::Keeper => "kebbie, under the user's push permission,".to_string(),
         Caller::Task(address) => format!("the task {address}"),
         Caller::Agent => "an agent session (Claude or Codex)".to_string(),
@@ -471,6 +485,22 @@ pub fn describe(caller: &Caller) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_project_lead_is_the_lead_only_for_its_own_projects_tasks() {
+        let state = crate::sh::test_dir("permit-project-lead");
+        crate::projects::join(&state, "cart@api", "shop").unwrap();
+        crate::projects::join(&state, "cart@web", "shop").unwrap();
+        crate::projects::join(&state, "invoice@api", "billing").unwrap();
+        let shop = Caller::ProjectLead("shop".to_string());
+        let of = |addresses: &[&str]| for_tasks(&state, &shop, &addresses.iter().map(|address| address.to_string()).collect::<Vec<_>>());
+        assert_eq!(of(&["cart@api", "cart@web"]), Caller::Lead);
+        assert_eq!(of(&["invoice@api"]), shop, "another project's task");
+        assert_eq!(of(&["search@api"]), shop, "a task in no project");
+        assert_eq!(of(&["cart@api", "search@web"]), shop, "every half must be its project's");
+        assert_eq!(of(&[]), shop);
+        assert_eq!(for_tasks(&state, &Caller::Task("cart@api".to_string()), &["cart@api".to_string()]), Caller::Task("cart@api".to_string()), "only a project's lead is lifted");
+    }
 
     #[test]
     fn a_task_stands_in_for_a_probe_task_only_in_a_probes_state_and_never_for_a_real_task() {
@@ -620,6 +650,9 @@ mod tests {
         assert_eq!(role_of("claude --settings /state/roles/billing@app.review.settings.json"), Some(Caller::Agent), "the reviewer is an agent, never the task it reads");
         assert_eq!(role_of("vim --settings /state/roles/lead.settings.json"), None, "only an agent carries a role");
         assert_eq!(role_of(""), None);
+        assert_eq!(role_of("claude --settings /state/roles/shop.lead.settings.json"), Some(Caller::ProjectLead("shop".to_string())), "a project's lead is its own caller, never the lead");
+        let chain = processes("  1 0 launchd\n 50 1 claude --settings /state/roles/shop.lead.settings.json\n 70 50 kebbie project close shop\n");
+        assert_eq!(caller_in(&chain, 70), Caller::ProjectLead("shop".to_string()), "a project lead's command is never the user's");
         assert_eq!(role_of("   "), None);
     }
 

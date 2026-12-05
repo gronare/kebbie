@@ -48,9 +48,9 @@ pub fn sessions() -> Result<Vec<Session>> {
     let agent_in = |workspace: Option<&str>| workspace.and_then(|id| agents.iter().find(|agent| agent["workspace_id"].as_str() == Some(id)));
     let text = |value: &Value| value.as_str().map(str::to_string);
     let mut list = Vec::new();
-    for workspace in workspaces.iter().filter(|workspace| workspace["label"] == LEAD_LABEL) {
+    for workspace in workspaces.iter().filter(|workspace| workspace["label"].as_str().is_some_and(is_lead_label)) {
         let agent = agent_in(workspace["workspace_id"].as_str());
-        list.push(Session { address: LEAD_LABEL.to_string(), task: None, pane: agent.and_then(|agent| text(&agent["pane_id"])), status: agent.and_then(|agent| text(&agent["agent_status"])), agent: agent.and_then(crate::agent::Agent::of), asks: None });
+        list.push(Session { address: workspace["label"].as_str().unwrap_or(LEAD_LABEL).to_string(), task: None, pane: agent.and_then(|agent| text(&agent["pane_id"])), status: agent.and_then(|agent| text(&agent["agent_status"])), agent: agent.and_then(crate::agent::Agent::of), asks: None });
     }
     let repos: BTreeSet<PathBuf> = workspaces.iter().filter_map(|workspace| workspace["worktree"]["repo_root"].as_str()).map(PathBuf::from).collect();
     for repo in &repos {
@@ -81,7 +81,7 @@ pub fn me(cwd: &Path) -> Option<String> {
 }
 
 pub fn me_as(cwd: &Path, session: Option<&str>) -> Option<String> {
-    task_at(cwd, known_repos).filter(|address| crate::tasks::speaks_for(address, session)).or_else(|| in_lead_space().then(|| LEAD_LABEL.to_string()))
+    task_at(cwd, known_repos).filter(|address| crate::tasks::speaks_for(address, session)).or_else(lead_space_label)
 }
 
 // Why a command run in a task's worktree is not that task's: another session than the one kebbie started for it.
@@ -94,6 +94,16 @@ pub fn not_its_session(cwd: &Path) -> Option<String> {
 // The task whose worktree holds this folder, whoever asks.
 pub fn holder_at(cwd: &Path) -> Option<String> {
     task_at(cwd, known_repos)
+}
+
+// The lead, or a project's lead by its Space's label.
+pub fn is_lead_label(label: &str) -> bool {
+    label == LEAD_LABEL || label.strip_suffix(crate::projects::LEAD_SUFFIX).is_some_and(|name| crate::projects::check_name(name).is_ok())
+}
+
+fn lead_space_label() -> Option<String> {
+    let workspace = std::env::var("HERDR_WORKSPACE_ID").ok()?;
+    herdr::workspaces().ok()?.iter().find(|space| space["workspace_id"] == workspace.as_str()).and_then(|space| space["label"].as_str()).filter(|label| is_lead_label(label)).map(str::to_string)
 }
 
 fn known_repos() -> Vec<PathBuf> {
@@ -133,7 +143,7 @@ pub fn in_lead_space() -> bool {
 
 // `task` reaches every half of that task but the sender's own; `task@repo` and `lead` reach one session.
 pub fn resolve<'a>(to: &str, from: &str, sessions: &'a [Session]) -> Result<Vec<&'a Session>> {
-    let found: Vec<&Session> = if to == LEAD_LABEL || to.contains('@') {
+    let found: Vec<&Session> = if is_lead_label(to) || to.contains('@') {
         sessions.iter().filter(|session| session.address == to).collect()
     } else {
         sessions.iter().filter(|session| session.task.as_deref() == Some(to)).collect()
@@ -474,6 +484,15 @@ mod tests {
         let line = tests_line(&[], Some("cargo test --locked"), Some("cargo clippy --locked --all-targets -- -D warnings"));
         assert_eq!(line.matches("as a command of its own, with no pipe after it, before you report ready").count(), 2, "an echo of its exit after the run is what the role recommends: {line}");
         assert!(!line.contains("nothing after it"), "{line}");
+    }
+
+    #[test]
+    fn a_projects_lead_is_told_by_its_address_as_the_lead_is() {
+        assert!(is_lead_label("lead") && is_lead_label("shop.lead") && !is_lead_label("Shop.lead") && !is_lead_label(".lead") && !is_lead_label("cart@api"));
+        let session = |address: &str| Session { address: address.to_string(), task: None, pane: Some("p".to_string()), status: None, agent: None, asks: None };
+        let sessions = [session("lead"), session("shop.lead")];
+        assert_eq!(resolve("shop.lead", "cart@api", &sessions).unwrap().iter().map(|found| found.address.as_str()).collect::<Vec<_>>(), ["shop.lead"]);
+        assert_eq!(resolve("lead", "cart@api", &sessions).unwrap().iter().map(|found| found.address.as_str()).collect::<Vec<_>>(), ["lead"]);
     }
 
     #[test]

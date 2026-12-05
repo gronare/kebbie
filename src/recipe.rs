@@ -79,6 +79,7 @@ pub fn forget_in(state: &Path, address: &str) {
 pub fn by(caller: &Caller) -> &'static str {
     match caller {
         Caller::Lead | Caller::LeadSandboxed => "the lead",
+        Caller::ProjectLead(_) => "the project lead",
         Caller::Task(_) => "the task",
         Caller::User => "you",
         _ => "another session",
@@ -89,7 +90,7 @@ pub fn by(caller: &Caller) -> &'static str {
 pub fn asked_of(caller: &Caller, given: Option<&str>, recorded: bool) -> Result<Option<(String, String)>> {
     match given {
         Some(text) => parse(text).map(Some).map_err(|error| format!("--recipe: {error}")),
-        None if !recorded && matches!(caller, Caller::Lead | Caller::LeadSandboxed) => Err(format!(
+        None if !recorded && matches!(caller, Caller::Lead | Caller::LeadSandboxed | Caller::ProjectLead(_)) => Err(format!(
             "kebbie start from the lead names the task's recipe and why: --recipe {FORM}, such as --recipe \"small-fix: one function and its test\". The skill kebbie:playbook says when each recipe applies: {}.",
             names()
         )),
@@ -187,6 +188,8 @@ mod tests {
         let refused = asked_of(&Caller::Lead, None, false).unwrap_err();
         assert!(refused.contains("--recipe \"<recipe>: <why>\"") && refused.contains("small-fix") && refused.contains("same-files"), "{refused}");
         assert!(asked_of(&Caller::LeadSandboxed, None, false).is_err());
+        assert!(asked_of(&Caller::ProjectLead("shop".to_string()), None, false).is_err(), "a project's lead names the recipe too");
+        assert_eq!(by(&Caller::ProjectLead("shop".to_string())), "the project lead");
         assert_eq!(asked_of(&Caller::Lead, None, true).unwrap(), None, "a restart keeps the recipe the task has");
         assert_eq!(asked_of(&Caller::User, None, false).unwrap(), None);
         assert_eq!(asked_of(&Caller::Agent, None, false).unwrap(), None);

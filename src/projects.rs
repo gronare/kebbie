@@ -102,6 +102,30 @@ pub fn members(state: &Path, project: &str) -> Vec<String> {
     found
 }
 
+// A project's lead starts tasks only into its own project; starting and closing a project is the user's, or the lead's on their word.
+pub fn may_start_in(caller: &crate::permit::Caller, project: Option<&str>) -> Result<()> {
+    match caller {
+        crate::permit::Caller::ProjectLead(own) if project != Some(own.as_str()) => Err(format!("the project lead of {own} starts tasks only into its own project: add --project {own}")),
+        _ => Ok(()),
+    }
+}
+
+// A project's lead reaches the queue only past may_start_in, with its own project named, so its start queues behind a task or a time as the lead's does.
+pub fn queues_as(caller: &crate::permit::Caller) -> crate::permit::Caller {
+    match caller {
+        crate::permit::Caller::ProjectLead(_) => crate::permit::Caller::Lead,
+        other => other.clone(),
+    }
+}
+
+pub fn may_run(caller: &crate::permit::Caller, what: &str) -> Result<()> {
+    use crate::permit::Caller;
+    match caller {
+        Caller::User | Caller::Hub { .. } | Caller::Lead => Ok(()),
+        other => Err(format!("{what} is the user's, or the lead's on their word; {} cannot", crate::permit::describe(other))),
+    }
+}
+
 // A task joins an open project only in the project's own repos, so its lead never answers for work elsewhere.
 pub fn taking(state: &Path, project: &str, addresses: &[String]) -> Result<String> {
     let open = load(state, project).ok_or_else(|| format!("--project {project}: no open project by that name; kebbie project lists them"))?;
@@ -190,6 +214,10 @@ pub fn started_said(project: &Project) -> String {
     said.detail("repos", project.repos.join(" · ")).detail("lead", project.lead_address()).to_string()
 }
 
+fn opened(state: &Path, project: &Project) -> String {
+    crate::project_lead::open(state, project).unwrap_or_else(|error| format!("The project lead's Space did not open: {error}. kebbie project open {} tries again.", project.name))
+}
+
 fn repo_ready(name: &str) -> Result<String> {
     let repo = crate::repo::locate(name)?;
     crate::repo::default_branch(&repo).map_err(|error| format!("{name}: a project's tasks start from the default branch on origin, so push a first commit to it before the project starts ({error})"))?;
@@ -201,14 +229,19 @@ pub fn command(words: &[String], from: Option<&str>, repos: &[&str]) -> Result<S
     match (words.first().map(String::as_str), words.get(1)) {
         (None, _) => Ok(listed(&state)),
         (Some("start"), Some(name)) => {
+            may_run(&crate::permit::caller(), "kebbie project start")?;
             let goal = words[2..].join(" ");
             let project = start(&state, &Start { name, goal: Some(goal.as_str()), from, repos }, crate::messages::now(), &repo_ready)?;
-            Ok(started_said(&project))
+            Ok(format!("{}\n{}", started_said(&project), opened(&state, &project)))
         }
-        (Some("close"), Some(name)) => close(&state, name).map(|project| format!("Closed the project {}.", project.name)),
+        (Some("open"), Some(name)) => load(&state, name).ok_or_else(|| format!("No open project {name}; kebbie project lists them")).map(|project| opened(&state, &project)),
+        (Some("close"), Some(name)) => may_run(&crate::permit::caller(), "kebbie project close").and_then(|_| close(&state, name)).map(|project| {
+            let shut = crate::project_lead::shut(&project.lead_address()).err().map(|error| format!(" Its Space stays open: {error}")).unwrap_or_default();
+            format!("Closed the project {}.{shut}", project.name)
+        }),
         (Some("show"), Some(name)) => shown(&state, name),
-        (Some(name), None) if !["start", "close", "show"].contains(&name) => shown(&state, name),
-        _ => Err(format!("{START_USAGE}; kebbie project lists the open projects, kebbie project show <name> shows one, kebbie project close <name> closes it")),
+        (Some(name), None) if !["start", "open", "close", "show"].contains(&name) => shown(&state, name),
+        _ => Err(format!("{START_USAGE}; kebbie project lists the open projects, kebbie project show <name> shows one, kebbie project open <name> opens its lead's Space again, kebbie project close <name> closes it")),
     }
 }
 
@@ -274,6 +307,26 @@ mod tests {
         start_in(&state, "members", Some("goal"), None, &["api"]).unwrap();
         join(&state, "cart@api", "members").unwrap();
         assert_eq!(all(&state).iter().map(|project| project.name.as_str()).collect::<Vec<_>>(), ["members"]);
+    }
+
+    #[test]
+    fn a_project_lead_starts_tasks_only_into_its_project_and_never_starts_or_closes_one() {
+        use crate::permit::Caller;
+        let shop = Caller::ProjectLead("shop".to_string());
+        assert!(may_start_in(&shop, Some("shop")).is_ok());
+        assert!(may_start_in(&shop, None).unwrap_err().contains("--project shop"));
+        assert!(may_start_in(&shop, Some("billing")).is_err());
+        assert!(may_start_in(&Caller::Lead, None).is_ok() && may_start_in(&Caller::Task("cart@api".to_string()), Some("shop")).is_ok());
+        assert!(may_run(&shop, "kebbie project close").unwrap_err().contains("the project lead of shop cannot"));
+        assert_eq!((queues_as(&shop), queues_as(&Caller::Task("cart@api".to_string()))), (Caller::Lead, Caller::Task("cart@api".to_string())), "its start queues behind a running task as the lead's does");
+        let main = include_str!("main.rs");
+        let start = &main[main.find("Some(\"start\") => {").unwrap()..];
+        let (checked, queued) = (start.find("projects::may_start_in(&caller, arguments.value(\"--project\"))?").unwrap(), start.find("tasks::queue_as(&projects::queues_as(&caller)").unwrap());
+        assert!(checked < queued, "the project is checked before a start queues as the lead's");
+        let command = include_str!("projects.rs");
+        let command = &command[command.find("pub fn command(").unwrap()..command.find("#[cfg(test)]").unwrap()];
+        assert!(command.contains("may_run(&crate::permit::caller(), \"kebbie project start\")?") && command.contains("may_run(&crate::permit::caller(), \"kebbie project close\")"), "project start and close ask who runs them");
+        assert!(may_run(&Caller::Task("cart@api".to_string()), "kebbie project start").is_err() && may_run(&Caller::User, "kebbie project start").is_ok() && may_run(&Caller::Lead, "kebbie project start").is_ok());
     }
 
     #[test]

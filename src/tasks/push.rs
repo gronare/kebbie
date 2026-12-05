@@ -1119,7 +1119,7 @@ impl Pusher {
                 Ok(KEEPER_PUSHER.to_string())
             }
             Caller::LeadSandboxed => Err(format!("{} cannot push", crate::permit::describe(&Caller::LeadSandboxed))),
-            Caller::Task(_) | Caller::Agent | Caller::Sandboxed => Err("no agent pushes; the user pushes from the board, or the lead for a task the user gave push permission".to_string()),
+            Caller::ProjectLead(_) | Caller::Task(_) | Caller::Agent | Caller::Sandboxed => Err("no agent pushes; the user pushes from the board, or the lead for a task the user gave push permission".to_string()),
         }
     }
 }

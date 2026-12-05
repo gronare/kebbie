@@ -19,7 +19,8 @@ fn pills(app: &App, compact: bool) -> Vec<Span<'static>> {
     let ci = count(Group::CiRunning);
     let questions = app.questions.len();
     let accept: usize = app.tasks.iter().map(super::steps::accept_count).sum();
-    let mut spans = vec![Span::styled("kebbie", bold(MAUVE)), Span::raw(if compact { "  " } else { "   " })];
+    let title = app.project.as_ref().map_or_else(|| "kebbie".to_string(), |project| format!("kebbie · {project}"));
+    let mut spans = vec![Span::styled(title, bold(MAUVE)), Span::raw(if compact { "  " } else { "   " })];
     if compact {
         let offers = super::bug_report::indicator(&app.offers, true);
         if let Some(pill_text) = app.update_pill() {

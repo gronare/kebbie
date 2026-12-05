@@ -31,7 +31,7 @@ impl By {
             Caller::Lead => Some(By::Lead),
             Caller::Hub { account, name } => Some(By::Hub { account: account.clone(), name: name.clone() }),
             Caller::Keeper => Some(By::Keeper),
-            Caller::Task(_) | Caller::Agent | Caller::Sandboxed | Caller::LeadSandboxed => None,
+            Caller::ProjectLead(_) | Caller::Task(_) | Caller::Agent | Caller::Sandboxed | Caller::LeadSandboxed => None,
         }
     }
 

@@ -567,6 +567,11 @@ pub(crate) enum Plan {
     Queue(Vec<Dep>),
 }
 
+// The queued halves decide whose word a change of their wait takes: a project's lead's only on its own project's tasks.
+fn queuer_of(state: &Path, caller: &Caller, waits: &[Wait]) -> Result<By> {
+    queuer(&crate::permit::for_tasks(state, caller, &waits.iter().map(Wait::address).collect::<Vec<_>>()))
+}
+
 fn queuer(caller: &Caller) -> Result<By> {
     By::of(caller).ok_or_else(|| format!("only the user or the lead queues a task after another or changes a wait; {} cannot", crate::permit::describe(caller)))
 }
@@ -741,12 +746,7 @@ fn starts_when(wait: &Wait, now: u64) -> String {
     }
 }
 
-// None means every task it names is done already, so the caller starts it as usual.
-pub fn queue(repos: &[PathBuf], asked: &Asked) -> Result<Option<String>> {
-    queue_as(&crate::permit::caller(), repos, asked)
-}
-
-// kebbie's own start of a task it decided on, such as the investigator's task, goes the lead's way.
+// None means every task it names is done already, so the caller starts it as usual; kebbie's own start, such as the investigator's task, passes the lead.
 pub(crate) fn queue_as(caller: &Caller, repos: &[PathBuf], asked: &Asked) -> Result<Option<String>> {
     asked.mode.map(crate::config::permission_mode).transpose().map_err(|error| format!("--mode: {error}"))?;
     asked.profile.map(|profile| crate::profiles::for_task(&crate::profiles::dir(), profile)).transpose().map_err(|error| format!("--profile: {error}"))?;
@@ -772,8 +772,8 @@ fn halves(state: &Path, name: &str) -> Result<Vec<Wait>> {
 }
 
 pub(crate) fn now_in(state: &Path, caller: &Caller, name: &str, log: &[Message], begin: Begin, tell: &mut dyn FnMut(Told)) -> Result<String> {
-    let by = queuer(caller)?;
     let waits = halves(state, name)?;
+    let by = queuer_of(state, caller, &waits)?;
     let _lock = Lock::take(state, true);
     let facts = Facts::read(state, log, &waits);
     let (mut said, mut failed) = (Vec::new(), false);
@@ -803,8 +803,8 @@ pub(crate) fn now_in(state: &Path, caller: &Caller, name: &str, log: &[Message],
 }
 
 pub(crate) fn drop_in(state: &Path, caller: &Caller, name: &str) -> Result<String> {
-    queuer(caller)?;
     let waits = halves(state, name)?;
+    queuer_of(state, caller, &waits)?;
     let _lock = Lock::take(state, true);
     for wait in &waits {
         forget(state, &wait.address());
@@ -920,12 +920,12 @@ pub(crate) fn notes_line(notes: &[String]) -> Option<String> {
 }
 
 pub(crate) fn note_in(state: &Path, caller: &Caller, name: &str, text: &str) -> Result<String> {
-    queuer(caller)?;
     let note = text.trim();
     if note.is_empty() {
         return Err("kebbie after <task> --note \"<text>\" needs the text the task starts with".to_string());
     }
     let waits = halves(state, name)?;
+    queuer_of(state, caller, &waits)?;
     let _lock = Lock::take(state, true);
     for wait in &waits {
         if starting(state, &wait.address()) {
@@ -997,8 +997,8 @@ pub fn drop(name: &str) -> Result<String> {
 }
 
 pub(crate) fn at_in(state: &Path, caller: &Caller, name: &str, at: u64, now: u64) -> Result<String> {
-    queuer(caller)?;
     let waits = halves(state, name)?;
+    queuer_of(state, caller, &waits)?;
     let _lock = Lock::take(state, true);
     let mut said = Vec::new();
     let waived: Vec<Wait> = waits.iter().filter(|wait| wait.blocked.is_some()).cloned().collect();
@@ -1240,6 +1240,21 @@ mod tests {
         let two = waiting_line(&[("Billing".to_string(), "working".to_string(), DepState::Open), ("Search in web".to_string(), "queued".to_string(), DepState::Queued)], None, None);
         assert_eq!(two, "Waits for Billing (working) and Search in web (queued). Starts by itself once Billing is pushed and CI is green, and Search in web is pushed and CI is green.");
         assert!(!two.contains('@'), "tasks by their titles, not their addresses");
+    }
+
+    #[test]
+    fn a_project_lead_changes_the_wait_of_its_own_projects_queued_task_only() {
+        let state = crate::sh::test_dir("after-project-lead");
+        let known = known(&["billing@api"], Vec::new(), &[]);
+        let asked = |name| Asked { name, prompt: "use the rounding field. Then bill.", after: &["billing@api"], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap: false, after_out_of_the_way: false };
+        queue_in(&state, &Caller::Lead, &[PathBuf::from("/repos/web")], &asked("web-billing"), &known, 100).unwrap().unwrap();
+        queue_in(&state, &Caller::Lead, &[PathBuf::from("/repos/web")], &asked("web-search"), &known, 100).unwrap().unwrap();
+        crate::projects::join(&state, "web-billing@web", "shop").unwrap();
+        let shop = Caller::ProjectLead("shop".to_string());
+        assert!(note_in(&state, &shop, "web-search", "x").unwrap_err().contains("the project lead of shop cannot"), "a queued task outside its project");
+        assert!(drop_in(&state, &shop, "web-search").is_err());
+        note_in(&state, &shop, "web-billing", "the api sends rounding as a string").unwrap();
+        drop_in(&state, &shop, "web-billing").unwrap();
     }
 
     #[test]

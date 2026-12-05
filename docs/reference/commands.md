@@ -232,7 +232,8 @@ A project is a goal with an end, worked as tasks in one or more repos over days 
 | `kebbie project <name>`, `kebbie project show <name>` | Shows one project: its goal, the plan it started from, its repos and its lead's address. |
 | `kebbie project start <name> "<goal>" --repo <repo> …` | Starts a project from its goal. |
 | `kebbie project start <name> --from vault:<note> --repo <repo> …` | Starts a project from a plan you wrote in the vault, such as `--from vault:Projects/shop-plan.md`; a goal may come with it. |
-| `kebbie project close <name>` | Closes the project. |
+| `kebbie project open <name>` | Opens the project lead's Space again, on a new conversation: the project's board on the left, its lead on the right. `kebbie project start` opens it. |
+| `kebbie project close <name>` | Closes the project and its lead's Space. |
 
 A project's name is lower-case letters, digits and `-`. Each repo must have a first commit on its default branch on origin, since the project's tasks start from it; a repo kebbie has no checkout of is cloned as `kebbie start --repo` does. A task can neither start nor close a project: you do, or the lead on your word.
 

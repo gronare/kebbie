@@ -152,7 +152,7 @@ pub(crate) struct Asked<'a> {
 
 // Every task named is checked before anything is written, so a refusal changes nothing; a wait set again replaces the one before.
 pub(crate) fn wait_in(state: &Path, caller: &Caller, asked: &Asked, known: &Known, now: u64, tell: &mut dyn FnMut(&str, &str)) -> Result<String> {
-    let by = waiter(caller)?;
+    let by = waiter(&crate::permit::for_tasks(state, caller, &[asked.address.to_string()]))?;
     let Asked { address, repo, on, then } = *asked;
     if on.is_empty() {
         return Err(format!("kebbie wait needs a task to wait for: kebbie wait {} --on <task[@repo]> \"<what to do once it lands>\"", task_part(address)));
@@ -199,7 +199,7 @@ fn cancel_push(state: &Path, wait: &Waiting) -> Option<String> {
 }
 
 pub(crate) fn off_in(state: &Path, caller: &Caller, address: &str, tell: &mut dyn FnMut(&str, &str)) -> Result<String> {
-    let by = waiter(caller)?;
+    let by = waiter(&crate::permit::for_tasks(state, caller, &[address.to_string()]))?;
     let _lock = Lock::in_dir(&dir(state), true);
     let Some(wait) = load(state, address) else {
         return Notice::new(Tone::NotNow, "It waits for nothing").detail("task", address).err();
@@ -551,6 +551,19 @@ mod tests {
         assert!(said[1].1.starts_with("The user took this task off its wait for rounding@api"), "{}", said[1].1);
         assert_eq!(load(&state, "billing@web"), None);
         assert!(off_in(&state, &Caller::User, "billing@web", &mut |_, _| {}).unwrap_err().contains("It waits for nothing"));
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn a_project_lead_sets_and_ends_a_wait_only_on_its_own_projects_tasks() {
+        let state = crate::sh::test_dir("waiting-project-lead");
+        crate::projects::join(&state, "billing@web", "shop").unwrap();
+        let known = known(&["billing@web", "rounding@api", "search@web"], Vec::new(), &[]);
+        let shop = Caller::ProjectLead("shop".to_string());
+        assert!(wait_in(&state, &shop, &asked("search@web", &["rounding@api"], None), &known, 100, &mut |_, _| {}).unwrap_err().contains("the project lead of shop cannot"), "a task outside its project");
+        assert!(wait_in(&state, &Caller::ProjectLead("billing".to_string()), &asked("billing@web", &["rounding@api"], None), &known, 100, &mut |_, _| {}).is_err(), "another project's lead");
+        wait_in(&state, &shop, &asked("billing@web", &["rounding@api"], None), &known, 100, &mut |_, _| {}).unwrap();
+        off_in(&state, &shop, "billing@web", &mut |_, _| {}).unwrap();
         fs::remove_dir_all(state).unwrap();
     }
 
