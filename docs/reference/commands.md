@@ -237,6 +237,8 @@ A project is a goal with an end, worked as tasks in one or more repos over days 
 
 A task started with `kebbie start --project <name>` answers to its project's lead: while that lead's Space is open, the task's `kebbie tell lead` reaches it, and each of the task's reports reaches it as a message. The board still shows the task's row and its questions.
 
+The project lead asks the user with `kebbie ask` from its own address, the spec as a plan to approve (`kebbie ask --plan vault:Projects/<project>.md`); the answer reaches it as a message. The project's board shows only the questions of its lead and its tasks; the main board shows every question.
+
 A project's name is lower-case letters, digits and `-`. Each repo must have a first commit on its default branch on origin, since the project's tasks start from it; a repo kebbie has no checkout of is cloned as `kebbie start --repo` does. A task can neither start nor close a project: you do, or the lead on your word.
 
 ### `kebbie recipe [task] ["<recipe>: <why>"]`

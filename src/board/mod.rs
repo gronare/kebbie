@@ -1349,6 +1349,14 @@ fn runs_routines(overlay: bool, project: Option<&str>) -> bool {
     !overlay && project.is_none()
 }
 
+// A project's board asks only what its lead and its tasks ask.
+fn of_project(project: Option<&str>, tasks: &[Item], questions: Vec<crate::messages::Message>) -> Vec<crate::messages::Message> {
+    let Some(project) = project else { return questions };
+    let lead = crate::projects::lead_address(project);
+    let ours = |question: &crate::messages::Message| question.from == lead || tasks.iter().map(subtasks::address_of).any(|address| question.from == address || crate::questions::kebbies_about(question, &address));
+    questions.into_iter().filter(ours).collect()
+}
+
 pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
     if std::env::var_os(RESTART_STATE).is_some() {
         crate::sh::adopt_children();
@@ -1470,7 +1478,7 @@ pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
                             app.message_back = app.messages.len() - 1 - index;
                         }
                         app.message_back = app.message_back.min(app.messages.len().saturating_sub(1));
-                        app.questions = snapshot.questions;
+                        app.questions = of_project(app.project.as_deref(), &app.tasks, snapshot.questions);
                         app.offers = snapshot.offers;
                         app.offers_changed();
                         app.comments = snapshot.comments;
@@ -1696,6 +1704,22 @@ mod tests {
         let run = include_str!("mod.rs");
         let body = &run[run.find("pub fn run(overlay: bool, project: Option<String>)").unwrap()..];
         assert!(body.contains("spawn_restarter(helper)") && body.contains("spawn_routine_runner(helper)"), "both spawners take the board's helper flag");
+    }
+
+    #[test]
+    fn a_projects_board_shows_its_tasks_and_only_their_questions_and_its_leads() {
+        let mut cart = crate::status::tests::task(Some("idle"), None, 0);
+        cart.project = Some("shop".to_string());
+        let other = crate::status::tests::task(Some("idle"), None, 0);
+        let mut app = test_app(Vec::new());
+        app.project = Some("shop".to_string());
+        app.set_tasks(vec![cart.clone(), Item { name: "other".to_string(), ..other }]);
+        assert_eq!(app.tasks.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), [cart.name.as_str()]);
+        let asked = |from: &str| crate::messages::fold(&format!(r#"{{"id":"q-{from}","at":10,"from":"{from}","to":"lead","text":"Which?","state":"asked","question":{{"options":[{{"label":"One","meaning":"a"}},{{"label":"Two","meaning":"b"}}],"recommend":1}}}}"#)).remove(0);
+        let questions = vec![asked("shop.lead"), asked(&subtasks::address_of(&cart)), asked("other@web"), asked("billing.lead")];
+        let kept = of_project(Some("shop"), &app.tasks, questions.clone());
+        assert_eq!(kept.iter().map(|question| question.from.as_str()).collect::<Vec<_>>(), ["shop.lead", subtasks::address_of(&cart).as_str()]);
+        assert_eq!(of_project(None, &app.tasks, questions).len(), 4, "the main board asks everything");
     }
 
     #[test]
