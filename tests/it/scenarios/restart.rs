@@ -12,6 +12,10 @@ fn with_session(lab: &Lab, task: &str, worktree: &Path, codex: bool) {
         agent["cwd"] = json!(worktree.display().to_string());
     });
     fs::write(lab.root.join(format!("cwd-p_{task}")), worktree.display().to_string()).unwrap();
+    let record = lab.state.join("sessions").join(format!("{task}@app"));
+    let mut recorded: serde_json::Value = serde_json::from_str(&fs::read_to_string(&record).unwrap()).unwrap();
+    recorded["session"] = json!(session);
+    fs::write(&record, recorded.to_string()).unwrap();
     let line = "{\"type\":\"user\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"message\":{\"content\":\"hi\"}}\n";
     let file = if codex {
         lab.home.join(".codex/sessions/2026/10/31").join(format!("rollout-2026-10-31T00-00-00-{session}.jsonl"))
@@ -92,6 +96,20 @@ fn rebooted(lab: &Lab, task: &str, session: &str) -> std::process::Child {
     fs::write(lab.root.join("pid"), process.id().to_string()).unwrap();
     fs::write(lab.root.join(format!("argv-p_{task}")), json!(["claude", "--resume", session]).to_string()).unwrap();
     process
+}
+
+#[test]
+fn a_closed_tasks_conversation_left_in_a_reused_worktree_is_never_restarted_as_the_task_there() {
+    let lab = Lab::new("restart-stray");
+    let worktree = lab.start("search", "Add the search page", &[]);
+    with_session(&lab, "search", &worktree, false);
+    lab.agent("search", |agent| agent["agent_session"] = json!({ "value": "s-closed" }));
+    let mut stray = rebooted(&lab, "search", "s-closed");
+    let said = lab.ok(&["restart"]);
+    assert!(said.contains("  search: skipped: its conversation is not search@app's, whose worktree it runs in: that task's is s-search"), "{said}");
+    assert!(resumed(&lab, "search").is_none(), "the closed task's conversation never gets search's role, hooks and address");
+    let _ = stray.kill();
+    let _ = stray.wait();
 }
 
 #[test]

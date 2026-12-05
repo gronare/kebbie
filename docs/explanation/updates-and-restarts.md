@@ -216,7 +216,7 @@ The status line shows `↻ N stale` while sessions wait. With `restart.auto = fa
 
 ## Sessions kebbie cannot restart safely are skipped
 
-A session kebbie cannot restart safely is skipped with the reason: one whose session id herdr and the task's record do not know, a Claude whose command line cannot be read or has an option kebbie does not know, whose Claude runs in another folder than its pane, or whose conversation file or Codex rollout is missing. A Codex task whose profile no longer loads, or no longer runs Codex, is skipped with the profile and its error, since a Claude task falls back to the built-in task's role and a Codex session must not.
+A session kebbie cannot restart safely is skipped with the reason: one whose session id herdr and the task's record do not know, one in a task's worktree that is not the session kebbie recorded for that task (a closed task's Claude left open in a worktree another task now holds is never resumed with that task's role), a Claude whose command line cannot be read or has an option kebbie does not know, whose Claude runs in another folder than its pane, or whose conversation file or Codex rollout is missing. A Codex task whose profile no longer loads, or no longer runs Codex, is skipped with the profile and its error, since a Claude task falls back to the built-in task's role and a Codex session must not.
 
 ## The update names only what needs you
 

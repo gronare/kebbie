@@ -339,7 +339,18 @@ fn branch_created(repo: &Path, task: &str) -> Option<std::time::SystemTime> {
 
 fn previous_session(agent: Agent, repo: &Path, slot: &Slot, task: &str, home: &Path, recorded: Option<String>) -> Option<String> {
     recorded.filter(|id| agent.session_transcript(home, Some(&slot.path), id).is_some())
-        .or_else(|| agent.latest_session(home, &slot.path, branch_created(repo, task)?))
+        .or_else(|| agent.latest_session(home, &slot.path, branch_created(repo, task)?).filter(|id| !recorded_by_another(&peers::address(task, &name_of(repo)), id)))
+}
+
+// A conversation another task's record names is that task's, even one resumed in this worktree after this task's branch was made.
+fn recorded_by_another(address: &str, id: &str) -> bool {
+    crate::lead::state_location().is_ok_and(|state| recorded_by_another_in(&state, address, id))
+}
+
+fn recorded_by_another_in(state: &Path, address: &str, id: &str) -> bool {
+    let records = std::fs::read_dir(state.join("sessions")).into_iter().flatten().flatten();
+    records.filter(|entry| entry.file_name().to_str().is_some_and(|name| name != address && !name.ends_with(".prompt") && !name.ends_with(".typed")))
+        .any(|entry| parse_record(&std::fs::read_to_string(entry.path()).unwrap_or_default()).session.as_deref() == Some(id))
 }
 
 // The task's own conversation, where the user's prompt and later word to it are. Finding a Codex rollout walks all of Codex's sessions, so the one of the recorded session is kept in the record.
@@ -362,7 +373,7 @@ fn transcript_in(file: &Path, repo: &Path, slot: &Slot, task: &str) -> Option<(A
         }
         return Some((agent, found));
     }
-    let id = agent.latest_session(&home, &slot.path, branch_created(repo, task)?)?;
+    let id = agent.latest_session(&home, &slot.path, branch_created(repo, task)?).filter(|id| !recorded_by_another(&peers::address(task, &name_of(repo)), id))?;
     Some((agent, agent.session_transcript(&home, Some(&slot.path), &id)?))
 }
 
@@ -706,9 +717,12 @@ pub(crate) fn task_at(cwd: &Path) -> Option<(PathBuf, Slot)> {
 }
 
 // A running task's place as a start of it would have now: its recorded profile and mode, its skills and its note.
-fn running_task<T>(cwd: &Path, then: impl FnOnce(&Launch) -> Result<T>) -> Result<Option<T>> {
+fn running_task<T>(cwd: &Path, session: &str, then: impl FnOnce(&Launch) -> Result<T>) -> Result<Option<T>> {
     let Some((repo, slot)) = task_at(cwd) else { return Ok(None) };
     let task = slot.task.clone().unwrap_or_default();
+    if let Some(why) = not_the_tasks_session(&task, &repo, session) {
+        return Err(why);
+    }
     let (setup_skill, setup_command, rules_skill) = skills(&repo)?;
     let note = read_start(&task, &repo).and_then(|text| crate::task_note::note_in(&text));
     let vault = note.is_some() && crate::vault_cli::detect().is_some();
@@ -727,13 +741,19 @@ fn running_task<T>(cwd: &Path, then: impl FnOnce(&Launch) -> Result<T>) -> Resul
     then(&place).map(Some)
 }
 
-pub(crate) fn task_role(cwd: &Path) -> Result<Option<(PathBuf, PathBuf)>> {
-    running_task(cwd, |place| prepared_told(place).map(|prepared| (prepared.settings, prepared.role)))
+// A session resumed with a task's role takes the task's hooks and address, so only the session kebbie recorded for the task gets it.
+pub(crate) fn not_the_tasks_session(task: &str, repo: &Path, session: &str) -> Option<String> {
+    let recorded = recorded_session_id(task, repo);
+    (recorded.as_deref() != Some(session)).then(|| format!("its conversation is not {}'s, whose worktree it runs in: {}", peers::address(task, &name_of(repo)), recorded.map_or_else(|| "that task has no conversation of its own".to_string(), |id| format!("that task's is {id}"))))
+}
+
+pub(crate) fn task_role(cwd: &Path, session: &str) -> Result<Option<(PathBuf, PathBuf)>> {
+    running_task(cwd, session, |place| prepared_told(place).map(|prepared| (prepared.settings, prepared.role)))
 }
 
 // A task's Codex resumes with the arguments a start of the task has now, so its profile, sandbox and plugin are kebbie's of today, never an older kebbie's flags.
 pub(crate) fn codex_resume_args(cwd: &Path, session: &str) -> Result<Option<Vec<String>>> {
-    running_task(cwd, |place| {
+    running_task(cwd, session, |place| {
         let profile = profile_to_start(place.profile, place.task)?;
         let prepared = prepared_told(place)?;
         let place = Launch { profile: &profile, worktree: place.worktree.clone(), ..*place };
@@ -1399,6 +1419,38 @@ mod tests {
         assert!(speaks_for_in(&state, "closed@app", Some("old")));
         assert!(speaks_for_in(&state, "taken@app", None), "a command whose session is unknown, the user's own terminal, goes by its folder");
         std::fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn a_restart_hands_a_tasks_role_only_to_the_session_kebbie_recorded_for_the_task() {
+        let (dir, origin, slot, _) = crate::tasks::test_support::task_with_a_commit("taken");
+        let task = slot.task.clone().unwrap();
+        let file = session_file(&task, &dir).unwrap();
+        let refused = task_role(&slot.path, "old").unwrap_err();
+        assert!(refused.contains("is not taken@") && refused.contains("no conversation of its own"), "a closed task's session in the worktree another task now holds is not resumed with that task's role: {refused}");
+        assert!(codex_resume_args(&slot.path, "old").is_err(), "nor is a Codex");
+        crate::state::write(&file, record_text(&Record { session: Some("own".to_string()), agent: Some("claude".to_string()), ..Record::default() })).unwrap();
+        assert!(not_the_tasks_session(&task, &dir, "old").is_some_and(|why| why.contains("that task's is own")));
+        assert_eq!(not_the_tasks_session(&task, &dir, "own"), None, "the task's own session is restarted as before");
+        let _ = std::fs::remove_file(file);
+        crate::tasks::test_support::cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_start_without_a_record_never_takes_up_a_conversation_another_tasks_record_names() {
+        let (dir, origin, slot, _) = crate::tasks::test_support::task_with_a_commit("holder");
+        let task = slot.task.clone().unwrap();
+        let home = crate::sh::test_dir("previous-home");
+        let transcripts = transcripts_dir(&home, &slot.path);
+        std::fs::create_dir_all(&transcripts).unwrap();
+        std::fs::write(transcripts.join("old.jsonl"), "{\"type\":\"user\"}\n").unwrap();
+        assert_eq!(previous_session(Agent::Claude, &dir, &slot, &task, &home, None).as_deref(), Some("old"), "a conversation begun after the task's branch is taken up when nothing else names it");
+        let closed = crate::lead::state_location().unwrap().join("sessions").join(peers::address("closed", &name_of(&dir)));
+        crate::state::write(&closed, record_text(&Record { session: Some("old".to_string()), agent: Some("claude".to_string()), ..Record::default() })).unwrap();
+        assert_eq!(previous_session(Agent::Claude, &dir, &slot, &task, &home, None), None, "a closed task's conversation resumed in the reused worktree stays that task's");
+        let _ = std::fs::remove_file(closed);
+        std::fs::remove_dir_all(home).unwrap();
+        crate::tasks::test_support::cleanup(dir, origin, &slot);
     }
 
     #[test]

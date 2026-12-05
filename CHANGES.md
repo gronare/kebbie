@@ -9,6 +9,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - The lead starts each line that needs you with 🔴, so a reply without one asks nothing of you.
 
 ### Fixed
+- A closed task's Claude left open in a reused worktree is never restarted as the task there now, and its reports are refused.
 - A question shows a mockup link from its plan as a row of its own, on the board and on your phone.
 - After every reboot, kebbie restart gives each task that herdr resumed its role back, not only after the first.
 - A task whose close was cut off by a restart or an update still counts as done, so a task waiting for it starts, and closing it again says it is closed already.

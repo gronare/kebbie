@@ -677,7 +677,7 @@ fn perform(pane: &Pane, own: Option<&Path>, args: Option<&[String]>, session: &s
     }
     let args = match args {
         Some(args) => {
-            let role = own.or(pane.cwd.as_deref()).map(tasks::task_role).transpose()?.flatten();
+            let role = own.or(pane.cwd.as_deref()).map(|cwd| tasks::task_role(cwd, session)).transpose()?.flatten();
             role.map_or_else(|| args.to_vec(), |(settings, role)| pane.agent.with_role(args, &settings, &role))
         }
         None => own.or(pane.cwd.as_deref()).map(|cwd| tasks::codex_resume_args(cwd, session)).transpose()?.flatten().ok_or("its task is not found")?,
@@ -991,6 +991,10 @@ pub fn run_counted(mode: Mode, memory: &mut Memory, only: Option<&str>, counted:
             lines.push(line(&Verdict::Skip("its session id is unknown".to_string())));
             continue;
         };
+        if !lead && let Some(why) = task.as_ref().and_then(|(repo, slot)| tasks::not_the_tasks_session(slot.task.as_deref()?, repo, &session)) {
+            lines.push(line(&Verdict::Skip(why)));
+            continue;
+        }
         let Some(process) = process else {
             lines.push(line(&Verdict::Skip(format!("its {} process cannot be read", pane.agent.name()))));
             continue;

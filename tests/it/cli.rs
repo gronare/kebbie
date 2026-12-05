@@ -991,19 +991,29 @@ fn sessions(lab: &Lab) -> Sessions {
     executable(&bin.join("cargo"), "#!/bin/sh\nexit 0\n");
     let sleeper = Command::new("sleep").arg("120").spawn().unwrap();
     let pid = sleeper.id();
-    let (_, work) = lab.task_fixture();
+    let (app, work) = lab.task_fixture();
+    let worktree = |task: &str, number: u32| {
+        let path = lab.root.join(format!("wt{number}.app"));
+        git(&app, &["worktree", "add", "--quiet", "-b", task, path.to_str().unwrap()]);
+        path
+    };
+    let (notes, api, worker) = (worktree("notes", 2), worktree("api", 3), worktree("worker", 4));
+    fs::create_dir_all(lab.state.join("sessions")).unwrap();
+    for task in ["billing", "notes", "api", "worker"] {
+        fs::write(lab.state.join("sessions").join(format!("{task}@app")), format!(r#"{{"agent":"claude","session":"s-{task}","profile":"task"}}"#)).unwrap();
+    }
     let own = lab.root.join("own");
     fs::create_dir_all(&own).unwrap();
     let transcripts_of = |dir: &Path| lab.home.join(".claude/projects").join(dir.to_string_lossy().chars().map(|character| if character.is_ascii_alphanumeric() { character } else { '-' }).collect::<String>());
-    let transcripts = transcripts_of(&work);
-    fs::create_dir_all(&transcripts).unwrap();
-    fs::create_dir_all(transcripts_of(&own)).unwrap();
+    for dir in [&work, &notes, &api, &worker, &own] {
+        fs::create_dir_all(transcripts_of(dir)).unwrap();
+    }
     let old_turn = "{\"type\":\"user\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"message\":{\"content\":\"hi\"}}\n";
-    for session in ["s-billing", "s-notes", "s-api"] {
-        fs::write(transcripts.join(format!("{session}.jsonl")), old_turn).unwrap();
+    for (dir, session) in [(&work, "s-billing"), (&notes, "s-notes"), (&api, "s-api")] {
+        fs::write(transcripts_of(dir).join(format!("{session}.jsonl")), old_turn).unwrap();
     }
     fs::write(transcripts_of(&own).join("s-mine.jsonl"), old_turn).unwrap();
-    fs::write(transcripts.join("s-worker.jsonl"), "{\"type\":\"user\",\"timestamp\":\"2099-01-01T00:00:00.000Z\",\"message\":{\"content\":[]},\"toolUseResult\":{\"stdout\":\"\",\"backgroundTaskId\":\"b1\"}}\n").unwrap();
+    fs::write(transcripts_of(&worker).join("s-worker.jsonl"), "{\"type\":\"user\",\"timestamp\":\"2099-01-01T00:00:00.000Z\",\"message\":{\"content\":[]},\"toolUseResult\":{\"stdout\":\"\",\"backgroundTaskId\":\"b1\"}}\n").unwrap();
     let answers = lab.root.join("answers");
     fs::create_dir_all(&answers).unwrap();
     let agent = |name: Option<&str>, session: Option<&str>, pane: &str, status: &str, focused: bool, cwd: &Path| {
@@ -1013,9 +1023,9 @@ fn sessions(lab: &Lab) -> Sessions {
     };
     let agents = [
         agent(Some("billing"), Some("s-billing"), "p_billing", "idle", false, &work),
-        agent(None, Some("s-notes"), "p_notes", "idle", true, &work),
-        agent(Some("api"), Some("s-api"), "p_api", "working", false, &work),
-        agent(Some("worker"), Some("s-worker"), "p_worker", "done", false, &work),
+        agent(None, Some("s-notes"), "p_notes", "idle", true, &notes),
+        agent(Some("api"), Some("s-api"), "p_api", "working", false, &api),
+        agent(Some("worker"), Some("s-worker"), "p_worker", "done", false, &worker),
         agent(Some("ghost"), None, "p_ghost", "idle", false, &work),
         agent(Some("mine"), Some("s-mine"), "p_mine", "idle", false, &own),
     ];
@@ -1024,7 +1034,9 @@ fn sessions(lab: &Lab) -> Sessions {
     fs::write(answers.join("pane-list.json"), r#"{"result":{"panes":[]}}"#).unwrap();
     let process = |cwd: &Path| format!(r#"{{"result":{{"process_info":{{"foreground_process_group_id":{pid},"shell_pid":1,"foreground_processes":[{{"argv0":"claude","argv":["claude","--model","opus","--resume","old-id","an old prompt"],"cwd":"{}","pid":{pid}}}]}}}}}}"#, cwd.display());
     fs::write(answers.join("process.json"), process(&work)).unwrap();
-    fs::write(answers.join("process-p_mine.json"), process(&own)).unwrap();
+    for (pane, dir) in [("p_mine", &own), ("p_notes", &notes), ("p_api", &api), ("p_worker", &worker)] {
+        fs::write(answers.join(format!("process-{pane}.json")), process(dir)).unwrap();
+    }
     fs::write(answers.join("shell.json"), r#"{"result":{"process_info":{"foreground_process_group_id":1,"shell_pid":1,"foreground_processes":[]}}}"#).unwrap();
     let root = lab.root.join("install");
     fs::create_dir_all(&root).unwrap();
