@@ -1,0 +1,211 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use crate::sh::Result;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Project {
+    pub name: String,
+    pub goal: String,
+    pub from: Option<String>,
+    pub repos: Vec<String>,
+    pub started: u64,
+}
+
+impl Project {
+    pub fn lead_address(&self) -> String {
+        lead_address(&self.name)
+    }
+
+    fn to_json(&self) -> Value {
+        json!({ "name": self.name, "goal": self.goal, "from": self.from, "repos": self.repos, "started": self.started })
+    }
+
+    fn of_json(value: &Value) -> Option<Project> {
+        let text = |key: &str| value[key].as_str().map(str::to_string);
+        Some(Project {
+            name: text("name").filter(|name| !name.is_empty())?,
+            goal: text("goal").unwrap_or_default(),
+            from: text("from"),
+            repos: value["repos"].as_array().into_iter().flatten().filter_map(|repo| repo.as_str().map(str::to_string)).collect(),
+            started: value["started"].as_u64().unwrap_or_default(),
+        })
+    }
+}
+
+pub const LEAD_SUFFIX: &str = ".lead";
+
+pub fn lead_address(name: &str) -> String {
+    format!("{name}{LEAD_SUFFIX}")
+}
+
+fn dir(state: &Path) -> PathBuf {
+    state.join("projects")
+}
+
+fn file(state: &Path, name: &str) -> PathBuf {
+    dir(state).join(format!("{name}.json"))
+}
+
+pub fn check_name(name: &str) -> Result<()> {
+    let plain = !name.is_empty() && name.len() <= 40 && name.starts_with(|first: char| first.is_ascii_lowercase()) && name.chars().all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '-');
+    if plain { Ok(()) } else { Err(format!("\"{name}\" is no project name: use lower-case letters, digits and -, starting with a letter, as in shop or hub-billing")) }
+}
+
+pub fn load(state: &Path, name: &str) -> Option<Project> {
+    let value: Value = serde_json::from_str(&fs::read_to_string(file(state, name)).ok()?).ok()?;
+    Project::of_json(&value)
+}
+
+pub fn all(state: &Path) -> Vec<Project> {
+    let mut projects: Vec<Project> = fs::read_dir(dir(state)).into_iter().flatten().flatten()
+        .filter_map(|entry| entry.path().file_stem().map(|stem| stem.to_string_lossy().to_string()))
+        .filter_map(|name| load(state, &name)).collect();
+    projects.sort_by(|a, b| a.name.cmp(&b.name));
+    projects
+}
+
+fn save(state: &Path, project: &Project) -> Result<()> {
+    crate::state::write(&file(state, &project.name), project.to_json().to_string())
+}
+
+pub struct Start<'a> {
+    pub name: &'a str,
+    pub goal: Option<&'a str>,
+    pub from: Option<&'a str>,
+    pub repos: &'a [&'a str],
+}
+
+const START_USAGE: &str = "kebbie project start <name> \"<goal>\" --repo <repo> …, or kebbie project start <name> --from vault:<note> --repo <repo> … to start from a plan you wrote";
+
+// A project starts from a goal or from a plan in the vault; each repo must be one kebbie can start a task in, since the project's work is tasks there.
+pub fn start(state: &Path, wanted: &Start, now: u64, repo_ready: &dyn Fn(&str) -> Result<String>) -> Result<Project> {
+    check_name(wanted.name)?;
+    if load(state, wanted.name).is_some() {
+        return Err(format!("A project {} is open already; kebbie project {} shows it", wanted.name, wanted.name));
+    }
+    let goal = wanted.goal.map(str::trim).filter(|goal| !goal.is_empty());
+    let from = wanted.from.map(str::trim).filter(|from| !from.is_empty());
+    if goal.is_none() && from.is_none() {
+        return Err(format!("A project needs its goal or the plan it starts from: {START_USAGE}"));
+    }
+    if let Some(from) = from.filter(|from| !from.starts_with("vault:") || from.len() == "vault:".len()) {
+        return Err(format!("--from names a note in the vault, as --from vault:Projects/shop-plan.md, not \"{from}\""));
+    }
+    if wanted.repos.is_empty() {
+        return Err(format!("Name the project's repos with --repo: {START_USAGE}"));
+    }
+    let repos = wanted.repos.iter().map(|repo| repo_ready(repo)).collect::<Result<Vec<_>>>()?;
+    let project = Project { name: wanted.name.to_string(), goal: goal.unwrap_or_default().to_string(), from: from.map(str::to_string), repos, started: now };
+    save(state, &project)?;
+    Ok(project)
+}
+
+pub fn close(state: &Path, name: &str) -> Result<Project> {
+    let project = load(state, name).ok_or_else(|| format!("No open project {name}; kebbie project lists them"))?;
+    fs::remove_file(file(state, name)).map_err(|error| format!("{}: {error}", file(state, name).display()))?;
+    Ok(project)
+}
+
+fn line(project: &Project) -> String {
+    let about = if project.goal.is_empty() { project.from.clone().unwrap_or_default() } else { project.goal.clone() };
+    format!("  {:<20} {}  ({})", project.name, about, project.repos.join(" · "))
+}
+
+pub fn listed(state: &Path) -> String {
+    let projects = all(state);
+    if projects.is_empty() {
+        return format!("No open projects. {START_USAGE}.");
+    }
+    format!("Open projects:\n{}", projects.iter().map(line).collect::<Vec<_>>().join("\n"))
+}
+
+pub fn shown(state: &Path, name: &str) -> Result<String> {
+    let project = load(state, name).ok_or_else(|| format!("No open project {name}; kebbie project lists them"))?;
+    let mut lines = vec![format!("Project {}", project.name)];
+    if !project.goal.is_empty() {
+        lines.push(format!("  goal   {}", project.goal));
+    }
+    if let Some(from) = &project.from {
+        lines.push(format!("  from   {from}"));
+    }
+    lines.push(format!("  repos  {}", project.repos.join(" · ")));
+    lines.push(format!("  lead   {}", project.lead_address()));
+    Ok(lines.join("\n"))
+}
+
+pub fn started_said(project: &Project) -> String {
+    let mut said = crate::notice::Notice::new(crate::notice::Tone::Done, format!("Project {} started", project.name));
+    if !project.goal.is_empty() {
+        said = said.detail("goal", &project.goal);
+    }
+    if let Some(from) = &project.from {
+        said = said.detail("from", from);
+    }
+    said.detail("repos", project.repos.join(" · ")).detail("lead", project.lead_address()).to_string()
+}
+
+fn repo_ready(name: &str) -> Result<String> {
+    let repo = crate::repo::locate(name)?;
+    crate::repo::default_branch(&repo).map_err(|error| format!("{name}: a project's tasks start from the default branch on origin, so push a first commit to it before the project starts ({error})"))?;
+    Ok(crate::repo::name_of(&repo))
+}
+
+pub fn command(words: &[String], from: Option<&str>, repos: &[&str]) -> Result<String> {
+    let state = crate::lead::state_dir()?;
+    match (words.first().map(String::as_str), words.get(1)) {
+        (None, _) => Ok(listed(&state)),
+        (Some("start"), Some(name)) => {
+            let goal = words[2..].join(" ");
+            let project = start(&state, &Start { name, goal: Some(goal.as_str()), from, repos }, crate::messages::now(), &repo_ready)?;
+            Ok(started_said(&project))
+        }
+        (Some("close"), Some(name)) => close(&state, name).map(|project| format!("Closed the project {}.", project.name)),
+        (Some("show"), Some(name)) => shown(&state, name),
+        (Some(name), None) if !["start", "close", "show"].contains(&name) => shown(&state, name),
+        _ => Err(format!("{START_USAGE}; kebbie project lists the open projects, kebbie project show <name> shows one, kebbie project close <name> closes it")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ready(name: &str) -> Result<String> {
+        if name == "empty" { Err("empty: no default branch on origin".to_string()) } else { Ok(name.to_string()) }
+    }
+
+    fn start_in(state: &Path, name: &str, goal: Option<&str>, from: Option<&str>, repos: &[&str]) -> Result<Project> {
+        start(state, &Start { name, goal, from, repos }, 7, &ready)
+    }
+
+    #[test]
+    fn a_project_starts_from_a_goal_or_a_plan_and_lists_until_closed() {
+        let state = crate::sh::test_dir("projects-start");
+        let shop = start_in(&state, "shop", Some("A shop that sells"), None, &["api", "web"]).unwrap();
+        assert_eq!((shop.repos.clone(), shop.lead_address(), shop.started), (vec!["api".to_string(), "web".to_string()], "shop.lead".to_string(), 7));
+        let billing = start_in(&state, "billing", None, Some("vault:Projects/billing-plan.md"), &["hub"]).unwrap();
+        assert_eq!(billing.from.as_deref(), Some("vault:Projects/billing-plan.md"));
+        let open = listed(&state);
+        assert!(open.find("billing").unwrap() < open.find("shop").unwrap() && open.contains("A shop that sells") && open.contains("vault:Projects/billing-plan.md"), "{open}");
+        assert!(shown(&state, "shop").unwrap().contains("lead   shop.lead"));
+        assert_eq!(close(&state, "shop").unwrap().name, "shop");
+        assert!(!listed(&state).contains("shop") && load(&state, "shop").is_none());
+        assert!(close(&state, "shop").unwrap_err().contains("No open project shop"));
+    }
+
+    #[test]
+    fn a_start_refuses_what_would_leave_the_project_unable_to_run() {
+        let state = crate::sh::test_dir("projects-refuse");
+        assert!(start_in(&state, "Shop", Some("goal"), None, &["api"]).unwrap_err().contains("no project name"));
+        assert!(start_in(&state, "shop", None, None, &["api"]).unwrap_err().contains("needs its goal or the plan"));
+        assert!(start_in(&state, "shop", None, Some("Projects/plan.md"), &["api"]).unwrap_err().contains("--from names a note in the vault"));
+        assert!(start_in(&state, "shop", Some("goal"), None, &[]).unwrap_err().contains("--repo"));
+        assert!(start_in(&state, "shop", Some("goal"), None, &["api", "empty"]).unwrap_err().contains("no default branch"));
+        assert!(load(&state, "shop").is_none(), "a refused start leaves no project behind");
+        start_in(&state, "shop", Some("goal"), None, &["api"]).unwrap();
+        assert!(start_in(&state, "shop", Some("again"), None, &["api"]).unwrap_err().contains("open already"));
+    }
+}

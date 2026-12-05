@@ -77,6 +77,7 @@ mod push_guard;
 mod push_target;
 mod kube_guard;
 mod questions;
+mod projects;
 mod recipe;
 mod recover;
 mod release;
@@ -339,6 +340,11 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
                                   question), then the keeper reminds the lead; done <n> closes it, drop <n> \"<why>\"
                                   lets it go; the lead's or yours
   kebbie promises                 the open promises, each with what it waits for, due since when, or why it cannot hold
+  kebbie project [name]           the open projects, or one project's goal, plan, repos and lead
+  kebbie project start <name> [\"<goal>\"] [--from vault:<note>] --repo <repo> …
+                                  start a project from its goal, or from a plan you wrote in the vault; its repos need a
+                                  first commit on origin
+  kebbie project close <name>     close a project once its work is done
   kebbie recipe [task] [\"<recipe>: <why>\"]
                                   the playbook's recipes; a task's recipe and why; or a new one for it, shown under its
                                   row on the board and written to its note
@@ -883,6 +889,7 @@ fn run(arguments: &Arguments) -> Result<String> {
         Some("follow") => tasks::follow(&cwd, arguments.rest(1)),
         Some("park") => tasks::park(&cwd, name, arguments.value("--until")),
         Some("recipe") => arguments.only("recipe", &[]).and_then(|_| recipe::command(&cwd, arguments.rest(1))),
+        Some("project") => arguments.only("project", &["--from", "--repo"]).and_then(|_| projects::command(arguments.rest(1), arguments.value("--from"), &arguments.values_of("--repo"))),
         Some("unpark") => tasks::unpark(&cwd, name),
         Some("promise") => arguments.only("promise", &["--after", "--at", "--answered"]).and_then(|_| tasks::promise(arguments.rest(1), &arguments.values_of("--after"), arguments.value("--at"), arguments.value("--answered"))),
         Some("promises") => arguments.only("promises", &[]).and_then(|_| tasks::promises()),

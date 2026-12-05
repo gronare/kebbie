@@ -220,6 +220,20 @@ Without `--on`, it says what the task waits for. Without a name, it lists every 
 
 Yours to run, or the lead's on your word; a task's own Claude cannot. A wait set again replaces the one before; `done`, `drop` and `reset` of the waiting task end it.
 
+### `kebbie project [name]`
+
+A project is a goal with an end, worked as tasks in one or more repos over days or weeks.
+
+| Form | What it does |
+| --- | --- |
+| `kebbie project` | Lists the open projects, each with its goal or the plan it started from, and its repos. |
+| `kebbie project <name>`, `kebbie project show <name>` | Shows one project: its goal, the plan it started from, its repos and its lead's address. |
+| `kebbie project start <name> "<goal>" --repo <repo> …` | Starts a project from its goal. |
+| `kebbie project start <name> --from vault:<note> --repo <repo> …` | Starts a project from a plan you wrote in the vault, such as `--from vault:Projects/shop-plan.md`; a goal may come with it. |
+| `kebbie project close <name>` | Closes the project. |
+
+A project's name is lower-case letters, digits and `-`. Each repo must have a first commit on its default branch on origin, since the project's tasks start from it; a repo kebbie has no checkout of is cloned as `kebbie start --repo` does. A task can neither start nor close a project: you do, or the lead on your word.
+
 ### `kebbie recipe [task] ["<recipe>: <why>"]`
 
 How a task is done, by one of the recipes in the lead's playbook, and why. See [Recipes](../explanation/recipes.md).
