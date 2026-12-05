@@ -1,6 +1,6 @@
 ---
 name: playbook
-description: How a task gets done, from its start to its push: the lead's recipes and the task's procedures on the way. Use when you plan or start a task and name its recipe, when a task's work turns out another shape than its recipe, when work meets an obstacle on its own path, when a task's plan changes, and when a task writes its sign-off card.
+description: How a task gets done, from its start to its push: the lead's recipes and the task's procedures on the way. Use when you plan or start a task and name its recipe, when a task's work turns out another shape than its recipe, when a task builds a mockup, when work meets an obstacle on its own path, when a task's plan changes, and when a task writes its sign-off card.
 ---
 
 # Playbook
@@ -21,6 +21,7 @@ Three pages hold what happens between the start and the push. Read the one your 
 
 - [OBSTACLE.md](OBSTACLE.md): when a task meets an **obstacle** on its own path, or a review finding questions scope or intent. The task's side, and how kebbie and the lead carry out the investigator's four decisions.
 - [PLAN.md](PLAN.md): when a task's plan changes: the loop of plan, build, finding and revision, and when a revision is the user's question.
+- [MOCK.md](MOCK.md): when a task builds a mockup to show the user: each screen's guide line on what to judge there, the screens in the flow's order, and the question that names them.
 - [CARD.md](CARD.md): when a task writes its sign-off card.
 
 [WORDS.md](WORDS.md) holds the rules for every text the user reads (a plan brief, a question, a card, a report line), which the skills `kebbie:write-plan-brief`, `kebbie:write-question`, `kebbie:write-push-summary` and `kebbie:write-decision-line` build on.
@@ -45,7 +46,7 @@ The task's note is where the why lives: kebbie writes the recipe and the assesso
 
 - **When**: a new or rebuilt screen, or behaviour the user will judge by seeing it.
 - **Phases**:
-  1. **Mockup.** The task publishes a mockup as an artifact and shows it to the user first, on its own, as a plain question by the skill `kebbie:write-question`: what they are looking at, its link last, and two options, that they have commented in the mock or that it is done. The user gives feedback as comments in the mock itself. On commented, the task reads the threads they sent to Claude there, revises and republishes the mock, replies in each thread and resolves it, then asks again. Their done is the only gate on what is built.
+  1. **Mockup.** The task builds a mockup by [MOCK.md](MOCK.md), each screen saying what it shows and what to judge there, publishes it as an artifact and shows it to the user first, on its own, as a plain question by the skill `kebbie:write-question`: what they are looking at, its screens in order, its link last, and two options, that they have commented in the mock or that it is done. The user gives feedback as comments in the mock itself. On commented, the task reads the threads they sent to Claude there, revises and republishes the mock, replies in each thread and resolves it, then asks again. Their done is the only gate on what is built.
   2. **Plan.** Once the mock is done, the task writes its plan from the user's reactions, short when the mock is itself most of it: it researches the code and lists its subtasks with `kebbie subtasks`. The plan is the task's own; it goes on without the user's approval.
   3. **Build.** Subtasks in order, each a slice of the work in small deployable commits, preparatory ones first, trunk-based; `kebbie subtasks done` hands each finished subtask to review. When the code contradicts the plan, the task revises it by [PLAN.md](PLAN.md): it adds a subtask with `kebbie subtasks add --because` or lists them anew, tells the lead why, and writes the reason in its vault note when it has one.
 - **The user**: comments in the mockup until they call it done, then the push.

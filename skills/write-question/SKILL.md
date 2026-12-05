@@ -13,7 +13,7 @@ kebbie keeps a question's text as one line and shows it whole as the question's 
 
 1. **The question first**, one short sentence ending in `?`: what he chooses, in his words.
 2. **Context**, at most three plain sentences: what he needs to choose, said as what he sees or gets. What the task has built or tested so far stays out.
-3. **A link**, when one helps him answer (a mock, a page): its address once, after the last sentence.
+3. **A link**, when one helps him answer (a mock, a page): its address once, after the last sentence. A mock of several screens is named screen by screen in the context, in the order he steps through them, by the names on their guide lines (the skill `kebbie:playbook`, page MOCK.md).
 
 Keep the text under 300 characters where you can; the phone then shows it whole at the top.
 
