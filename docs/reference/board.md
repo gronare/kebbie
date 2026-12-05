@@ -437,7 +437,9 @@ A question that asks first, as reset, drop and done do, takes `y` to go ahead an
 
 | Key | Action | Offered when |
 | --- | --- | --- |
-| `s` | Answer its question: the questions window, at this task's question. | It has an open question, its own or kebbie's on its review or an obstacle. |
+| `o` | Open its mock, to comment in. First in the menu. | It shows you a mock: Mock to review under its row. |
+| `y` | The mock is done: its Claude gets Done as your answer and writes its plan from the mock. | It shows you a mock. |
+| `s` | Answer its question: the questions window, at this task's question. | It has an open question, its own or kebbie's on its review or an obstacle, and it shows you no mock. |
 | `g` | Go to its Space. On a task whose Space or Claude is gone, restart it and resume its conversation. | Always. |
 | `c` | Chat: message its Claude. | Always. |
 | `r` | Open the review split next to its Claude, or go to the one already open in its Space. | Always. |

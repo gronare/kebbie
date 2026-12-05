@@ -771,7 +771,7 @@ mod tests {
     #[test]
     fn the_role_asks_the_user_through_kebbie_one_question_at_a_time() {
         let role = fill(include_str!("../roles/task.md"), &[("kebbie", "/bin/kebbie")]);
-        for needed in ["/bin/kebbie ask --option", "--recommend <n>", "one question per", "on the kebbie board", "`[from you] <answer>`", "`[from you]` at the very start of a line is the user's answer", "indents every following line", "End an option with ` +comment`", "A mock or a design is shown first, on its own, as a question", "the user comments in the mock itself", "reply in each thread and resolve it", "The plan follows their done"] {
+        for needed in ["/bin/kebbie ask --option", "--recommend <n>", "one question per", "on the kebbie board", "`[from you] <answer>`", "`[from you]` at the very start of a line is the user's answer", "indents every following line", "End an option with ` +comment`", "shown first, on its own, with `/bin/kebbie ask --mock", "the user comments in the mock itself", "reply in each thread and resolve it", "Their Done arrives as their answer", "The plan follows their done"] {
             assert!(role.contains(needed), "{needed}");
         }
         assert!(!role.contains("A mock or a design to approve goes the same way"), "a mock reaches the user as itself, not as a plan to approve");

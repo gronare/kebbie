@@ -36,6 +36,7 @@ The folder is `0700` and its files `0600`. Each file is replaced whole on write.
 | `roles/` | The task and lead roles. |
 | `cards/` | Sign-off cards. |
 | `plans/` | Plans put to you with `kebbie ask --plan <file>`. |
+| `mocks/` | Per mock waiting on you, `<question id>.json`: the keeper's last reading of its comment threads, each open or resolved, or why that reading failed. `mocks/read/` the reading under way. Gone once you call the mock done. |
 | `prompts/` | Per task, the id of the prompt on its Claude's screen that the lead was last told about. |
 | `prompted/` | Per task, when its last prompt that was more than notices began, which closes a question it asked before. |
 | `evidence/<task>@<repo>.jsonl` | The task's last 20 recorded test runs and last 20 lint runs, one JSON object per line. See [`kebbie evidence`](commands.md#kebbie-evidence-name---json). |

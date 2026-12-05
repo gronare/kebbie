@@ -8,6 +8,6 @@ A guide line, in an English vault: `2 of 6 · The card after a push · Judge: do
 
 1. **Name the screens.** List the screens the mock holds, in the order the user meets them in the flow, each with a short name in their words and the one thing they judge on it: a choice the mock puts to them, such as the wording, what is shown first, or where an action sits. Done when every screen has a name and one thing to judge.
 2. **Build** the mock with each screen's guide line on it, numbered as `<n> of <total>` when the flow has several screens, and a way through them in that order (previous and next, or a row of the numbered screens), so the user steps through the flow as it runs. Done when every screen shows its guide line and each one is reached in order from the first.
-3. **Ask** by the skill `kebbie:write-question`: the context names the screens in order, by the names on their guide lines, and the link comes last. Done when the question says where to start and what follows, so the user knows where to look before commenting.
+3. **Ask** with `kebbie ask --mock <its link> "<what the user is looking at>"`, the text written by the skill `kebbie:write-question`: the context names the screens in order, by the names on their guide lines, and kebbie puts the link last. Done when the question says where to start and what follows, so the user knows where to look before commenting.
 
 On a revision, the guide lines change with the screens they guide, and the question names the screens as they now stand.
