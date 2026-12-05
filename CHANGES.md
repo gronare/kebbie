@@ -15,6 +15,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A fix task queued behind another fault fix starts once that one ends, however it ends.
 - kebbie done on a task that is already closed says it is closed already, rather than that there is no such task.
 - A task's check after its push, or a stage's check, counts as holding only once the task has run a command since kebbie handed it the check; a report of it holding before that is refused, however often it is sent.
+- A task with a screen to design shows you its mockup first, as a question with its link, and you comment in the mockup itself; it writes its plan once you call the mockup done, rather than asking you to approve a plan with the mock inside it.
 - A task in the sandbox can show the backlog template, mark a kept row filed and list the areas when it files a backlog item, and a backlog search shows each item's state.
 
 ## 0.43.1

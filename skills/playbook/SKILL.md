@@ -45,10 +45,10 @@ The task's note is where the why lives: kebbie writes the recipe and the assesso
 
 - **When**: a new or rebuilt screen, or behaviour the user will judge by seeing it.
 - **Phases**:
-  1. **Mockup.** The task publishes a mockup and puts it to the user as a plan holding its link, with `kebbie ask --plan`. Their yes is the only gate on what is built: it revises the mockup until they say yes.
-  2. **Plan.** The task researches the code and lists its subtasks with `kebbie subtasks`. The plan is the task's own; it goes on without the user's approval.
+  1. **Mockup.** The task publishes a mockup as an artifact and shows it to the user first, on its own, as a plain question by the skill `kebbie:write-question`: what they are looking at, its link last, and two options, that they have commented in the mock or that it is done. The user gives feedback as comments in the mock itself. On commented, the task reads the threads they sent to Claude there, revises and republishes the mock, replies in each thread and resolves it, then asks again. Their done is the only gate on what is built.
+  2. **Plan.** Once the mock is done, the task writes its plan from the user's reactions, short when the mock is itself most of it: it researches the code and lists its subtasks with `kebbie subtasks`. The plan is the task's own; it goes on without the user's approval.
   3. **Build.** Subtasks in order, each a slice of the work in small deployable commits, preparatory ones first, trunk-based; `kebbie subtasks done` hands each finished subtask to review. When the code contradicts the plan, the task revises it by [PLAN.md](PLAN.md): it adds a subtask with `kebbie subtasks add --because` or lists them anew, tells the lead why, and writes the reason in its vault note when it has one.
-- **The user**: the mockup's yes, then the push.
+- **The user**: comments in the mockup until they call it done, then the push.
 
 ### `task-after-task`
 

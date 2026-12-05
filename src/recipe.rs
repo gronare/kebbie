@@ -202,6 +202,16 @@ mod tests {
     }
 
     #[test]
+    fn the_ui_recipe_shows_the_mockup_as_a_plain_question_before_any_plan() {
+        let playbook = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/playbook/SKILL.md")).unwrap();
+        let mockup = playbook.lines().find(|line| line.trim_start().starts_with("1. **Mockup.**")).expect("feature-with-ui keeps its Mockup phase");
+        assert!(mockup.contains("as a plain question by the skill `kebbie:write-question`") && mockup.contains("its link last") && mockup.contains("comments in the mock itself"), "{mockup}");
+        assert!(!mockup.contains("--plan") && !mockup.contains("as a plan holding its link"), "the user reads the mock before any plan: {mockup}");
+        let plan = playbook.lines().find(|line| line.trim_start().starts_with("2. **Plan.**")).expect("feature-with-ui keeps its Plan phase");
+        assert!(plan.contains("Once the mock is done"), "the plan follows the user's reactions to the mock: {plan}");
+    }
+
+    #[test]
     fn a_started_tasks_recipe_goes_to_kebbies_note_only_when_the_task_has_no_vault_note() {
         let state = crate::sh::test_dir("recipe-started");
         let recipe = Recipe { name: "small-fix".to_string(), why: "one function".to_string(), by: "the lead".to_string() };
