@@ -71,7 +71,7 @@ impl QuestionWindow {
             self.opened = super::clock::instant();
         }
         self.id = id;
-        self.option = message.and_then(|message| message.question.as_ref()).map_or(0, |question| question.recommend.saturating_sub(1));
+        self.option = message.and_then(|message| message.question.as_ref()).map_or(0, |question| if question.mock.is_some() { question.options.len() } else { question.recommend.saturating_sub(1) });
         (self.picked, self.confirming) = (false, false);
         self.scroll = 0;
         self.shift = 0;
@@ -806,6 +806,17 @@ mod tests {
         app.questions = messages::fold(&[QUESTION, PLAN].join("\n"));
         let steps: String = (1..=40).map(|step| format!("- plan step {step}\n")).collect();
         app.plans.insert("q2".to_string(), markdown(&format!("## Problem\n\nThe payload says *amount*.\n\n{steps}")));
+    }
+
+    #[test]
+    fn a_mock_in_the_inbox_recommends_nothing_and_starts_on_the_users_own_words() {
+        let mut app = test_app(Vec::new());
+        app.questions = messages::fold(r#"{"id":"qm","at":1,"from":"refunds@web","to":"you","text":"The refunds page https://claude.ai/artifact/abc","state":"asked","question":{"options":[{"label":"Done","meaning":"the mock is done"}],"recommend":0,"mock":"https://claude.ai/artifact/abc"}}"#);
+        app.open_questions(None);
+        let Mode::Questions(window) = &app.mode else { panic!("the questions window is open") };
+        assert_eq!(window.option, 1, "a reflex ⏎ never calls the mock done");
+        let (rows, _) = render(&mut app, 120, 40);
+        assert!(!rows.join("\n").contains("recommended"), "{}", rows.join("\n"));
     }
 
     fn row_of(rows: &[String], text: &str) -> usize {

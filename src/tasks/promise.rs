@@ -419,7 +419,7 @@ mod tests {
     }
 
     pub(super) fn question(id: &str, from: &str, at: u64, answered: bool) -> Message {
-        let asked = Question { options: vec![("Yes".to_string(), "do it".to_string()), ("No".to_string(), "leave it".to_string())], recommend: 1, plan: None, plan_at: None, comment: Vec::new(), answered, waits: false, relayed: None };
+        let asked = Question { options: vec![("Yes".to_string(), "do it".to_string()), ("No".to_string(), "leave it".to_string())], recommend: 1, plan: None, plan_at: None, comment: Vec::new(), answered, waits: false, relayed: None, mock: None };
         Message { id: id.to_string(), at, from: from.to_string(), to: "you".to_string(), text: "Should it?".to_string(), held: false, report: None, ended: false, question: Some(asked), about: None, kind: None, landed: None, why: None, forced: false, fyi: false }
     }
 

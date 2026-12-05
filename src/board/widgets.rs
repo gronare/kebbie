@@ -40,6 +40,7 @@ pub struct Choice {
 pub enum Run {
     WriteOut,
     OpenCard,
+    MockDone,
 }
 
 pub fn choice(act: Act, label: &str, about: &str) -> Choice {

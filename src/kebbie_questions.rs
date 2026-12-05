@@ -205,7 +205,7 @@ pub fn as_messages(state: &Path) -> Vec<Message> {
         let comment = if asked.kind.verifies() { vec![2] } else { Vec::new() };
         Message {
             id: asked.id.clone(), at: asked.at, from: asked.address.clone(), to: USER_LABEL.to_string(), text: asked.text.clone(), held: false, report: None, ended: false,
-            question: Some(Question { options, recommend: 0, plan: None, plan_at: None, comment, answered: false, waits: false, relayed: None }),
+            question: Some(Question { options, recommend: 0, plan: None, plan_at: None, comment, answered: false, waits: false, relayed: None, mock: None }),
             about: asked.stage.clone(), kind: Some(match asked.kind { Kind::Verify | Kind::Solved => VERIFY_KIND, Kind::Close => CLOSE_KIND }.to_string()), landed: None, why: None, forced: false, fyi: false,
         }
     }).collect()

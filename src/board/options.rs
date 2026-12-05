@@ -199,7 +199,9 @@ impl App {
                     let after = choices.iter().position(|choice| choice.act == Some(Act::Push)).map_or(choices.len(), |at| at + 1);
                     choices.insert(after, staging);
                 }
-                if item.is_some_and(|item| self.s_question(item).is_some()) {
+                if let Some(url) = item.and_then(Item::mock_url) {
+                    choices.splice(0..0, mock_choices(url));
+                } else if item.is_some_and(|item| self.s_question(item).is_some()) {
                     choices.insert(0, choice(Act::Card, "Answer its question", "the questions window, at this task's question"));
                 } else if item.is_some_and(|item| self.card_of(item).is_some()) {
                     let after = choices.iter().position(|choice| choice.act == Some(Act::Review)).map_or(choices.len(), |at| at + 1);
@@ -216,7 +218,8 @@ impl App {
                 }
                 if let Some(item) = item {
                     let after = choices.iter().rposition(|choice| matches!(menu_group(choice.act), "SESSION" | "DEV")).map_or(0, |at| at + 1);
-                    choices.splice(after..after, link_choices(task_links(self, item)));
+                    let links = task_links(self, item).into_iter().filter(|(_, url)| Some(url.as_str()) != item.mock_url()).collect();
+                    choices.splice(after..after, link_choices(links));
                 }
                 choices
             }
@@ -227,6 +230,13 @@ impl App {
             },
         }
     }
+}
+
+pub(super) fn mock_choices(url: &str) -> Vec<Choice> {
+    vec![
+        Choice { key: 'o', act: Some(Act::Card), label: "Open the mock".to_string(), about: format!("comment in it; its Claude gets each new thread · {url}"), link: Some(url.to_string()), run: None },
+        Choice { key: crate::mock::DONE_KEY, act: Some(Act::Card), label: "The mock is done".to_string(), about: "tells its Claude, as your answer, to write its plan from the mock".to_string(), link: None, run: Some(Run::MockDone) },
+    ]
 }
 
 // Keys 1 to 9, one per link, so a task opens at most nine of its links from here.
@@ -272,6 +282,7 @@ impl App {
         match (&chosen.link, chosen.act, chosen.run) {
             (Some(url), _, _) if self.viewer.is_none() => self.say(format!("No browser where the board runs; the address: {url}")),
             (Some(url), _, _) => self.open_file(url),
+            (None, _, Some(Run::MockDone)) => self.mock_done(),
             (None, Some(act), _) => self.act(act),
             (None, None, Some(Run::WriteOut)) => {
                 if let Some(entry) = self.selected_entry() {
@@ -285,6 +296,15 @@ impl App {
             }
             (None, None, None) => {}
         }
+    }
+}
+
+impl App {
+    fn mock_done(&mut self) {
+        let Some(item) = self.selected_task().filter(|item| item.mock_url().is_some()) else { return };
+        let Some(id) = item.question.as_ref().map(|question| question.id.clone()) else { return };
+        let name = item.name.clone();
+        self.in_background(format!("Telling {name} the mock is done"), move || crate::questions::answer(&id, Some(0), ""));
     }
 }
 
@@ -705,6 +725,42 @@ mod tests {
         press(&mut app, key(KeyCode::Char('5')));
         assert!(app.notice.as_ref().is_some_and(|(text, _)| text.ends_with("https://github.com/acme/web/pull/7")), "over ssh the address is said instead");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn mocked(read: Option<crate::mock::Read>) -> Item {
+        let mut item = crate::status::tests::task(Some("idle"), Some("needs-you"), 0);
+        (item.name, item.place) = ("refunds".to_string(), "web".to_string());
+        let asked = r#"{"id":"q-mock","at":1,"from":"refunds@web","to":"you","text":"The refunds page, totals on top. https://claude.ai/artifact/abc","state":"asked","question":{"options":[{"label":"Done","meaning":"the mock is done"}],"recommend":1,"mock":"https://claude.ai/artifact/abc"}}"#;
+        item.question = Some(crate::messages::fold(asked).remove(0));
+        item.mock = read;
+        item
+    }
+
+    #[test]
+    fn a_mock_to_review_shows_under_its_task_with_its_open_threads_and_never_as_a_question() {
+        let mut read = crate::mock::Read::default();
+        read.threads.insert("t1".to_string(), crate::mock::Thread { comments: 2, resolved: false });
+        read.threads.insert("t2".to_string(), crate::mock::Thread { comments: 1, resolved: true });
+        let mut app = test_app(vec![mocked(Some(read))]);
+        let (rows, _) = render(&mut app, 120, 30);
+        let screen = rows.join("\n");
+        assert!(screen.contains("NEEDS YOU") && screen.contains("mock to review · 1 open thread") && !screen.contains("answer a question"), "{screen}");
+        let mut app = test_app(vec![mocked(None)]);
+        let (rows, _) = render(&mut app, 120, 30);
+        assert!(rows.join("\n").contains("mock to review · its comments not read yet"), "before the keeper's first read the row says so, never zero threads");
+    }
+
+    #[test]
+    fn a_tasks_menu_opens_its_mock_with_o_first_and_calls_it_done_as_the_users_answer() {
+        let mut app = test_app(vec![mocked(None)]);
+        let choices = app.choices();
+        assert_eq!((choices[0].key, choices[0].label.as_str(), choices[0].link.as_deref()), ('o', "Open the mock", Some("https://claude.ai/artifact/abc")));
+        assert_eq!((choices[1].key, choices[1].label.as_str(), choices[1].run), ('y', "The mock is done", Some(Run::MockDone)));
+        assert!(!choices.iter().any(|choice| choice.label == "Answer its question"), "the mock is no question to answer");
+        assert_eq!(choices.iter().filter(|choice| choice.link.as_deref() == Some("https://claude.ai/artifact/abc")).count(), 1, "the mock's link is not listed twice");
+        app.mode = Mode::Options(0);
+        press(&mut app, key(KeyCode::Char('y')));
+        assert!(app.jobs.iter().any(|job| app.job_line(job).contains("Telling refunds the mock is done")), "Done is sent as the user's answer to the task's mock");
     }
 
     #[test]

@@ -60,6 +60,7 @@ mod lead_thread;
 mod login_env;
 mod menu;
 mod messages;
+mod mock;
 mod next;
 mod notice;
 mod notify;
@@ -598,7 +599,7 @@ impl Arguments {
                 arguments.positionals.extend(input.by_ref());
                 break;
             }
-            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note", "--project"].contains(&argument.as_str()) {
+            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--mock", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note", "--project"].contains(&argument.as_str()) {
                 arguments.values.push((argument, input.next().unwrap_or_default()));
             } else if argument.starts_with('-') {
                 arguments.flags.push(argument);
@@ -831,7 +832,7 @@ fn run(arguments: &Arguments) -> Result<String> {
             } else {
                 text = arguments.rest(1).join(" ");
             }
-            questions::ask(&cwd, &arguments.values_of("--option"), arguments.value("--recommend"), typed_file(&typed, arguments.value("--plan")).as_deref(), &text)
+            questions::ask(&cwd, &arguments.values_of("--option"), arguments.value("--recommend"), typed_file(&typed, arguments.value("--plan")).as_deref(), arguments.value("--mock"), &text)
         }
         Some("notify") => {
             let text: Vec<String> = std::env::args().skip_while(|argument| argument != "notify").skip(1).collect();

@@ -11,7 +11,7 @@ use crate::report;
 use crate::sh::Result;
 use crate::status::LEAD_LABEL;
 
-const USAGE: &str = "kebbie ask --option \"<label>: <what it means>\" --option \"<label>: <what it means>\" [--option …] --recommend <n> \"<question>\", where an option ending in \" +comment\" takes the user's written comment, or kebbie ask --plan <vault:<note path> | file> \"<one line on what the user approves>\" (or - with it and a brief on stdin)";
+const USAGE: &str = "kebbie ask --option \"<label>: <what it means>\" --option \"<label>: <what it means>\" [--option …] --recommend <n> \"<question>\", where an option ending in \" +comment\" takes the user's written comment, or kebbie ask --plan <vault:<note path> | file> \"<one line on what the user approves>\" (or - with it and a brief on stdin), or kebbie ask --mock <url> \"<what the mock shows>\"";
 
 pub const COMMENT_MARK: &str = "+comment";
 
@@ -208,9 +208,9 @@ pub fn dropped_said(question: &Message) -> String {
     format!(" Your question \"{}\" no longer waits on the board: a turn that began in your pane closed it before the user answered, so this report leaves them nothing to answer. If it still waits on the user, ask it again with kebbie ask{plan}.", crate::plan_brief::title(&question.text))
 }
 
-// The open question that holds a task's messages; one the lead marked answered lets its relay through.
+// The open question that holds a task's messages; one the lead marked answered lets its relay through, and a mock holds nothing, so kebbie's threads from it reach the task while the user comments.
 pub fn holding<'a>(open: &[&'a Message], address: &str) -> Option<&'a str> {
-    open.iter().find(|question| question.from == address).filter(|question| question.question.as_ref().is_none_or(|asked| asked.relayed.is_none())).map(|question| question.id.as_str())
+    open.iter().find(|question| question.from == address).filter(|question| question.question.as_ref().is_none_or(|asked| asked.relayed.is_none() && asked.mock.is_none())).map(|question| question.id.as_str())
 }
 
 pub fn relayed(message: &Message) -> bool {
@@ -249,6 +249,9 @@ fn options_line(question: &Question) -> String {
 // The lead's copy of a new question: it settles a method question itself, and while the user is away keeps one of intent for them.
 pub fn question_copy(message: &Message, away: bool) -> String {
     let Some(question) = &message.question else { return message.text.clone() };
+    if question.mock.is_some() {
+        return format!("{} shows the user a mock to comment in: {} It waits as Mock to review under the task until the user calls it done; it is theirs alone, so neither decide nor defer it.", message.from, message.text);
+    }
     let plan = question.plan.as_ref().map(|plan| format!(" The plan: {plan}.")).unwrap_or_default();
     let then = if away {
         format!(" The user is away: settle a question of method with kebbie decide {from} \"<answer>\", and keep one of intent for them with kebbie defer {from}.", from = message.from)
@@ -477,8 +480,12 @@ fn answer_late(messages: &[Message], id: &str, choice: Option<usize>, comment: &
     Ok((notice.detail("task", &message.from).to_string(), Some(message.clone())))
 }
 
-pub fn ask(cwd: &Path, options: &[&str], recommend: Option<&str>, plan: Option<&str>, text: &str) -> Result<String> {
-    let asked = parse(options, recommend, plan.is_some(), text)?;
+pub fn ask(cwd: &Path, options: &[&str], recommend: Option<&str>, plan: Option<&str>, mock: Option<&str>, text: &str) -> Result<String> {
+    let asked = match mock {
+        Some(_) if !options.is_empty() || recommend.is_some() || plan.is_some() => return Err("kebbie ask --mock takes no --option, --recommend or --plan: its one answer is Done, and the user comments in the mock itself".to_string()),
+        Some(url) => crate::mock::asked(url, text)?,
+        None => parse(options, recommend, plan.is_some(), text)?,
+    };
     let me = peers::me(cwd).filter(|me| me != LEAD_LABEL).ok_or_else(|| peers::not_its_session(cwd).unwrap_or_else(|| "kebbie ask runs in a task's worktree".to_string()))?;
     let sessions = peers::sessions().unwrap_or_default();
     let _lock = Lock::take(true)?;
@@ -487,20 +494,30 @@ pub fn ask(cwd: &Path, options: &[&str], recommend: Option<&str>, plan: Option<&
     }
     let at = messages::now();
     let plan = plan.map(|plan| plan_reference(plan, cwd, &state_dir()?, &me, &messages::new_id("plan"))).transpose()?;
-    let next = if plan.is_some() { format!("read and approve the plan: {}", asked.title()) } else { format!("answer: {}", asked.text) };
+    let next = match (&plan, mock) {
+        (Some(_), _) => format!("read and approve the plan: {}", asked.title()),
+        (None, Some(_)) => format!("review the mock, comment in it, and call it done: {}", asked.text),
+        (None, None) => format!("answer: {}", asked.text),
+    };
     let report = Report { state: "needs-you".to_string(), next, head: None, after: Vec::new() };
     messages::log_report(&me, &report, &format!("asked the user: {}", asked.title()))?;
     crate::phase::record(&state_dir()?, &me, "ask", &crate::phase::Event::Asked);
     report::show_in_sidebar(&report);
     let id = messages::new_id("question");
     let plan_at = plan.as_deref().and_then(|plan| plan.strip_prefix(VAULT_PLAN)).and_then(|key| crate::vault::Index::open().ok()?.changed_at(key)).map(millis);
-    let record = record(&id, at, &me, &asked, plan.as_deref(), plan_at);
+    let mut record = record(&id, at, &me, &asked, plan.as_deref(), plan_at);
+    if let Some(url) = mock {
+        record["question"]["mock"] = json!(url.trim());
+    }
     messages::append(&record)?;
     let message = messages::fold(&record.to_string()).remove(0);
     messages::copy_to_lead_locked(&question_copy(&message, crate::permit::away_since().is_some()), Some(&id), &sessions)?;
     let (event, said) = if crate::routines::found(&me, asked.title()) { (crate::notify::Event::RoutineFindings, "found and asks") } else { (crate::notify::Event::Question, "asks") };
     crate::notify::send(cwd, &crate::notify::Notice::from(event, &me, format!("{me} {said}: {}", asked.title())));
     crate::hub::notices::send(&question_notice(&me, &asked, plan.is_some()), None);
+    if mock.is_some() {
+        return Ok(format!("The mock waits for the user on the board as {}: they comment in it, and kebbie's keeper sends you each new or changed thread as a message from kebbie; read it with read_comments, revise and republish the mock, reply in the thread and resolve it. Their Done arrives as a message from the user, [from {USER_LABEL}]. Stop your turn now.", crate::mock::TITLE));
+    }
     Ok(format!(
         "Asked the user; the question waits for them on the board:\n{}\n{}\nStop your turn now, with this question in one line as your last words; the answer arrives as a message from the user, [from {USER_LABEL}].",
         asked.text, options_text(&asked),
@@ -625,6 +642,15 @@ mod tests {
 
     fn state(id: &str, state: &str) -> Value {
         json!({ "id": id, "at": 50, "state": state })
+    }
+
+    #[test]
+    fn the_lead_hears_of_a_mock_as_the_users_alone() {
+        let asked = fold(r#"{"id":"qm","at":1,"from":"refunds@web","to":"you","text":"The refunds page https://claude.ai/artifact/abc","state":"asked","question":{"options":[{"label":"Done","meaning":"done"}],"recommend":0,"mock":"https://claude.ai/artifact/abc"}}"#).remove(0);
+        for away in [false, true] {
+            let copy = question_copy(&asked, away);
+            assert!(copy.contains("Mock to review") && copy.contains("neither decide nor defer") && !copy.contains("kebbie decide refunds"), "{copy}");
+        }
     }
 
     #[test]
@@ -958,7 +984,7 @@ mod tests {
         assert_eq!(copy, base.join("state/plans/billing@web-10.md"));
         assert_eq!(fs::read_to_string(&copy).unwrap(), "# Plan\n1. rename");
         assert!(keep_plan(&base.join("missing.md"), &base.join("state"), "billing@web", "11").is_err());
-        let question = Question { options: Vec::new(), recommend: 1, plan: Some(copy.display().to_string()), plan_at: None, comment: Vec::new(), answered: false, waits: false, relayed: None };
+        let question = Question { options: Vec::new(), recommend: 1, plan: Some(copy.display().to_string()), plan_at: None, comment: Vec::new(), answered: false, waits: false, relayed: None, mock: None };
         assert_eq!(plan_text(&question).as_deref(), Some("# Plan\n1. rename"));
         let own = base.join("state/plans/billing@web.md");
         fs::write(&own, "# Own plan").unwrap();
@@ -984,7 +1010,7 @@ mod tests {
 
     #[test]
     fn a_vault_plan_reads_as_changed_once_its_note_changed_after_it_was_asked() {
-        let question = |plan: &str, plan_at: Option<i64>| Question { options: Vec::new(), recommend: 1, plan: Some(plan.to_string()), plan_at, comment: Vec::new(), answered: false, waits: false, relayed: None };
+        let question = |plan: &str, plan_at: Option<i64>| Question { options: Vec::new(), recommend: 1, plan: Some(plan.to_string()), plan_at, comment: Vec::new(), answered: false, waits: false, relayed: None, mock: None };
         let note = |at: f64| move |key: &str| (key == "Projects/billing.md").then_some(at);
         assert!(!plan_changed_in(&question("vault:Projects/billing.md", Some(5000)), note(5.0)));
         assert!(plan_changed_in(&question("vault:Projects/billing.md", Some(5000)), note(9.0)));

@@ -223,6 +223,7 @@ pub struct Item {
     pub build_wait: Option<usize>,
     pub waits_on: Option<tasks::WaitsOn>,
     pub blocks: Vec<String>,
+    pub mock: Option<crate::mock::Read>,
 }
 
 // The files a task's commits change and when its first commit was made, which orders two pushes of the same files.
@@ -266,7 +267,7 @@ impl Item {
             name: wait.task.clone(), title, place: name_of(&wait.repo), repo: Some(wait.repo.clone()), path: None, workspace: None, agent: None, git: None,
             report: None, question: None, asked: String::new(), ci: None, recover: None, routine: None, push_waits: None,
             queued: Some(Queued { after, blocked: wait.blocked.clone(), waiting, names, base, at, backlog: wait.backlog.is_some(), notes: wait.notes.clone() }),
-            held_by_draft: None, held_messages: 0, unsent_start: false, phase: None, landed: None, ci_outside: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(),
+            held_by_draft: None, held_messages: 0, unsent_start: false, phase: None, landed: None, ci_outside: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(), mock: None,
         }
     }
 
@@ -688,6 +689,9 @@ impl Item {
         if let Some(message) = self.question.as_ref().filter(|message| message.kind.as_deref() == Some(crate::review::QUESTION_KIND)) {
             return Some(format!("confirm what its review asks · {}", message.text.split_once(": ").map_or(message.text.as_str(), |(_, asks)| asks)));
         }
+        if self.mock_url().is_some() {
+            return Some(crate::mock::row(self.mock.as_ref()));
+        }
         if let Some(question) = self.question.as_ref().and_then(|message| message.question.as_ref()) {
             let asked = if question.plan.is_some() { "approve the plan".to_string() } else { format!("answer a question · {}", plural(question.options.len(), "option")) };
             return Some(if self.held_messages == 0 { asked } else { format!("{asked} · held: {}", plural(self.held_messages, "message")) });
@@ -705,6 +709,10 @@ impl Item {
             return Some(format!("{} · {} review", waits.next, crate::keys::key(crate::keys::Act::Review)));
         }
         self.report.as_ref()?.next_for_you().map(str::to_string)
+    }
+
+    pub fn mock_url(&self) -> Option<&str> {
+        self.question.as_ref()?.question.as_ref()?.mock.as_deref()
     }
 
     // The lead holds push permission for it, so accepting and pushing it are the lead's unless task.require_accept leaves accepting to the user; a held review not passed yet refuses its push.
@@ -1099,7 +1107,7 @@ fn push_to(repo: &Path, upstream: &str, rule: &crate::push_target::Rule, task: &
     }
 }
 
-fn plural(count: usize, noun: &str) -> String {
+pub fn plural(count: usize, noun: &str) -> String {
     if count == 1 { format!("1 {noun}") } else { format!("{count} {noun}s") }
 }
 
@@ -1322,6 +1330,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 build_wait: state.as_deref().and_then(|_| crate::builds::place(&address)),
                 waits_on: None,
                 blocks: Vec::new(),
+                mock: None,
                 phase: None,
                 title: state.as_deref().and_then(|state| title_of(state, &address, agent_title.as_deref(), &name_of(repo), &task, &name_of(&slot.path))),
                 name: task,
@@ -1330,6 +1339,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 Some(state) => crate::phase::current(state, &address, || item.derive_legacy()),
                 None => crate::phase::Record { phase: item.derive_legacy(), since: messages::now(), by: "migration".to_string(), from: None },
             });
+            item.mock = state.as_deref().zip(item.question.as_ref().filter(|question| question.question.as_ref().is_some_and(|asked| asked.mock.is_some()))).and_then(|(state, question)| crate::mock::load(state, &question.id));
             item.drop_settled_confirmation();
             item.settle_orphaned_push();
             items.push(item);
@@ -1406,6 +1416,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
             build_wait: None,
             waits_on: None,
             blocks: Vec::new(),
+            mock: None,
         });
     }
     // A task's halves in different repos sit together within a group, after what needs you most.
@@ -1488,6 +1499,7 @@ pub(crate) mod tests {
             build_wait: None,
             waits_on: None,
             blocks: Vec::new(),
+            mock: None,
         };
         rederive(&mut item);
         item
@@ -2456,7 +2468,7 @@ pub(crate) mod tests {
         assert_eq!(item.to_json()["push_permission"], "task");
         item.question = Some(Message {
             id: "q".to_string(), at: 0, from: "billing@web".to_string(), to: "you".to_string(), text: "Which?".to_string(), held: false, report: None, ended: false,
-            question: Some(crate::messages::Question { options: vec![("A".to_string(), "a".to_string())], recommend: 1, plan: None, plan_at: None, comment: Vec::new(), answered: false, waits: true, relayed: None }), about: None, kind: None, landed: None, why: None, forced: false, fyi: false,
+            question: Some(crate::messages::Question { options: vec![("A".to_string(), "a".to_string())], recommend: 1, plan: None, plan_at: None, comment: Vec::new(), answered: false, waits: true, relayed: None, mock: None }), about: None, kind: None, landed: None, why: None, forced: false, fyi: false,
         });
         let shown = item.to_json();
         assert_eq!(shown["question"]["kept_for_user"], true);

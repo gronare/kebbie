@@ -239,8 +239,31 @@ mod tests {
         assert!(matches!(phase(), Some(Phase::Ready { .. })), "an update notice leaves it ready");
         crate::report::report(&slot.path, Some("working"), Some("nothing"), None, &[], None, None, None, "one more test").unwrap();
         assert_eq!(phase(), Some(Phase::Working));
-        crate::questions::ask(&slot.path, &["A: one", "B: two"], Some("1"), None, "Which queue?").unwrap();
+        crate::questions::ask(&slot.path, &["A: one", "B: two"], Some("1"), None, None, "Which queue?").unwrap();
         assert_eq!(phase(), Some(Phase::NeedsYou(Why::Question)));
+        test_support::cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_mock_is_asked_as_a_question_whose_one_answer_is_done_and_which_names_its_link() {
+        let (dir, origin, slot, _) = test_support::task_with_a_commit("billing");
+        let url = "https://claude.ai/artifact/abc";
+        let refused = crate::questions::ask(&slot.path, &["A: one", "B: two"], Some("1"), None, Some(url), "The refunds page").unwrap_err();
+        assert!(refused.contains("takes no --option"), "{refused}");
+        let said = crate::questions::ask(&slot.path, &[], None, None, Some(url), "The refunds page, totals on top").unwrap();
+        assert!(said.contains("Mock to review") && said.contains("read_comments") && said.contains("Stop your turn"), "{said}");
+        let messages = crate::messages::load();
+        let asked = crate::questions::open_now(&messages).into_iter().find(|message| message.question.as_ref().is_some_and(|question| question.mock.is_some())).expect("the mock waits as a question");
+        assert_eq!((asked.text.as_str(), asked.question.as_ref().unwrap().mock.as_deref()), ("The refunds page, totals on top https://claude.ai/artifact/abc", Some(url)));
+        assert_eq!(asked.question.as_ref().unwrap().options, [("Done".to_string(), crate::mock::DONE.1.to_string())]);
+        let address = asked.from.clone();
+        let id = asked.id.clone();
+        assert_eq!(crate::questions::holding(&crate::questions::open_now(&messages), &address), None, "the keeper's threads reach the task while the mock waits on the user");
+        let prompt = |text: &str| crate::report::hook(&serde_json::json!({ "hook_event_name": "UserPromptSubmit", "cwd": slot.path, "prompt": text }).to_string());
+        prompt(&crate::messages::delivered("kebbie", "The user commented in your mock: 1 thread new or changed"));
+        crate::report::report(&slot.path, Some("needs-you"), Some("review the mock again: the totals moved to the top"), None, &[], None, None, None, "mock revised").unwrap();
+        let open = crate::messages::load();
+        assert!(crate::questions::open_now(&open).iter().any(|question| question.id == id), "a turn on kebbie's thread that ends needs-you leaves the mock waiting, with its row");
         test_support::cleanup(dir, origin, &slot);
     }
 
