@@ -137,6 +137,30 @@ fn urls_in(text: &str) -> Vec<String> {
     urls
 }
 
+// A question's link rows, mocks first, so the mock a question asks about is the first row the phone shows.
+fn question_links(text: &str, kept: Vec<Link>) -> Vec<Link> {
+    let mut links: Vec<Link> = kept.into_iter().chain(urls_in(text).into_iter().filter_map(|url| link(&crate::board::link_label(&url), &url))).collect();
+    links.sort_by_key(|link| link.kind != LinkKind::Mock);
+    unique(links)
+}
+
+// Every address a question's plan names joins its link rows, so a mock named only in the plan note reaches the phone as a row of its own.
+fn add_plan_links(board: &mut Board, plans: &BTreeMap<String, String>) {
+    for item in &mut board.items {
+        if let (Some(question), Some(plan)) = (item.question.as_mut(), plans.get(&item.address)) {
+            question.links = question_links(plan, std::mem::take(&mut question.links));
+        }
+    }
+}
+
+// The plan's text for each task asking with one, read once for its links and its attachment.
+fn plan_texts(items: &[status::Item]) -> BTreeMap<String, String> {
+    items.iter().filter(|item| item.is_task() && group(item.group()).is_some()).filter_map(|item| {
+        let asked = item.question.as_ref()?.question.as_ref().filter(|asked| asked.plan.is_some())?;
+        Some((crate::peers::address(&item.name, &item.place), crate::questions::plan_text(asked)?))
+    }).collect()
+}
+
 // Every address the Mac board's task links name, from the task, its card and its note; the dev server only when it is not on this machine.
 pub fn task_links(item: &status::Item, address: &str, seen: &Seen) -> Vec<Link> {
     let card = seen.cards.get(address).map(|text| crate::report::Card { sha: String::new(), text: text.clone(), file: std::path::PathBuf::new(), data: None });
@@ -152,7 +176,8 @@ fn question(item: &status::Item) -> Option<Question> {
         (_, Some(body)) if body.chars().count() > MAX_QUESTION_BODY_CHARS => (None, None),
         split => split,
     };
-    let links = unique(urls_in(&message.text).into_iter().filter_map(|url| link(&crate::board::link_label(&url), &url)));
+    let meanings = asked.options.iter().map(|(_, meaning)| meaning.as_str());
+    let links = question_links(&std::iter::once(message.text.as_str()).chain(meanings).collect::<Vec<_>>().join("\n"), Vec::new());
     Some(Question {
         title,
         body,
@@ -546,8 +571,8 @@ fn card_current(item: &status::Item, sha: &str) -> bool {
 }
 
 // A vault plan goes as the note's body as it stands on this board, with the note's time, so the phone reads it as the backlog card reads a note; a file plan goes as the markdown it was asked with.
-fn plan_attachment(address: &str, asked: &crate::messages::Question, state: &Path) -> Option<Attachment> {
-    let text = crate::questions::plan_text(asked).filter(|text| !text.trim().is_empty() && text.len() <= PLAN_LIMIT)?;
+fn plan_attachment(address: &str, asked: &crate::messages::Question, text: Option<&String>, state: &Path) -> Option<Attachment> {
+    let text = text.filter(|text| !text.trim().is_empty() && text.len() <= PLAN_LIMIT)?.clone();
     let at = asked.plan_at.and_then(|millis| u64::try_from(millis / 1000).ok());
     let note = asked.plan.as_deref().and_then(|plan| plan.strip_prefix(crate::questions::VAULT_PLAN));
     let vault = note.and_then(|key| {
@@ -566,13 +591,18 @@ pub fn note_plan(address: &str, text: &str, item: kebbie_hub_protocol::ItemKey, 
     Some(Attachment::PlanNote { address: address.to_string(), text: body, item, updated })
 }
 
-// A card kept as data goes up as the structured card with the choices made on its noticed lines; a card written before that, or a routine's findings, as the text it is.
+#[cfg(test)]
 pub fn attachments(items: &[status::Item], state: &Path) -> Vec<Attachment> {
+    attachments_with(items, &plan_texts(items), state)
+}
+
+// A card kept as data goes up as the structured card with the choices made on its noticed lines; a card written before that, or a routine's findings, as the text it is.
+fn attachments_with(items: &[status::Item], plans: &BTreeMap<String, String>, state: &Path) -> Vec<Attachment> {
     let found = crate::found::load(state);
     items.iter().filter(|item| item.is_task() && group(item.group()).is_some()).flat_map(|item| {
         let address = crate::peers::address(&item.name, &item.place);
         let asked = item.question.as_ref().and_then(|message| message.question.as_ref()).filter(|asked| asked.plan.is_some());
-        let plan = asked.and_then(|asked| plan_attachment(&address, asked, state));
+        let plan = asked.and_then(|asked| plan_attachment(&address, asked, plans.get(&address), state));
         let card = crate::report::card_in(state, &address).filter(|card| !card.text.is_empty() && card.text.len() <= PLAN_LIMIT).map(|card| {
             let current = card_current(item, &card.sha);
             let wired = card.data.as_ref().and_then(|data| crate::card::wire(data, &found)).and_then(|wired| serde_json::to_string(&wired).ok());
@@ -587,9 +617,11 @@ pub fn attachments(items: &[status::Item], state: &Path) -> Vec<Attachment> {
 pub fn gather(state: &Path, now: u64) -> crate::sh::Result<(Board, Vec<Attachment>)> {
     let (items, checkouts) = status::gather_with_checkouts()?;
     let mut board = build(&items, &checkouts, routines(state, now), crate::permit::away_since_in(state), &seen(&items));
+    let plans = plan_texts(&items);
+    add_plan_links(&mut board, &plans);
     let (backlog, bodies) = super::backlog::gather(state);
     board.backlog = Some(backlog);
-    Ok((board, attachments(&items, state).into_iter().chain(bodies).collect()))
+    Ok((board, attachments_with(&items, &plans, state).into_iter().chain(bodies).collect()))
 }
 
 #[cfg(test)]
@@ -639,6 +671,33 @@ pub(crate) mod tests {
         assert_eq!(question.text, one, "the whole text stays for a phone that reads no title");
         assert_eq!(question.links, [Link { kind: LinkKind::Mock, label: "Mockup".to_string(), url: "https://claude.ai/artifact/PtjPD12V3DKH1RV5e1dfn3".to_string() }]);
         assert_eq!(kebbie_hub_protocol::Payload::Board(board.clone()).validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_mock_named_only_in_the_plan_or_an_answer_reaches_the_phone_as_the_questions_first_link() {
+        let dir = crate::sh::test_dir("plan-links");
+        let plan = dir.join("plan.md");
+        std::fs::write(&plan, "## Plan\n\nThe PR: https://github.com/acme/shop/pull/42\n\n## Mockup\n\n[the refunds page](https://claude.ai/artifact/abc123)\n").unwrap();
+        let mut item = asking("refunds", "shop");
+        item.question.as_mut().unwrap().question.as_mut().unwrap().plan = Some(plan.to_string_lossy().to_string());
+        let items = [item];
+        let mut board = build(&items, &[], Vec::new(), None, &Seen::default());
+        add_plan_links(&mut board, &plan_texts(&items));
+        let shown: Vec<(LinkKind, &str)> = board.items[0].question.as_ref().unwrap().links.iter().map(|link| (link.kind, link.url.as_str())).collect();
+        assert_eq!(shown, [(LinkKind::Mock, "https://claude.ai/artifact/abc123"), (LinkKind::Pr, "https://github.com/acme/shop/pull/42")]);
+        assert_eq!(kebbie_hub_protocol::Payload::Board(board.clone()).validate(), Ok(()));
+        let mut item = asking("refunds", "shop");
+        item.question.as_mut().unwrap().question.as_mut().unwrap().options[0].1 = "the page as https://claude.ai/artifact/xyz shows it".to_string();
+        let board = build(&[item], &[], Vec::new(), None, &Seen::default());
+        assert_eq!(board.items[0].question.as_ref().unwrap().links.iter().map(|link| link.url.as_str()).collect::<Vec<_>>(), ["https://claude.ai/artifact/xyz"], "an answer's meaning names it");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_mock_after_as_many_links_as_the_phone_takes_still_reaches_it() {
+        let others: String = (0..MAX_LINKS).map(|index| format!("https://acme.dev/page/{index}\n")).collect();
+        let links = question_links(&format!("{others}https://claude.ai/artifact/abc123"), Vec::new());
+        assert_eq!((links.len(), links[0].url.as_str()), (MAX_LINKS, "https://claude.ai/artifact/abc123"));
     }
 
     #[test]
