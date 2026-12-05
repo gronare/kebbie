@@ -505,6 +505,18 @@ pub(crate) fn reviewer_args(reviewer: &super::Reviewer) -> Vec<String> {
     args
 }
 
+const ARTIFACT_READ: &str = "mcp__claude-artifacts__read_comments";
+const ARTIFACT_WRITES: [&str; 12] = ["reply_comment", "reply_shared_comment", "resolve_comment", "publish_version", "publish_files", "edit_version", "delete_artifact", "delete_asset", "upload_asset", "db_write", "db_str_replace", "copy_file"];
+
+// The artifact server leaves with --strict-mcp-config or an empty --tools, so the mock reader keeps neither: no user setting joins, one turn ends it before a model reads the comments, and the artifact writes are denied by name.
+pub(crate) fn artifact_reader_args() -> Vec<String> {
+    let mut args: Vec<String> = ["-p", "--setting-sources", "", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--permission-mode", "dontAsk", "--tools", "Artifact", "--model", "haiku", "--max-turns", "1", "--allowedTools", ARTIFACT_READ, "--disallowedTools"]
+        .map(str::to_string).to_vec();
+    args.extend(ARTIFACT_WRITES.map(|tool| format!("mcp__claude-artifacts__{tool}")));
+    args.push("--".to_string());
+    args
+}
+
 const INVESTIGATOR_ALLOWED: [&str; 10] = ["Read", "Grep", "Glob", "WebSearch", "WebFetch", "mcp__plugin_vault_vault", "Bash(git log:*)", "Bash(git diff:*)", "Bash(git show:*)", "Bash(git grep:*)"];
 const INVESTIGATOR_KEBBIE: [&str; 10] = ["status", "messages", "obstacles", "subtasks", "steps", "backlog", "found", "peers", "docs", "areas"];
 
@@ -563,6 +575,17 @@ pub(crate) fn reviewer_settings(kebbie: &str, sandbox: bool) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    #[test]
+    fn the_mock_reader_keeps_the_artifact_server_and_may_only_read_comments() {
+        let args = super::artifact_reader_args();
+        assert!(!args.iter().any(|arg| arg == "--strict-mcp-config"), "strict MCP config turns the artifact server off");
+        let after = |flag: &str| args.iter().position(|arg| arg == flag).map(|at| args[at + 1].as_str());
+        assert_eq!((after("--tools"), after("--allowedTools"), after("--setting-sources"), after("--output-format")), (Some("Artifact"), Some("mcp__claude-artifacts__read_comments"), Some(""), Some("stream-json")));
+        assert!(args.iter().any(|arg| arg == "mcp__claude-artifacts__reply_comment") && args.iter().any(|arg| arg == "mcp__claude-artifacts__delete_artifact"));
+        assert_eq!(after("--max-turns"), Some("1"), "the run ends with the tool's result, before any model reads a comment");
+        assert_eq!(args.last().map(String::as_str), Some("--"), "the prompt after it is no option");
+    }
 
     use serde_json::json;
 

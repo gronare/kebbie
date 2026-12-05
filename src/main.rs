@@ -943,6 +943,7 @@ fn run(arguments: &Arguments) -> Result<String> {
         Some("ci") => Ok(ci::list(&lead::state_dir()?, arguments.flag("--json"))),
         Some("comments") => Ok(comments::list(&lead::state_dir()?, arguments.flag("--json"))),
         Some("comment") => comment(arguments, name),
+        Some("mock") if name == Some("read") && arguments.flag("--run") => mock::run(arguments.positional(2).ok_or("kebbie mock read --run needs the question's id")?),
         Some("routines") if name == Some("tick") => routines::tick_cli(),
         Some("routines") if name.is_some() => Err("kebbie routines knows tick: kebbie routines [--json] or kebbie routines tick".to_string()),
         Some("routines") => routines::list(arguments.flag("--json")),

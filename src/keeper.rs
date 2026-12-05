@@ -78,6 +78,7 @@ fn every_routine() -> Vec<Routine> {
         Routine::everyone("prompts", crate::menu::EVERY, |ctx| { ctx.notes.extend(crate::menu::tick(&crate::lead::state_dir()?)?); Ok(()) }),
         Routine::everyone("recover", 30, |_| { crate::recover::tick(&crate::lead::state_dir()?); Ok(()) }),
         Routine::everyone("comments", crate::comments::EVERY, |ctx| { ctx.notes.extend(crate::comments::tick(&crate::lead::state_dir()?)); Ok(()) }),
+        Routine::everyone("mocks", crate::mock::EVERY, |ctx| { ctx.notes.extend(crate::mock::tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::dev("faults", crate::faults::capture::EVERY, |ctx| { ctx.notes.extend(crate::faults::capture::tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::dev("watch", crate::faults::watch::EVERY, |ctx| { ctx.notes.extend(crate::faults::watch::tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("issues", crate::issue_recheck::EVERY, |ctx| { ctx.notes.extend(crate::issue_recheck::tick(&crate::lead::state_dir()?)); Ok(()) }),
