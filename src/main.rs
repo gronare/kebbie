@@ -147,7 +147,8 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
                                   a prompt naming files or modules a running or queued task in the repo works on queues it
                                   behind that task, and says which files; --now starts it anyway;
                                   --recipe \"<recipe>: <why>\" names how it is done, from the lead's playbook, required
-                                  when the lead starts a task)
+                                  when the lead starts a task; --project <name> starts it in that open project, in one
+                                  of the project's repos)
   kebbie after [name]             the queued tasks: what each waits for, with that task's state; one blocked because
                                   a task it waited for was dropped, reset or is gone waits for you (--now starts it
                                   anyway and tells its Claude what was not done, --drop drops the wait,
@@ -595,7 +596,7 @@ impl Arguments {
                 arguments.positionals.extend(input.by_ref());
                 break;
             }
-            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note"].contains(&argument.as_str()) {
+            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note", "--project"].contains(&argument.as_str()) {
                 arguments.values.push((argument, input.next().unwrap_or_default()));
             } else if argument.starts_with('-') {
                 arguments.flags.push(argument);
@@ -724,12 +725,16 @@ fn run(arguments: &Arguments) -> Result<String> {
             let state = lead::state_dir()?;
             let addresses = tasks::slug(name).map(|task| repos.iter().map(|repo| peers::address(&task, &repo::name_of(repo))).collect::<Vec<_>>())?;
             let recipe = recipe::asked_of(&caller, arguments.value("--recipe"), addresses.iter().all(|address| recipe::load(&state, address).is_some()))?;
+            let project = arguments.value("--project").map(|project| projects::taking(&state, project, &addresses)).transpose()?;
             let mut prompt = arguments.rest(2).join(" ");
             if let Some((recipe, why)) = recipe.as_ref().filter(|_| !prompt.trim().is_empty()) {
                 prompt = format!("{prompt}\n\n{}", recipe::prompt_line(recipe, why)).trim_start().to_string();
             }
             let prompt = (!prompt.is_empty()).then_some(prompt.as_str());
             let keep = |started: &[bool], queued: bool| {
+                for error in projects::join_started(&state, &addresses, started, project.as_deref()) {
+                    eprintln!("kebbie: {error}");
+                }
                 let Some((name, why)) = &recipe else { return };
                 for (address, _) in addresses.iter().zip(started).filter(|(_, started)| **started) {
                     let kept = recipe::save(&state, address, &recipe::Recipe { name: name.clone(), why: why.clone(), by: recipe::by(&caller).to_string() });

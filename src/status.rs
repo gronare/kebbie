@@ -217,6 +217,7 @@ pub struct Item {
     pub parked: Option<tasks::Parked>,
     pub assessment: Option<crate::assessment::Word>,
     pub recipe: Option<crate::recipe::Recipe>,
+    pub project: Option<String>,
     pub obstacle: Option<crate::obstacle::Shown>,
     pub built: Built,
     pub build_wait: Option<usize>,
@@ -265,7 +266,7 @@ impl Item {
             name: wait.task.clone(), title, place: name_of(&wait.repo), repo: Some(wait.repo.clone()), path: None, workspace: None, agent: None, git: None,
             report: None, question: None, asked: String::new(), ci: None, recover: None, routine: None, push_waits: None,
             queued: Some(Queued { after, blocked: wait.blocked.clone(), waiting, names, base, at, backlog: wait.backlog.is_some(), notes: wait.notes.clone() }),
-            held_by_draft: None, held_messages: 0, unsent_start: false, phase: None, landed: None, ci_outside: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, recipe: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(),
+            held_by_draft: None, held_messages: 0, unsent_start: false, phase: None, landed: None, ci_outside: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(),
         }
     }
 
@@ -844,6 +845,7 @@ impl Item {
         shown["assessment"] = json!(self.assessment.as_ref().map(crate::assessment::Word::text));
         shown["second_opinion"] = json!(self.second.as_ref().map(crate::review::SecondShown::to_json));
         shown["recipe"] = self.recipe.as_ref().map_or(Value::Null, crate::recipe::Recipe::to_json);
+        shown["project"] = json!(self.project);
         shown["subtasks"] = if self.subtasks.listed() { tasks::subtasks_json(&self.subtasks) } else { Value::Null };
         shown["order"] = if self.subtasks.listed() { tasks::order_json(&self.subtasks) } else { Value::Null };
         shown["stages"] = if self.subtasks.stages.is_empty() { Value::Null } else { tasks::rollout::stages_json(&self.subtasks.stages) };
@@ -1314,6 +1316,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 parked: state.as_deref().and_then(|state| tasks::park_of(state, &address, began)),
                 assessment: state.as_deref().and_then(|state| crate::assessment::word_in(state, &address)),
                 recipe: state.as_deref().and_then(|state| crate::recipe::load(state, &address)),
+                project: state.as_deref().and_then(|state| crate::projects::member_of(state, &address)),
                 obstacle: state.as_deref().and_then(|state| crate::obstacle::shown_in(state, &address)),
                 built: match shas.as_ref().filter(|_| ahead > 0) { Some(shas) => built(&slot.path, shas), None => Built::default() },
                 build_wait: state.as_deref().and_then(|_| crate::builds::place(&address)),
@@ -1342,7 +1345,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 let configured = configured_profiles.get(&shown.wait.repo).cloned().unwrap_or_else(|| configured_profile_of(&shown.wait.repo));
                 Item::queued_from(shown, configured.as_deref())
             })
-            .map(|item| Item { recipe: crate::recipe::load(state, &peers::address(&item.name, &item.place)), ..item }).collect();
+            .map(|item| { let address = peers::address(&item.name, &item.place); Item { recipe: crate::recipe::load(state, &address), project: crate::projects::member_of(state, &address), ..item } }).collect();
         items.extend(queued);
         tasks::mark_waits(state, &log, &mut items);
     }
@@ -1397,6 +1400,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
             parked: None,
             assessment: None,
             recipe: None,
+            project: None,
             obstacle: None,
             built: Built::default(),
             build_wait: None,
@@ -1478,6 +1482,7 @@ pub(crate) mod tests {
             parked: None,
             assessment: None,
             recipe: None,
+            project: None,
             obstacle: None,
             built: Built::default(),
             build_wait: None,

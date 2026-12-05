@@ -26,6 +26,7 @@ Without a name, `land`, `follow`, `review`, `evidence`, `push`, `try`, `done`, `
 | [`kebbie follow`](#kebbie-follow-name-onoff) | Keep a task rebased on the default branch. |
 | [`kebbie park`](#kebbie-park-name---until-when), [`unpark`](#kebbie-unpark-name) | Set a task aside until later, or bring it back now. |
 | [`kebbie wait`](#kebbie-wait-name---on-task) | Make a running task wait for other tasks, and go on once they land. |
+| [`kebbie project`](#kebbie-project-name) | The open projects; start, show or close one. |
 | [`kebbie recipe`](#kebbie-recipe-task-recipe-why) | The recipes, or how a task is done and why. |
 | [`kebbie push`](#kebbie-push-name) | Put a task in its repo's push line. |
 | [`kebbie try`](#kebbie-try-name), [`try --off`](#kebbie-try-name---off) | Put a ready task's commits on local main to try them, or take them off. |
@@ -68,6 +69,7 @@ Start a task in a pooled worktree, in its own herdr Space, with Claude.
 | `--why <reason>` | With `--after`: why the task waits, in a few words for the user, shown on the board's Queued row. |
 | `--now` | Start it now even when a running task in the repo changes files its prompt names. See [Behind a task on the same files](#behind-a-task-on-the-same-files). |
 | `--recipe "<recipe>: <why>"` | How the task is done and why, such as `--recipe "small-fix: one function and its test"`. Required when the lead starts a task; see [`kebbie recipe`](#kebbie-recipe-task-recipe-why). |
+| `--project <name>` | Starts the task in an open project; each repo the task starts in must be one of the project's. The task leaves the project when it ends, or when the project closes. See [`kebbie project`](#kebbie-project-name). |
 
 A task you start takes you to its Space. One the lead or another task starts leaves you where you are, unless it passes `--focus`.
 

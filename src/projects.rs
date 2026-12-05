@@ -61,7 +61,8 @@ pub fn load(state: &Path, name: &str) -> Option<Project> {
 
 pub fn all(state: &Path) -> Vec<Project> {
     let mut projects: Vec<Project> = fs::read_dir(dir(state)).into_iter().flatten().flatten()
-        .filter_map(|entry| entry.path().file_stem().map(|stem| stem.to_string_lossy().to_string()))
+        .map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|extension| extension == "json"))
+        .filter_map(|path| path.file_stem().map(|stem| stem.to_string_lossy().to_string()))
         .filter_map(|name| load(state, &name)).collect();
     projects.sort_by(|a, b| a.name.cmp(&b.name));
     projects
@@ -69,6 +70,45 @@ pub fn all(state: &Path) -> Vec<Project> {
 
 fn save(state: &Path, project: &Project) -> Result<()> {
     crate::state::write(&file(state, &project.name), project.to_json().to_string())
+}
+
+fn member_file(state: &Path, address: &str) -> PathBuf {
+    dir(state).join("members").join(address)
+}
+
+pub fn member_of(state: &Path, address: &str) -> Option<String> {
+    fs::read_to_string(member_file(state, address)).ok().map(|name| name.trim().to_string()).filter(|name| !name.is_empty())
+}
+
+pub fn join(state: &Path, address: &str, project: &str) -> Result<()> {
+    crate::state::write(&member_file(state, address), project)
+}
+
+// The halves that started, or were queued, join the project; a half that failed to start does not.
+pub fn join_started(state: &Path, addresses: &[String], started: &[bool], project: Option<&str>) -> Vec<String> {
+    let Some(project) = project else { return Vec::new() };
+    addresses.iter().zip(started).filter(|(_, started)| **started).filter_map(|(address, _)| join(state, address, project).err().map(|error| format!("{address} was not kept in its project: {error}"))).collect()
+}
+
+pub fn leave(state: &Path, address: &str) {
+    let _ = fs::remove_file(member_file(state, address));
+}
+
+pub fn members(state: &Path, project: &str) -> Vec<String> {
+    let mut found: Vec<String> = fs::read_dir(dir(state).join("members")).into_iter().flatten().flatten()
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .filter(|address| member_of(state, address).as_deref() == Some(project)).collect();
+    found.sort();
+    found
+}
+
+// A task joins an open project only in the project's own repos, so its lead never answers for work elsewhere.
+pub fn taking(state: &Path, project: &str, addresses: &[String]) -> Result<String> {
+    let open = load(state, project).ok_or_else(|| format!("--project {project}: no open project by that name; kebbie project lists them"))?;
+    if let Some(address) = addresses.iter().find(|address| !open.repos.iter().any(|repo| address.split_once('@').is_some_and(|(_, at)| at == repo))) {
+        return Err(format!("--project {project}: {address} is outside the project's repos ({})", open.repos.join(", ")));
+    }
+    Ok(open.name)
 }
 
 pub struct Start<'a> {
@@ -105,6 +145,9 @@ pub fn start(state: &Path, wanted: &Start, now: u64, repo_ready: &dyn Fn(&str) -
 
 pub fn close(state: &Path, name: &str) -> Result<Project> {
     let project = load(state, name).ok_or_else(|| format!("No open project {name}; kebbie project lists them"))?;
+    for address in members(state, name) {
+        leave(state, &address);
+    }
     fs::remove_file(file(state, name)).map_err(|error| format!("{}: {error}", file(state, name).display()))?;
     Ok(project)
 }
@@ -194,6 +237,43 @@ mod tests {
         assert_eq!(close(&state, "shop").unwrap().name, "shop");
         assert!(!listed(&state).contains("shop") && load(&state, "shop").is_none());
         assert!(close(&state, "shop").unwrap_err().contains("No open project shop"));
+    }
+
+    #[test]
+    fn a_task_joins_an_open_project_in_its_repos_and_leaves_it_on_close() {
+        let state = crate::sh::test_dir("projects-members");
+        start_in(&state, "shop", Some("goal"), None, &["api", "web"]).unwrap();
+        assert_eq!(taking(&state, "shop", &["cart@api".to_string(), "cart@web".to_string()]).unwrap(), "shop");
+        assert!(taking(&state, "shop", &["cart@hub".to_string()]).unwrap_err().contains("outside the project's repos (api, web)"));
+        assert!(taking(&state, "billing", &["cart@api".to_string()]).unwrap_err().contains("no open project"));
+        join(&state, "cart@api", "shop").unwrap();
+        join(&state, "pay@api", "shop").unwrap();
+        assert_eq!((member_of(&state, "cart@api").as_deref(), members(&state, "shop")), (Some("shop"), vec!["cart@api".to_string(), "pay@api".to_string()]));
+        leave(&state, "pay@api");
+        assert_eq!(members(&state, "shop"), vec!["cart@api".to_string()]);
+        close(&state, "shop").unwrap();
+        assert_eq!(member_of(&state, "cart@api"), None, "closing a project frees its tasks");
+        assert!(all(&state).is_empty(), "the members folder is no project");
+    }
+
+    #[test]
+    fn the_halves_that_start_join_the_project_and_a_failed_half_does_not() {
+        let state = crate::sh::test_dir("projects-join-started");
+        let halves = ["cart@api".to_string(), "cart@web".to_string()];
+        assert!(join_started(&state, &halves, &[true, false], Some("shop")).is_empty());
+        assert_eq!((member_of(&state, "cart@api").as_deref(), member_of(&state, "cart@web")), (Some("shop"), None));
+        join_started(&state, &["pay@api".to_string()], &[true], None);
+        assert_eq!(member_of(&state, "pay@api"), None, "a start without --project joins nothing");
+        let main = include_str!("main.rs");
+        assert_eq!(main.matches("projects::join_started(&state, &addresses, started, project.as_deref())").count(), 1, "kebbie start keeps the membership of the halves it started and the ones it queued, in one place");
+    }
+
+    #[test]
+    fn a_project_named_members_lists_once_beside_the_members_folder() {
+        let state = crate::sh::test_dir("projects-named-members");
+        start_in(&state, "members", Some("goal"), None, &["api"]).unwrap();
+        join(&state, "cart@api", "members").unwrap();
+        assert_eq!(all(&state).iter().map(|project| project.name.as_str()).collect::<Vec<_>>(), ["members"]);
     }
 
     #[test]
