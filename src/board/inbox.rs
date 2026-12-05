@@ -499,6 +499,30 @@ fn question_list(questions: &[Message], selected: usize, area: Rect, hits: &mut 
     lines
 }
 
+const MOST_PLAN_LINKS: usize = 3;
+
+// The web addresses a question names, in its text and in its answers' meanings.
+fn question_urls(message: &Message) -> Vec<String> {
+    let meanings = message.question.iter().flat_map(|question| question.options.iter().map(|(_, meaning)| meaning.as_str()));
+    super::link::urls_in(&std::iter::once(message.text.as_str()).chain(meanings).collect::<Vec<_>>().join("\n"))
+}
+
+// Every web address the brief and the plan name gets a row of its own above the plan, mocks first, so the user never searches the plan's text for one.
+fn plan_link_lines(urls: &[String], width: usize) -> Vec<Line<'static>> {
+    let mut named: Vec<(String, &String)> = urls.iter().map(|url| (super::link_label(url), url)).collect();
+    named.sort_by_key(|(label, _)| label != "Open the mock");
+    named.into_iter().take(MOST_PLAN_LINKS).flat_map(|(label, url)| {
+        let label = match label.as_str() {
+            "Open the mock" => "mock",
+            "Open the CI run" => "CI run",
+            "Open the pull request" => "PR",
+            "Open the dev server" => "server",
+            _ => "link",
+        };
+        super::detail::url_lines(label, Vec::new(), url, width)
+    }).collect()
+}
+
 // A plan's brief reads above the plan, in the plan's own scroll, its first line staying the question.
 fn brief_and_plan(text: &str, plan: &str) -> String {
     match text.split_once('\n').map(|(_, brief)| brief.trim()).filter(|brief| !brief.is_empty()) {
@@ -515,11 +539,16 @@ pub(super) fn draw_questions(frame: &mut Frame, app: &mut App) -> Vec<(Rect, Hit
         if !app.plans.contains_key(&message.id) {
             let text = message.text.clone();
             let read = app.plan_reads.get(&message.id, Duration::from_secs(5), move || questions::plan_text(&question).map(|plan| brief_and_plan(&text, &plan)));
-            app.plans.insert(message.id.clone(), markdown(&read.flatten()?));
+            let read = read.flatten()?;
+            let mut links = question_urls(&message);
+            links.extend(super::link::urls_in(&read).into_iter().filter(|url| !links.contains(url)).collect::<Vec<_>>());
+            app.plan_links.insert(message.id.clone(), links);
+            app.plans.insert(message.id.clone(), markdown(&read));
         }
         app.plans.get(&message.id).cloned()
     });
     let questions = app.questions.clone();
+    let links = questions.get(selected).map(|message| app.plan_links.get(&message.id).cloned().unwrap_or_else(|| question_urls(message))).unwrap_or_default();
     let viewer = app.viewer.is_some();
     let tab = app.tab_questions;
     let Mode::Questions(window) = &mut app.mode else { return hits };
@@ -557,8 +586,10 @@ pub(super) fn draw_questions(frame: &mut Frame, app: &mut App) -> Vec<(Rect, Hit
     let asked: Vec<Line> = rich_wrap(shown, width, 4, TEXT).into_iter().map(|line| line.style(Style::new().add_modifier(Modifier::BOLD))).collect();
     let comment_rows = comment_rows(&window.comment, width) as u16;
     let answer_height = if window.typing { 2 + comment_rows } else { 3 };
-    let [asked_area, plan_area, answer_area] = Layout::vertical([Constraint::Length(asked.len() as u16), Constraint::Min(0), Constraint::Length(answer_height)]).areas(main);
+    let link_lines = plan_link_lines(&links, width);
+    let [asked_area, links_area, plan_area, answer_area] = Layout::vertical([Constraint::Length(asked.len() as u16), Constraint::Length(link_lines.len() as u16), Constraint::Min(0), Constraint::Length(answer_height)]).areas(main);
     frame.render_widget(Paragraph::new(asked), asked_area);
+    frame.render_widget(Paragraph::new(link_lines), links_area);
     if planned && plan_area.height > 0 {
         let [header, text] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(plan_area);
         let changed = question.is_some_and(questions::plan_changed);
@@ -637,6 +668,11 @@ struct AskBody {
 fn ask_body(message: &Message, answers: &[Answer], option: usize, typing: bool, comment_rows: usize, width: usize) -> AskBody {
     let mut lines = vec![Line::default()];
     lines.extend(rich_wrap(&message.text, width, usize::MAX, TEXT).into_iter().map(|line| line.style(Style::new().add_modifier(Modifier::BOLD))));
+    let links = plan_link_lines(&question_urls(message), width);
+    if !links.is_empty() {
+        lines.push(Line::default());
+        lines.extend(links);
+    }
     lines.push(Line::default());
     let mut blocks = Vec::new();
     let mut field = None;
@@ -1186,6 +1222,34 @@ mod tests {
         let screen = rows.join("\n");
         assert!(screen.contains("Mockup: https://claude.ai/artifact/abc123") && screen.contains("not readable yet: /nowhere/kebbie-plan.md"), "a long brief scrolls to its link: {screen}");
         assert_whole_link(&buffer, "https://claude.ai/artifact/abc123", 1, "the mock where the user answers");
+    }
+
+    #[test]
+    fn a_mock_named_deep_in_a_plan_shows_as_its_own_link_row_without_scrolling() {
+        let dir = crate::sh::test_dir("plan-mock-link");
+        let plan = dir.join("plan.md");
+        let steps = (1..=40).map(|line| format!("- step {line}")).collect::<Vec<_>>().join("\n");
+        std::fs::write(&plan, format!("## Plan\n\n{steps}\n\n## Mockup\n\n[the invoice page](https://claude.ai/artifact/abc123)\n")).unwrap();
+        let asked = questions::parse(&[], None, true, "Approve this mockup of the page https://acme.dev/spec asks for.\n\nYou get a clearer invoice page.").unwrap();
+        let mut app = test_app(Vec::new());
+        app.questions = messages::fold(&questions::record("q9", 20, "pay@web", &asked, Some(plan.to_str().unwrap()), None).to_string());
+        app.open_questions(Some(0));
+        render(&mut app, 80, 30);
+        let (rows, buffer) = render(&mut app, 80, 30);
+        let screen = rows.join("\n");
+        assert!(screen.contains("mock    https://claude.ai/artifact/abc123") && !screen.contains("step 40"), "the mock's row shows above the plan's first page: {screen}");
+        assert_whole_link(&buffer, "https://claude.ai/artifact/abc123", 1, "the mock's row");
+        assert!(screen.find("mock    https://claude.ai").unwrap() < screen.find("link    https://acme.dev/spec").unwrap(), "the question's own link keeps its row, after the mock: {screen}");
+    }
+
+    #[test]
+    fn a_mock_named_in_an_asks_answer_shows_as_its_own_link_row() {
+        let asked = questions::parse(&["Keep it: the invoice page as the mock at https://claude.ai/artifact/abc123 shows it", "Drop it: no new page"], Some("1"), false, "Do you want the clearer invoice page?").unwrap();
+        let mut app = test_app(Vec::new());
+        app.questions = messages::fold(&questions::record("q10", 20, "pay@web", &asked, None, None).to_string());
+        app.open_questions(Some(0));
+        let (rows, _) = render(&mut app, 100, 40);
+        assert!(rows.join("\n").contains("mock    https://claude.ai/artifact/abc123"), "{}", rows.join("\n"));
     }
 
     #[test]

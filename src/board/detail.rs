@@ -164,7 +164,7 @@ pub(super) fn server_line(item: &Item, configured: bool, name: &str, width: usiz
 const LEAST_URL_ROOM: usize = 10;
 
 // The whole URL as plain text, never cut: what does not fit runs on over the next rows under the value column, so a terminal's own URL detection and copy see every character; link_urls links it.
-fn url_lines(label: &str, lead: Vec<Span<'static>>, url: &str, width: usize) -> Vec<Line<'static>> {
+pub(super) fn url_lines(label: &str, lead: Vec<Span<'static>>, url: &str, width: usize) -> Vec<Line<'static>> {
     note_urls(url);
     let room = width.saturating_sub(LABEL).max(LEAST_URL_ROOM);
     let first = room.saturating_sub(lead.iter().map(Span::width).sum());

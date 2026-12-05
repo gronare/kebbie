@@ -9,6 +9,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - The lead starts each line that needs you with 🔴, so a reply without one asks nothing of you.
 
 ### Fixed
+- A question shows a mockup link from its plan as a row of its own on the board.
 - After every reboot, kebbie restart gives each task that herdr resumed its role back, not only after the first.
 - A task whose close was cut off by a restart or an update still counts as done, so a task waiting for it starts, and closing it again says it is closed already.
 - A fix task queued behind another fault fix starts once that one ends, however it ends.
