@@ -419,7 +419,8 @@ pub fn tell(cwd: &Path, to: &str, text: &str) -> Result<String> {
     }
     let from = peers::me(cwd).unwrap_or_else(|| outside_sender(cwd, crate::permit::agent_above()));
     let sessions = peers::sessions()?;
-    let recipients = peers::resolve(to, &from, &sessions)?;
+    let to = crate::lead::state_dir().ok().and_then(|state| crate::projects::lead_of(&state, &from, to, &sessions)).unwrap_or_else(|| to.to_string());
+    let recipients = peers::resolve(&to, &from, &sessions)?;
     Ok(send(&from, &recipients, text.trim(), &sessions)?.join("\n"))
 }
 

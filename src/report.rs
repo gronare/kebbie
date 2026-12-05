@@ -91,6 +91,7 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
         crate::card::parse(text)?;
     }
     messages::log_report(&me, &report, &summary)?;
+    tell_project_lead(&me, &report, &summary);
     let state = state_dir()?;
     tasks::subtasks_seen_in(&state, cwd);
     let pushing = tasks::pending_push(&state, &me).is_some();
@@ -614,9 +615,34 @@ pub fn answer(input: &Payload) -> Answer {
     }
 }
 
+// The main lead sees a report on the board; a project's lead hears its tasks' reports as a message.
+fn tell_project_lead(me: &str, report: &Report, summary: &str) {
+    let Some((lead, text)) = state_dir().ok().and_then(|state| to_project_lead(&state, me, report, summary)) else { return };
+    if let Err(error) = messages::notify(&lead, &text) {
+        eprintln!("kebbie: {lead} did not get the report: {error}");
+    }
+}
+
+fn to_project_lead(state: &Path, me: &str, report: &Report, summary: &str) -> Option<(String, String)> {
+    let project = crate::projects::member_of(state, me)?;
+    let next = if report.next == "nothing" { String::new() } else { format!(" Next for the user: {}.", report.next) };
+    Some((crate::projects::lead_address(&project), format!("{me} reported {}: {summary}.{next}", report.state)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_projects_task_reports_to_its_project_lead_and_no_other_task_does() {
+        let state = crate::sh::test_dir("report-project-lead");
+        crate::projects::join(&state, "cart@api", "shop").unwrap();
+        let ready = Report { state: "ready".to_string(), next: "push".to_string(), head: None, after: Vec::new() };
+        assert_eq!(to_project_lead(&state, "cart@api", &ready, "checkout built"), Some(("shop.lead".to_string(), "cart@api reported ready: checkout built. Next for the user: push.".to_string())));
+        let working = Report { next: "nothing".to_string(), state: "working".to_string(), ..ready.clone() };
+        assert_eq!(to_project_lead(&state, "cart@api", &working, "building").map(|(_, text)| text).as_deref(), Some("cart@api reported working: building."));
+        assert_eq!(to_project_lead(&state, "pay@api", &ready, "done"), None, "a task outside a project tells only the main lead");
+    }
 
     #[test]
     fn the_phone_hears_a_task_is_ready_only_once_nothing_holds_its_push_and_once_per_head() {

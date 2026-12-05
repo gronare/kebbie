@@ -102,6 +102,13 @@ pub fn members(state: &Path, project: &str) -> Vec<String> {
     found
 }
 
+// A project's task that tells the lead tells its project's lead, while that lead runs; otherwise the main lead.
+pub fn lead_of(state: &Path, from: &str, to: &str, sessions: &[crate::peers::Session]) -> Option<String> {
+    let project = member_of(state, from).filter(|_| to == crate::status::LEAD_LABEL)?;
+    let lead = lead_address(&project);
+    sessions.iter().any(|session| session.address == lead).then_some(lead)
+}
+
 // A project's lead starts tasks only into its own project; starting and closing a project is the user's, or the lead's on their word.
 pub fn may_start_in(caller: &crate::permit::Caller, project: Option<&str>) -> Result<()> {
     match caller {
@@ -307,6 +314,18 @@ mod tests {
         start_in(&state, "members", Some("goal"), None, &["api"]).unwrap();
         join(&state, "cart@api", "members").unwrap();
         assert_eq!(all(&state).iter().map(|project| project.name.as_str()).collect::<Vec<_>>(), ["members"]);
+    }
+
+    #[test]
+    fn a_projects_task_tells_its_project_lead_while_it_runs() {
+        let state = crate::sh::test_dir("projects-lead-of");
+        join(&state, "cart@api", "shop").unwrap();
+        let session = |address: &str| crate::peers::Session { address: address.to_string(), task: None, pane: None, status: None, agent: None, asks: None };
+        let both = [session("lead"), session("shop.lead")];
+        assert_eq!(lead_of(&state, "cart@api", "lead", &both).as_deref(), Some("shop.lead"));
+        assert_eq!(lead_of(&state, "cart@api", "pay@api", &both), None, "a task is told as named");
+        assert_eq!(lead_of(&state, "pay@api", "lead", &both), None, "a task outside the project tells the main lead");
+        assert_eq!(lead_of(&state, "cart@api", "lead", &[session("lead")]), None, "with its Space closed the main lead hears it");
     }
 
     #[test]
