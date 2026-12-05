@@ -132,6 +132,9 @@ impl App {
             self.subject = Some(super::notices::Subject::plain("park"));
             return self.show(super::park::not_on_the_line());
         }
+        if let Some(project) = self.on_project_line() {
+            return self.open_project_line(project);
+        }
         self.focus_beside();
     }
 
@@ -182,7 +185,7 @@ impl App {
         if !self.beside.shown || self.in_messages {
             return Vec::new();
         }
-        let on_row = matches!(self.mode, super::Mode::Normal) && self.column == super::Column::Work && !self.offer_panel.focused && !self.comment_panel.focused && self.ask_focus.is_none() && !self.on_parked_line() && self.selected_task().is_some();
+        let on_row = matches!(self.mode, super::Mode::Normal) && self.column == super::Column::Work && !self.offer_panel.focused && !self.comment_panel.focused && self.ask_focus.is_none() && !self.on_parked_line() && self.on_project_line().is_none() && self.selected_task().is_some();
         match (self.beside.focused, matches!(self.mode, super::Mode::Subtasks)) {
             (true, true) => vec![(keys::map().label(Act::StepSubtask), "subtask", KeyCode::Down), ("← esc".to_string(), "subtasks", KeyCode::Left)],
             (true, false) => vec![("← esc".to_string(), "tasks", KeyCode::Left)],
@@ -194,7 +197,7 @@ impl App {
     // The card for the task the cursor is on, its title line apart so it stays put while the rest scrolls.
     pub(super) fn beside_lines(&mut self, width: usize) -> (Vec<Line<'static>>, Vec<Line<'static>>, String) {
         let focused = self.beside.focused && !self.in_messages;
-        let off_tasks = self.offer_panel.focused || self.comment_panel.focused || self.ask_focus.is_some() || self.on_parked_line();
+        let off_tasks = self.offer_panel.focused || self.comment_panel.focused || self.ask_focus.is_some() || self.on_parked_line() || self.on_project_line().is_some();
         let Some(item) = self.selected_task().filter(|_| !off_tasks) else {
             let hint = "Not a task: move to one to see its card here.".to_string();
             return (heading(Vec::new(), focused, width), wrap(&hint, width, 3).into_iter().map(|text| Line::from(Span::styled(text, style(MUTED)))).collect(), "none".to_string());

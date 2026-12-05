@@ -68,6 +68,7 @@ Work:
 - A task's halves in other repos sit next to each other.
 - Under READY TO PUSH: [COMMENTS](#comments), the comments colleagues left on commits kebbie pushed, while any waits for you.
 - Under the groups: the [parked line](#parked) while you have parked tasks.
+- Last: [PROJECTS](#projects), a line per project whose tasks need nothing from you.
 - Under the tasks: the [bugs and wishes to send](#bugs-and-wishes-to-send), folded into one row until you open them, and the main checkouts with files changed outside any task.
 - A folded row, the parked line, the comments, the bugs and wishes to send or the fixed block, is selected like a task: `⏎` or a click on it once selected opens it, and `esc` on a row inside folds it back with the selection on the row.
 - After an update's recheck fixed some bugs, `✓ Fixed in kebbie <version>: N bugs you ran into` with their titles, below the bugs and wishes to send. `i` shows the list and clears the block. `↓` selects it like a row, and `⏎` on it offers **Show the list** or **Hide this**, which clears it without the list; it does not come back.
@@ -321,6 +322,16 @@ A task you park with `Z` leaves its group, whatever its phase, and keeps working
 | `back when you unpark it` | On a parked row: parked until you bring it back. |
 
 Task keys on the parked line act on the line only, `Z` among them: `⏎` shows the parked tasks first. A parked task comes back when its time comes, with `Z` on its row, or with [`kebbie unpark`](commands.md#kebbie-unpark-name). `done`, `drop` and `reset` end its park with the task. The phone's board leaves parked tasks out.
+
+### Projects
+
+A task started in a project (`kebbie start --project`) stands in its group, with the project's name before its title (`shop · Checkout`), only while it needs you: under Needs you or Ready to push. The project's other tasks fold into one line per project under PROJECTS, last on the board.
+
+| Shown | Meaning |
+|---|---|
+| `▸ shop · 2 working · 1 queued` | The project's line: its folded tasks, counted by group. Select it and press `⏎`, or click it twice, to open the project's Space. |
+
+Task keys on a project's line act on the line only. The project's own board, in its Space, folds nothing: it shows the project's tasks in their groups, and only the questions of its lead and its tasks. See [`kebbie project`](commands.md#kebbie-project-name).
 
 ## Comments
 

@@ -1,0 +1,138 @@
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+
+use crate::keys::{self, Act};
+use crate::notice::{Notice, Tone};
+use crate::status::{Group, Item};
+use super::widgets::{FAINT, MAUVE, MUTED, SURFACE, TEXT, bold, style};
+use super::{App, Column};
+
+// The main board shows a project's task in its group only while it needs the user; the rest fold into one line per project.
+pub(super) fn folds(on_project_board: bool, item: &Item) -> Option<&str> {
+    let needs_user = matches!(item.group(), Group::NeedsYou | Group::ReadyToPush);
+    item.project.as_deref().filter(|_| !on_project_board && item.parked.is_none() && !needs_user)
+}
+
+pub(super) fn line_text(project: &str, items: &[&Item]) -> String {
+    let mut counts: Vec<(Group, usize)> = Vec::new();
+    for item in items {
+        match counts.iter_mut().find(|(group, _)| *group == item.group()) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((item.group(), 1)),
+        }
+    }
+    let said: Vec<String> = counts.iter().map(|(group, count)| format!("{count} {}", group.title().to_lowercase())).collect();
+    format!("{project} · {}", said.join(" · "))
+}
+
+pub(super) fn project_line(project: &str, items: &[&Item], selected: bool, focused: bool) -> Line<'static> {
+    let marker = if selected && focused { Span::styled("▌", bold(MAUVE)) } else { Span::raw(" ") };
+    let mut spans = vec![marker, Span::styled("▸ ", style(MUTED)), Span::styled(line_text(project, items), style(TEXT))];
+    if selected {
+        spans.push(Span::styled(format!("  {} its Space", keys::map().label(Act::Options)), style(FAINT)));
+    }
+    let line = Line::from(spans);
+    if selected { line.style(Style::new().bg(SURFACE)) } else { line }
+}
+
+impl App {
+    pub(super) fn folded<'a>(&self, item: &'a Item) -> Option<&'a str> {
+        folds(self.project.is_some(), item)
+    }
+
+    fn first_of(&self, project: &str) -> Option<usize> {
+        (0..self.tasks.len()).find(|index| self.folded(&self.tasks[*index]) == Some(project) && self.filtered(Column::Work, *index))
+    }
+
+    pub(super) fn folded_items(&self, project: &str) -> Vec<&Item> {
+        self.tasks.iter().enumerate().filter(|(index, item)| self.folded(item) == Some(project) && self.filtered(Column::Work, *index)).map(|(_, item)| item).collect()
+    }
+
+    // A selection on a folded task that does not hold its project's line moves onto the line.
+    pub(super) fn project_line_of(&self, index: usize) -> Option<usize> {
+        self.project_hidden(index).then(|| self.tasks.get(index).and_then(|item| self.folded(item)).and_then(|project| self.first_of(project))).flatten()
+    }
+
+    pub(super) fn folded_projects(&self) -> usize {
+        let mut projects: Vec<&str> = self.tasks.iter().enumerate().filter(|(index, _)| self.filtered(Column::Work, *index)).filter_map(|(_, item)| self.folded(item)).collect();
+        projects.dedup();
+        projects.len()
+    }
+
+    pub(super) fn project_hidden(&self, index: usize) -> bool {
+        self.tasks.get(index).and_then(|item| self.folded(item)).is_some_and(|project| self.first_of(project) != Some(index))
+    }
+
+    pub(super) fn on_project_line(&self) -> Option<String> {
+        if self.column != Column::Work {
+            return None;
+        }
+        self.tasks.get(self.work_selected).and_then(|item| self.folded(item)).map(str::to_string)
+    }
+
+    pub(super) fn open_project_line(&mut self, project: String) {
+        self.subject = Some(super::notices::Subject::plain("project"));
+        self.in_background(format!("Opening {project}'s Space"), move || {
+            let state = crate::lead::state_dir()?;
+            let found = crate::projects::load(&state, &project).ok_or_else(|| format!("No open project {project}; kebbie project lists them"))?;
+            crate::project_lead::open(&state, &found)
+        });
+    }
+}
+
+pub(super) fn not_on_the_line(project: &str) -> crate::sh::Result<String> {
+    Notice::new(Tone::NotNow, format!("That is the line of the project {project}")).next(format!("{} opens its Space, where its tasks are.", keys::map().label(Act::Options))).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::test_support::test_app;
+
+    fn task(name: &str, project: Option<&str>, group: &str) -> Item {
+        let mut item = crate::status::tests::task(Some(group), None, 0);
+        item.name = name.to_string();
+        item.project = project.map(str::to_string);
+        item
+    }
+
+    #[test]
+    fn a_projects_tasks_fold_into_one_line_last_unless_they_need_the_user() {
+        let mut app = test_app(Vec::new());
+        let asking = task("pay", Some("shop"), "blocked");
+        assert_eq!(asking.group(), Group::NeedsYou);
+        app.set_tasks(vec![task("cart", Some("shop"), "working"), asking, task("search", Some("shop"), "working"), task("fix", None, "working")]);
+        assert_eq!(app.tasks.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), ["pay", "fix", "cart", "search"], "the folded tasks come last, the one that asks stays in its group");
+        assert!(!app.project_hidden(2) && app.project_hidden(3), "the project's first folded task holds its line");
+        assert_eq!((app.folded_projects(), line_text("shop", &app.folded_items("shop"))), (1, "shop · 2 working".to_string()));
+        app.work_selected = 2;
+        assert_eq!(app.on_project_line().as_deref(), Some("shop"));
+        app.work_selected = 3;
+        app.settle_selection();
+        assert_eq!(app.work_selected, 2, "a selection on a task folded behind the line moves onto the line");
+        app.project = Some("shop".to_string());
+        assert!(app.on_project_line().is_none() && !app.project_hidden(3), "the project's own board folds nothing");
+    }
+
+    #[test]
+    fn the_projects_heading_counts_only_the_project_lines_a_filter_leaves() {
+        let mut app = test_app(Vec::new());
+        app.set_tasks(vec![task("cart", Some("shop"), "working"), task("invoice", Some("billing"), "working")]);
+        assert_eq!(app.folded_projects(), 2);
+        app.filter = Some((Column::Work, "cart".to_string()));
+        assert_eq!((app.folded_projects(), app.folded_items("billing").len()), (1, 0), "the heading counts the lines drawn under it");
+    }
+
+    #[test]
+    fn the_main_board_draws_a_project_line_and_names_the_project_of_a_task_that_asks() {
+        let mut app = test_app(Vec::new());
+        let mut asking = task("pay", Some("shop"), "blocked");
+        asking.title = Some("Pay by card".to_string());
+        app.set_tasks(vec![task("cart", Some("shop"), "working"), asking, task("search", Some("shop"), "working")]);
+        let (rows, _) = super::super::test_support::render(&mut app, 120, 30);
+        let text = rows.join("\n");
+        assert!(text.contains("shop · Pay by card"), "{text}");
+        assert!(text.contains("PROJECTS  1") && text.contains("▸ shop · 2 working"), "{text}");
+        assert!(!text.contains("cart") && !text.contains("search"), "the folded tasks have no rows: {text}");
+    }
+}

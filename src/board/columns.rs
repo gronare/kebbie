@@ -295,6 +295,7 @@ pub(super) fn work_lines(app: &mut App, width: usize, unfold: bool, height: usiz
         }
         lines.extend(ask_lines);
     };
+    let mut in_projects = false;
     for (index, item) in tasks.iter().enumerate() {
         if index == ask_boundary {
             put_asks(app, &mut lines, &mut rows, &mut selected_line, &mut current);
@@ -313,6 +314,22 @@ pub(super) fn work_lines(app: &mut App, width: usize, unfold: bool, height: usiz
             }
         }
         if !app.shown(Column::Work, index) {
+            continue;
+        }
+        if let Some(project) = app.folded(item) {
+            if !in_projects {
+                if current.is_some() {
+                    lines.push(Line::default());
+                }
+                lines.push(group_line("PROJECTS", app.folded_projects(), MUTED));
+                in_projects = true;
+            }
+            let selected = index == app.work_selected && !off_tasks;
+            if selected {
+                selected_line = lines.len();
+            }
+            rows.push((lines.len(), lines.len() + 1, Hit::Task(index)));
+            lines.push(super::fold::project_line(project, &app.folded_items(project), selected, focused));
             continue;
         }
         if item.parked.is_some() && current != Some(Group::Parked) {
@@ -336,7 +353,7 @@ pub(super) fn work_lines(app: &mut App, width: usize, unfold: bool, height: usiz
             if current.is_some() {
                 lines.push(Line::default());
             }
-            let count = tasks.iter().enumerate().filter(|(other_index, other)| other.group() == item.group() && app.shown(Column::Work, *other_index)).count() + if item.group() == Group::NeedsYou { asks + machine_count } else { 0 };
+            let count = tasks.iter().enumerate().filter(|(other_index, other)| other.group() == item.group() && app.folded(other).is_none() && app.shown(Column::Work, *other_index)).count() + if item.group() == Group::NeedsYou { asks + machine_count } else { 0 };
             lines.push(group_line(item.group().title(), count, group_color(item.group())));
             current = Some(item.group());
         }
@@ -356,7 +373,11 @@ pub(super) fn work_lines(app: &mut App, width: usize, unfold: bool, height: usiz
             Some(parked) => format!("{} · {}", super::park::back(parked), row_facts(item, pushing.clone())),
             None => row_facts(item, pushing.clone()),
         };
-        let mut line = row(selected, focused, status_icon(item), &item.titled(), place, &facts, width.saturating_sub(if dot { 2 } else { 0 } + marker.chars().count()));
+        let title = match item.project.as_deref().filter(|_| app.project.is_none()) {
+            Some(project) => format!("{project} · {}", item.titled()),
+            None => item.titled(),
+        };
+        let mut line = row(selected, focused, status_icon(item), &title, place, &facts, width.saturating_sub(if dot { 2 } else { 0 } + marker.chars().count()));
         if let Some(to_accept) = to_accept_note(item) {
             tint(&mut line, &to_accept, YELLOW);
         }

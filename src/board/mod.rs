@@ -10,6 +10,7 @@ mod confirm;
 mod detail;
 pub(crate) use detail::{link_label, task_urls};
 mod draw;
+mod fold;
 mod editor;
 mod header;
 mod hub_window;
@@ -442,7 +443,7 @@ impl App {
     fn set_tasks(&mut self, items: Vec<Item>) {
         let rank = |item: &Item| self.groups.iter().position(|group| *group == item.group()).unwrap_or(usize::MAX);
         let mut tasks: Vec<Item> = items.into_iter().filter(Item::is_task).filter(|item| self.project.is_none() || item.project == self.project).collect();
-        tasks.sort_by_key(rank);
+        tasks.sort_by_key(|item| (self.folded(item).map(str::to_string), rank(item)));
         self.tasks = tasks;
     }
 
@@ -451,7 +452,7 @@ impl App {
     }
 
     fn shown(&self, column: Column, index: usize) -> bool {
-        self.filtered(column, index) && !(column == Column::Work && self.parked_hidden(index))
+        self.filtered(column, index) && !(column == Column::Work && (self.parked_hidden(index) || self.project_hidden(index)))
     }
 
     fn filtered(&self, column: Column, index: usize) -> bool {
@@ -960,6 +961,10 @@ impl App {
             Act::Help => self.mode = Mode::Help(Default::default()),
             Act::Inbox => self.open_questions(None),
             Act::Options if self.on_parked_line() => self.show_parked(true),
+            Act::Options if self.on_project_line().is_some() => {
+                let Some(project) = self.on_project_line() else { return };
+                self.open_project_line(project);
+            }
             Act::Options if self.column == Column::Work && self.selected_task().is_some_and(|item| item.unsent_start) => {
                 let Some(item) = self.selected_task() else { return };
                 let address = peers::address(&item.name, &item.place);
@@ -1062,6 +1067,10 @@ impl App {
                 if self.on_parked_line() {
                     self.subject = Some(notices::Subject::plain("park"));
                     return self.show(park::not_on_the_line());
+                }
+                if let Some(project) = self.on_project_line() {
+                    self.subject = Some(notices::Subject::plain("project"));
+                    return self.show(fold::not_on_the_line(&project));
                 }
                 if act == Act::Park {
                     return self.press_park(item);

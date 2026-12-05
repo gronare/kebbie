@@ -156,6 +156,9 @@ impl App {
         if self.parked_hidden(self.work_selected) && let Some(first) = self.first_parked() {
             self.work_selected = first;
         }
+        if let Some(line) = self.project_line_of(self.work_selected) {
+            self.work_selected = line;
+        }
     }
 
     pub(super) fn press_park(&mut self, item: Item) {
