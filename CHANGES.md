@@ -7,6 +7,8 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### What's new
 
 - The lead starts each line that needs you with 🔴, so a reply without one asks nothing of you.
+- kebbie project start opens a project with its own lead and board in a Space of its own.
+- The main board folds a project's tasks into one line, showing a task only while it needs you.
 
 ### Fixed
 - A closed task's Claude left open in a reused worktree is never restarted as the task there now, and its reports are refused.
