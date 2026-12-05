@@ -38,6 +38,10 @@ impl Payload {
         self.0["session_id"].as_str()
     }
 
+    pub fn source(&self) -> Option<&str> {
+        self.0["source"].as_str()
+    }
+
     pub fn prompt(&self) -> Option<&str> {
         self.0["prompt"].as_str()
     }

@@ -86,6 +86,9 @@ pub fn hook_in(dir: &Path, address: &str, input: &crate::hooks::Payload, home: O
     if !at_home {
         return Ok(());
     }
+    if let (Some("clear"), Some(session), false) = (input.source(), input.session_id(), address == crate::status::LEAD_LABEL) {
+        crate::tasks::follow_clear_in(dir, address, session)?;
+    }
     record_in(dir, address, socket, token, input.session_id())
 }
 
@@ -311,6 +314,24 @@ pub(crate) mod tests {
         record_in(&dir, "lead", None, None, Some("s2")).unwrap();
         assert!(known_in(&dir, "lead").is_none());
         record_in(&dir, "lead", None, None, None).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_tasks_clear_moves_its_recorded_session_and_a_resume_does_not() {
+        let dir = crate::sh::test_dir("inbox-clear");
+        let home = dir.join("wt1.app");
+        std::fs::create_dir_all(dir.join("sessions")).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(dir.join("sessions/billing@app"), r#"{"agent":"claude","session":"first","profile":"task"}"#).unwrap();
+        let start = |source: &str, session: &str| crate::hooks::Payload::parse(&json!({ "cwd": home.to_string_lossy(), "session_id": session, "source": source }).to_string());
+        let recorded = || serde_json::from_str::<Value>(&std::fs::read_to_string(dir.join("sessions/billing@app")).unwrap()).unwrap()["session"].as_str().map(str::to_string);
+        hook_in(&dir, "billing@app", &start("resume", "stray"), Some(&home), None, None).unwrap();
+        assert_eq!(recorded().as_deref(), Some("first"), "a resumed session adopts no task's record");
+        hook_in(&dir, "billing@app", &start("clear", "second"), Some(&home), None, None).unwrap();
+        assert_eq!(recorded().as_deref(), Some("second"), "the task's own /clear keeps the record on its session");
+        hook_in(&dir, "billing@app", &start("clear", "elsewhere"), Some(&dir), None, None).unwrap();
+        assert_eq!(recorded().as_deref(), Some("second"), "a /clear outside the task's worktree changes nothing");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

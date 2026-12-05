@@ -390,6 +390,17 @@ fn record_session_in(state: &Path, address: &str, session: &str) -> Result<()> {
     crate::state::write(&file, record_text(&Record { session: Some(session.to_string()), awaits_prompt: false, rollout, ..record }))
 }
 
+// A /clear gives the task's Claude a new session id; only a session started with the task's own settings runs the hook that calls this.
+pub(crate) fn follow_clear_in(state: &Path, address: &str, session: &str) -> Result<()> {
+    let file = session_file_in(state, address);
+    let Ok(text) = std::fs::read_to_string(&file) else { return Ok(()) };
+    let record = parse_record(&text);
+    if record.agent() != Agent::Claude || record.session.as_deref() == Some(session) {
+        return Ok(());
+    }
+    crate::state::write(&file, record_text(&Record { session: Some(session.to_string()), ..record }))
+}
+
 // A Codex task kebbie starts again in place shows its start-up screens before its first turn, as a new one does.
 pub(crate) fn mark_awaits_prompt(address: &str) -> Result<()> {
     mark_awaits_prompt_in(&crate::lead::state_location()?, address)
