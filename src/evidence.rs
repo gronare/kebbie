@@ -1074,7 +1074,7 @@ pub fn hook(address: &str, input: &str) -> String {
 // The worktree of the task under `address` that one of these runs passed in, wherever the shell that ran the hook stands now.
 fn passed_in(address: &str, runs: &[Run]) -> Option<PathBuf> {
     runs.iter().filter(|run| run.result == Outcome::Passed && !run.worktree.is_empty()).map(|run| PathBuf::from(&run.worktree))
-        .find(|worktree| peers::me(worktree).as_deref() == Some(address))
+        .find(|worktree| peers::holder_at(worktree).as_deref() == Some(address))
 }
 
 fn recorded(address: &str, cwd: &Path, listed: &[String], lint: Option<&str>, input: &Value) -> Vec<Run> {
@@ -1082,7 +1082,7 @@ fn recorded(address: &str, cwd: &Path, listed: &[String], lint: Option<&str>, in
         return Vec::new();
     }
     let (Ok(top), Ok(state)) = (git(cwd, &["rev-parse", "--show-toplevel"]), state_dir()) else { return Vec::new() };
-    if peers::me(Path::new(&top)).as_deref() != Some(address) {
+    if peers::me_as(Path::new(&top), input["session_id"].as_str().filter(|id| !id.is_empty())).as_deref() != Some(address) {
         return Vec::new();
     }
     record_with_lint(&state, address, Path::new(&top), listed, lint, input, crate::messages::now())

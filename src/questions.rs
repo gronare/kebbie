@@ -479,7 +479,7 @@ fn answer_late(messages: &[Message], id: &str, choice: Option<usize>, comment: &
 
 pub fn ask(cwd: &Path, options: &[&str], recommend: Option<&str>, plan: Option<&str>, text: &str) -> Result<String> {
     let asked = parse(options, recommend, plan.is_some(), text)?;
-    let me = peers::me(cwd).filter(|me| me != LEAD_LABEL).ok_or("kebbie ask runs in a task's worktree")?;
+    let me = peers::me(cwd).filter(|me| me != LEAD_LABEL).ok_or_else(|| peers::not_its_session(cwd).unwrap_or_else(|| "kebbie ask runs in a task's worktree".to_string()))?;
     let sessions = peers::sessions().unwrap_or_default();
     let _lock = Lock::take(true)?;
     if open_now(&messages::load()).iter().any(|question| question.from == me && !relayed(question)) {

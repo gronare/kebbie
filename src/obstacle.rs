@@ -355,7 +355,7 @@ pub fn raise_in(state: &Path, address: &str, worktree: &Path, source: Source, te
 
 // kebbie obstacle, run by a task in its worktree.
 pub fn raise(cwd: &Path, on: Option<&str>, text: &str) -> Result<String> {
-    let me = peers::me(cwd).filter(|me| me != crate::status::LEAD_LABEL).ok_or("kebbie obstacle runs in a task's worktree; the lead has a task's obstacle investigated by telling the task to raise it")?;
+    let me = peers::me(cwd).filter(|me| me != crate::status::LEAD_LABEL).ok_or_else(|| crate::peers::not_its_session(cwd).unwrap_or_else(|| "kebbie obstacle runs in a task's worktree; the lead has a task's obstacle investigated by telling the task to raise it".to_string()))?;
     if let Caller::Task(own) = crate::permit::caller() && own != me {
         return Err(format!("{own} raises its own obstacles, not {me}'s"));
     }

@@ -53,7 +53,7 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
         return Err(format!("--red-cause goes with --state ready: it names the cause of a red test you leave red. {USAGE}"));
     }
     report.head = crate::repo::git(cwd, &["rev-parse", "HEAD"]).ok();
-    let me = peers::me(cwd).filter(|me| me != LEAD_LABEL).ok_or("kebbie report runs in a task's worktree")?;
+    let me = peers::me(cwd).filter(|me| me != LEAD_LABEL).ok_or_else(|| peers::not_its_session(cwd).unwrap_or_else(|| "kebbie report runs in a task's worktree".to_string()))?;
     report.after = push_after(&report.state, &me, after)?;
     if crate::routines::routine_of(&me).is_none() {
         question_goes_through_ask(&report, || crate::questions::open_now(&messages::load()).iter().any(|question| question.from == me || crate::questions::kebbies_about(question, &me)))?;
@@ -589,7 +589,7 @@ pub fn hook(input: &str) -> String {
 
 pub fn answer(input: &Payload) -> Answer {
     let cwd = input.cwd().map(PathBuf::from).or_else(|| std::env::current_dir().ok()).map(|cwd| peers::worktree_at(&cwd));
-    let Some(me) = cwd.and_then(|cwd| peers::me(&cwd)).filter(|me| me != LEAD_LABEL) else { return Answer::Silent };
+    let Some(me) = cwd.and_then(|cwd| peers::me_as(&cwd, input.session_id().filter(|id| !id.is_empty()))).filter(|me| me != LEAD_LABEL) else { return Answer::Silent };
     let Ok(turn) = turn_file(&me) else { return Answer::Silent };
     match input.event() {
         Some("UserPromptSubmit") => {
@@ -915,6 +915,20 @@ mod tests {
             "--token", "next=answer: which queue?", "--state-label", "idle=needs you", "--state-label", "done=needs you",
         ]);
         assert_eq!(metadata_args(&report("working", "nothing"), crate::agent::Agent::Claude)[4..], ["--clear-token", "next", "--clear-state-labels"]);
+    }
+
+    #[test]
+    fn the_stop_hook_asks_only_the_tasks_own_session_for_a_report() {
+        let (dir, origin, slot, _) = crate::tasks::test_support::task_with_a_commit("reused");
+        let address = peers::address("reused", &crate::repo::name_of(&dir));
+        let record = crate::lead::state_location().unwrap().join("sessions").join(&address);
+        let stop = |session: &str| hook(&serde_json::json!({ "hook_event_name": "Stop", "cwd": slot.path.to_string_lossy(), "session_id": session, "stop_hook_active": false }).to_string());
+        assert_eq!(stop("closed-tasks"), "", "a closed task's session resumed in the reused worktree is not this task, which has no conversation of its own");
+        crate::state::write(&record, r#"{"agent":"claude","session":"own","profile":"task"}"#).unwrap();
+        assert_eq!(stop("closed-tasks"), "", "nor once the task has one");
+        assert!(stop("own").contains("report"), "the task's own session is asked for its report");
+        let _ = fs::remove_file(record);
+        crate::tasks::test_support::cleanup(dir, origin, &slot);
     }
 
     #[test]

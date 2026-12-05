@@ -73,9 +73,27 @@ pub fn sessions() -> Result<Vec<Session>> {
     Ok(list)
 }
 
-// Who runs this: the task whose worktree holds cwd, or the lead by its herdr Space.
+pub const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
+
+// Who runs this: the task whose worktree holds cwd when this is that task's own session, or the lead by its herdr Space.
 pub fn me(cwd: &Path) -> Option<String> {
-    task_at(cwd, known_repos).or_else(|| in_lead_space().then(|| LEAD_LABEL.to_string()))
+    me_as(cwd, std::env::var(SESSION_VAR).ok().filter(|id| !id.is_empty()).as_deref())
+}
+
+pub fn me_as(cwd: &Path, session: Option<&str>) -> Option<String> {
+    task_at(cwd, known_repos).filter(|address| crate::tasks::speaks_for(address, session)).or_else(|| in_lead_space().then(|| LEAD_LABEL.to_string()))
+}
+
+// Why a command run in a task's worktree is not that task's: another session than the one kebbie started for it.
+pub fn not_its_session(cwd: &Path) -> Option<String> {
+    let session = std::env::var(SESSION_VAR).ok().filter(|id| !id.is_empty())?;
+    let address = task_at(cwd, known_repos).filter(|address| !crate::tasks::speaks_for(address, Some(&session)))?;
+    Some(format!("this conversation ({session}) is not {address}'s: kebbie takes a task's reports, questions and messages only from the session it started for the task, and this one belongs to a task that has ended or to another task"))
+}
+
+// The task whose worktree holds this folder, whoever asks.
+pub fn holder_at(cwd: &Path) -> Option<String> {
+    task_at(cwd, known_repos)
 }
 
 fn known_repos() -> Vec<PathBuf> {
@@ -523,6 +541,21 @@ mod tests {
         assert_eq!(worktree_of_tmp(&tmp, &crate::tasks::task_tmp_root(), Vec::new), None, "nor does one whose repo kebbie does not know");
         crate::tasks::test_support::cleanup(dir, origin, &slot);
         crate::tasks::test_support::cleanup(other_dir, other_origin, &other_slot);
+    }
+
+    #[test]
+    fn a_command_from_another_session_than_the_tasks_own_is_not_the_tasks() {
+        let (dir, origin, slot, _) = crate::tasks::test_support::task_with_a_commit("holder");
+        let address = address("holder", &name_of(&dir));
+        let record = crate::lead::state_location().unwrap().join("sessions").join(&address);
+        assert_eq!(me_as(&slot.path, Some("closed-tasks")), None, "a closed task's session in the worktree another task now holds reports as no one");
+        assert_eq!(me_as(&slot.path, None).as_deref(), Some(address.as_str()), "a command with no session, the user's own, goes by its folder");
+        crate::state::write(&record, r#"{"agent":"claude","session":"own","profile":"task"}"#).unwrap();
+        assert_eq!(me_as(&slot.path, Some("own")).as_deref(), Some(address.as_str()));
+        assert_eq!(me_as(&slot.path, Some("closed-tasks")), None);
+        assert_eq!(holder_at(&slot.path).as_deref(), Some(address.as_str()), "who holds the folder is still answered by the folder");
+        let _ = fs::remove_file(record);
+        crate::tasks::test_support::cleanup(dir, origin, &slot);
     }
 
     #[test]

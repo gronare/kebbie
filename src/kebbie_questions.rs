@@ -147,7 +147,7 @@ pub fn ask_close(state: &Path, address: &str, text: &str) -> Result<Asked> {
 
 // kebbie ask --verify from a task: a check only the user can make, asked beside the task's own question so the task builds on.
 pub fn ask_from_task(cwd: &Path, text: &str) -> Result<String> {
-    let me = crate::peers::me(cwd).filter(|me| me != crate::status::LEAD_LABEL).ok_or("kebbie ask --verify runs in a task's worktree")?;
+    let me = crate::peers::me(cwd).filter(|me| me != crate::status::LEAD_LABEL).ok_or_else(|| crate::peers::not_its_session(cwd).unwrap_or_else(|| "kebbie ask --verify runs in a task's worktree".to_string()))?;
     let text = one_line(text);
     if text.is_empty() {
         return Err("kebbie ask --verify needs what the user checks and where: kebbie ask --verify \"<what to check, and where>\"".to_string());

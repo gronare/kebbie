@@ -390,6 +390,15 @@ fn record_session_in(state: &Path, address: &str, session: &str) -> Result<()> {
     crate::state::write(&file, record_text(&Record { session: Some(session.to_string()), awaits_prompt: false, rollout, ..record }))
 }
 
+// A known session speaks for the task only when it is the one kebbie recorded for it; a closed task's session resumed in a reused worktree is not.
+pub(crate) fn speaks_for_in(state: &Path, address: &str, session: Option<&str>) -> bool {
+    session.is_none_or(|session| parse_record(&std::fs::read_to_string(session_file_in(state, address)).unwrap_or_default()).session.as_deref() == Some(session))
+}
+
+pub(crate) fn speaks_for(address: &str, session: Option<&str>) -> bool {
+    crate::lead::state_location().is_ok_and(|state| speaks_for_in(&state, address, session))
+}
+
 // A /clear gives the task's Claude a new session id; only a session started with the task's own settings runs the hook that calls this.
 pub(crate) fn follow_clear_in(state: &Path, address: &str, session: &str) -> Result<()> {
     let file = session_file_in(state, address);
@@ -1379,6 +1388,17 @@ mod tests {
         assert!(!unheard_in(Agent::Codex, &heard));
         assert!(!unheard_in(Agent::Codex, &packed), "a compressed rollout is resumed without sending the prompt twice");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_session_speaks_for_a_task_only_when_it_is_the_one_recorded_for_it() {
+        let state = crate::sh::test_dir("speaks-for");
+        crate::state::write(&session_file_in(&state, "closed@app"), record_text(&Record { session: Some("old".to_string()), agent: Some("claude".to_string()), ..Record::default() })).unwrap();
+        assert!(!speaks_for_in(&state, "taken@app", Some("old")), "a closed task's session resumed in a worktree another task now holds, one with no conversation of its own, speaks for neither");
+        assert!(!speaks_for_in(&state, "closed@app", Some("other")));
+        assert!(speaks_for_in(&state, "closed@app", Some("old")));
+        assert!(speaks_for_in(&state, "taken@app", None), "a command whose session is unknown, the user's own terminal, goes by its folder");
+        std::fs::remove_dir_all(state).unwrap();
     }
 
     #[test]
