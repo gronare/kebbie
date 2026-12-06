@@ -334,7 +334,33 @@ fn ask_row(entry: &crate::backlog::Entry) -> Row {
     }
 }
 
+fn rowless_row(question: &crate::messages::Message) -> Row {
+    let inbox = crate::keys::key(crate::keys::Act::Inbox).to_string();
+    Row {
+        part: Part::Stopped,
+        address: question.id.clone(),
+        name: question.from.clone(),
+        icon: '?',
+        what: format!("asks: {} · answer it in the board's inbox ({inbox})", first_line(&question.text)),
+        short: "answer its question".to_string(),
+        said: format!("asks: {} · answer it in the board's inbox ({inbox})", first_line(&question.text)),
+        since: Some(question.at),
+        waits: Vec::new(),
+        after: Vec::new(),
+        path: None,
+    }
+}
+
 impl Next {
+    // The questions no task's row carries, first among what stops on the user, oldest first.
+    pub fn with_rowless(mut self, questions: &[&crate::messages::Message]) -> Next {
+        let mut rows: Vec<Row> = questions.iter().map(|question| rowless_row(question)).collect();
+        rows.sort_by_key(|row| row.since);
+        rows.append(&mut self.rows);
+        self.rows = rows;
+        self
+    }
+
     // The backlog items whose questions wait on the user, in the order given, after the tasks stopped on them.
     pub fn with_asks<'a>(mut self, entries: impl IntoIterator<Item = &'a crate::backlog::Entry>) -> Next {
         let at = self.rows.iter().position(|row| !matches!(row.part, Part::Device | Part::Stopped)).unwrap_or(self.rows.len());
@@ -412,14 +438,16 @@ impl Next {
 }
 
 // What N on the board and kebbie next list: the tasks, the backlog items whose questions hold a start the user asked for, and the devices waiting to pair.
-pub fn of_all(items: &[Item], backlog: &crate::backlog::Backlog, devices: &[crate::hub::devices::Request], now: u64) -> Next {
-    of(items).with_asks(backlog.start_asks().into_iter().map(|index| &backlog.entries[index])).with_devices(devices, now)
+pub fn of_all(items: &[Item], backlog: &crate::backlog::Backlog, devices: &[crate::hub::devices::Request], questions: &[crate::messages::Message], now: u64) -> Next {
+    of(items).with_rowless(&crate::questions::without_row(questions, items)).with_asks(backlog.start_asks().into_iter().map(|index| &backlog.entries[index])).with_devices(devices, now)
 }
 
 pub fn print() -> Result<String> {
     let now = crate::messages::now();
     let devices = crate::lead::state_dir().map(|state| crate::hub::devices::requests(&state, now)).unwrap_or_default();
-    Ok(of_all(&crate::status::gather()?, &crate::backlog::load(), &devices, now).text(now, &crate::recover::local_offset))
+    let messages = crate::messages::load();
+    let questions: Vec<crate::messages::Message> = crate::questions::open_now(&messages).into_iter().cloned().collect();
+    Ok(of_all(&crate::status::gather()?, &crate::backlog::load(), &devices, &questions, now).text(now, &crate::recover::local_offset))
 }
 
 // Each push in turn; the first that is refused stops the rest, which stay ready.
@@ -512,10 +540,10 @@ pub(crate) mod tests {
     fn kebbie_next_lists_the_backlog_questions_that_hold_a_start_you_asked_for() {
         let entry = |title: &str, start: bool, age: &str| crate::backlog::Entry { title: title.to_string(), reference: format!("Projects/{title}.md"), age: age.to_string(), shape: crate::backlog_file::Shape { waiting: 1, start, ..Default::default() }, ..Default::default() };
         let backlog = crate::backlog::Backlog { updated: None, vault: Default::default(), entries: vec![entry("filed", false, "1 d"), entry("older", true, "5 d"), entry("newer", true, "2 d")] };
-        let next = of_all(&[], &backlog, &[], now());
+        let next = of_all(&[], &backlog, &[], &[], now());
         assert_eq!(next.rows.iter().map(|row| (row.part, row.name.as_str())).collect::<Vec<_>>(), [(Part::Ask, "newer"), (Part::Ask, "older")], "only the items you asked to start, newest first");
         assert!(next.text(now(), &|_| 0).contains("newer"), "kebbie next prints them");
-        assert!(include_str!("next.rs").contains("Ok(of_all(&crate::status::gather()?, &crate::backlog::load(), &devices, now)") && include_str!("board/next_window.rs").contains("next::of_all(&self.tasks, &self.backlog,"), "kebbie next and N build the list the same way");
+        assert!(include_str!("next.rs").contains("Ok(of_all(&crate::status::gather()?, &crate::backlog::load(), &devices, &questions, now)") && include_str!("board/next_window.rs").contains("next::of_all(&self.tasks, &self.backlog,"), "kebbie next and N build the list the same way");
     }
 
     #[test]

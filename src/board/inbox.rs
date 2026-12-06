@@ -204,9 +204,8 @@ impl App {
 
     // The questions the header counts that no row or line of the Work column carries, so the header says how many only the inbox shows.
     pub(super) fn questions_without_row(&self) -> usize {
-        let on_rows: Vec<usize> = self.tasks.iter().flat_map(|item| self.questions_on(item)).collect();
         let on_project_line = |question: &crate::messages::Message| self.tasks.iter().filter_map(|item| self.folded(item)).any(|project| question.from == crate::projects::lead_address(project));
-        (0..self.questions.len()).filter(|at| !on_rows.contains(at) && !on_project_line(&self.questions[*at])).count()
+        questions::without_row(&self.questions, &self.tasks).into_iter().filter(|question| !on_project_line(question)).count()
     }
 
     fn task_of(&self, from: &str) -> Option<&Item> {

@@ -15,7 +15,7 @@ fn pill(text: String, color: Color, lit: bool) -> Vec<Span<'static>> {
 
 fn pills(app: &App, compact: bool) -> Vec<Span<'static>> {
     let count = |group: Group| app.tasks.iter().filter(|item| item.group() == group).count();
-    let (needs, working, review, ready) = (count(Group::NeedsYou) + app.devices.len() + app.work_asks().len(), count(Group::Working), count(Group::InReview), count(Group::ReadyToPush));
+    let (needs, working, review, ready) = (count(Group::NeedsYou) + app.devices.len() + app.work_asks().len() + app.questions_without_row(), count(Group::Working), count(Group::InReview), count(Group::ReadyToPush));
     let ci = count(Group::CiRunning);
     let questions = app.questions.len();
     let rowless = app.questions_without_row();

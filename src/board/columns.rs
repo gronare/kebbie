@@ -1205,4 +1205,18 @@ mod tests {
         assert!(screen.contains("hub · 1 working · 2 questions"), "the folded project line counts its tasks' questions and its lead's: {screen}");
         assert!(screen.contains("1 parked · 1 question"), "the parked line counts kebbie's question on a parked task: {screen}");
     }
+
+    #[test]
+    fn a_question_no_task_owns_counts_under_needs_you_and_kebbie_next_lists_it() {
+        let restart = r#"{"id":"r1","at":30,"from":"kebbie","to":"you","kind":"restart","about":"pane-7","text":"lead: restart anyway?","state":"asked","question":{"options":[{"label":"Yes","meaning":"now"},{"label":"No","meaning":"later"}],"recommend":2}}"#;
+        let mut app = test_app(vec![crate::status::tests::task(Some("working"), Some("working"), 1)]);
+        app.questions = crate::messages::fold(restart);
+        let (rows, _) = render(&mut app, 160, 30);
+        let screen = rows.join("\n");
+        assert!(screen.contains("● 1 need you") && screen.contains("? 1 question · 1 only in the inbox"), "the header counts it under Needs you and says where it shows: {screen}");
+        let next = app.next();
+        assert_eq!(next.rows.iter().map(|row| (row.part, row.address.as_str())).collect::<Vec<_>>(), [(crate::next::Part::Stopped, "r1")], "kebbie next lists it");
+        assert!(next.text(30, &|_| 0).contains("lead: restart anyway?"), "{}", next.text(30, &|_| 0));
+        assert_eq!(crate::questions::without_row(&app.questions, &app.tasks).len(), app.questions_without_row(), "the header and kebbie next count the same questions");
+    }
 }

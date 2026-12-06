@@ -398,6 +398,12 @@ pub fn kebbies_about(message: &Message, address: &str) -> bool {
     message.about.as_deref() == Some(&crate::review::question_about(address)) || crate::obstacle::is_question_of(message.about.as_deref(), address)
 }
 
+// The open questions no task's row carries; the board's Needs you counts them and kebbie next lists them from this one list, so a question is never counted where nothing shows it.
+pub fn without_row<'a>(questions: &'a [Message], items: &[crate::status::Item]) -> Vec<&'a Message> {
+    let addresses: Vec<String> = items.iter().map(|item| peers::address(&item.name, &item.place)).collect();
+    questions.iter().filter(|question| !addresses.iter().any(|address| question.from == *address || kebbies_about(question, address))).collect()
+}
+
 // The task a question shows under on the board and the phone: its asker's, or for kebbie's own question on a task's review or obstacle that task's.
 pub fn shown_under(id: &str) -> Option<String> {
     let message = messages::load().into_iter().find(|message| message.id == id && message.question.is_some())?;

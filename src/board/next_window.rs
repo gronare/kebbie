@@ -290,7 +290,7 @@ pub(super) fn draw_device(frame: &mut Frame, request: Option<&Request>, now: u64
 
 impl App {
     pub(super) fn next(&self) -> Next {
-        next::of_all(&self.tasks, &self.backlog, &self.devices, crate::messages::now())
+        next::of_all(&self.tasks, &self.backlog, &self.devices, &self.questions, crate::messages::now())
     }
 
     pub(super) fn handle_device(&mut self, id: String, back: Window, key: KeyEvent, act: Option<Act>) {
@@ -355,6 +355,9 @@ impl App {
                 self.open_entry_card(index);
             }
             return;
+        }
+        if let Some(at) = self.questions.iter().position(|question| question.id == row.address) {
+            return self.open_questions(Some(at));
         }
         let Some(index) = self.tasks.iter().position(|item| peers::address(&item.name, &item.place) == row.address) else { return };
         (self.page, self.column, self.work_selected, self.filter, self.in_messages, self.offer_panel.focused, self.comment_panel.focused, self.ask_focus) = (Page::Work, Column::Work, index, None, false, false, false, None);
