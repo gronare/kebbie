@@ -181,8 +181,32 @@ fn plan_target(message: &Message) -> Option<OsString> {
 
 impl App {
     pub(super) fn question_of(&self, item: &Item) -> Option<usize> {
+        self.questions_on(item).first().copied()
+    }
+
+    // Every waiting question that belongs on the task's row, its own first; the header counts these, so the row must say how many it holds.
+    pub(super) fn questions_on(&self, item: &Item) -> Vec<usize> {
         let address = peers::address(&item.name, &item.place);
-        self.questions.iter().position(|question| question.from == address).or_else(|| self.questions.iter().position(|question| questions::kebbies_about(question, &address)))
+        let own = (0..self.questions.len()).filter(|at| self.questions[*at].from == address);
+        let kebbies = (0..self.questions.len()).filter(|at| self.questions[*at].from != address && questions::kebbies_about(&self.questions[*at], &address));
+        own.chain(kebbies).collect()
+    }
+
+    pub(super) fn questions_waiting(&self, items: &[&Item]) -> usize {
+        items.iter().map(|item| self.questions_on(item).len()).sum()
+    }
+
+    // A folded project's line carries its tasks' questions and its lead's.
+    pub(super) fn questions_of_project(&self, project: &str) -> usize {
+        let lead = crate::projects::lead_address(project);
+        self.questions_waiting(&self.folded_items(project)) + self.questions.iter().filter(|question| question.from == lead).count()
+    }
+
+    // The questions the header counts that no row or line of the Work column carries, so the header says how many only the inbox shows.
+    pub(super) fn questions_without_row(&self) -> usize {
+        let on_rows: Vec<usize> = self.tasks.iter().flat_map(|item| self.questions_on(item)).collect();
+        let on_project_line = |question: &crate::messages::Message| self.tasks.iter().filter_map(|item| self.folded(item)).any(|project| question.from == crate::projects::lead_address(project));
+        (0..self.questions.len()).filter(|at| !on_rows.contains(at) && !on_project_line(&self.questions[*at])).count()
     }
 
     fn task_of(&self, from: &str) -> Option<&Item> {

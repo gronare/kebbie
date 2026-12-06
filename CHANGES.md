@@ -12,6 +12,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A task's mockup waits as Mock to review under its row, and your comments in it reach the task.
 
 ### Fixed
+- Every question the board counts shows on its task's row: a row holding more than one, or only kebbie's own check, says how many wait on you, the parked line and a project's line count theirs, and the header says how many show only in the inbox.
 - A closed task's Claude left open in a reused worktree is never restarted as the task there now, and its reports are refused.
 - A question shows a mockup link from its plan as a row of its own, on the board and on your phone.
 - After every reboot, kebbie restart gives each task that herdr resumed its role back, not only after the first.

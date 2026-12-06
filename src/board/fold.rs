@@ -4,7 +4,7 @@ use ratatui::text::{Line, Span};
 use crate::keys::{self, Act};
 use crate::notice::{Notice, Tone};
 use crate::status::{Group, Item};
-use super::widgets::{FAINT, MAUVE, MUTED, SURFACE, TEXT, bold, style};
+use super::widgets::{FAINT, MAUVE, MUTED, SURFACE, TEXT, bold, plural, style};
 use super::{App, Column};
 
 // The main board shows a project's task in its group only while it needs the user; the rest fold into one line per project.
@@ -13,7 +13,7 @@ pub(super) fn folds(on_project_board: bool, item: &Item) -> Option<&str> {
     item.project.as_deref().filter(|_| !on_project_board && item.parked.is_none() && !needs_user)
 }
 
-pub(super) fn line_text(project: &str, items: &[&Item]) -> String {
+pub(super) fn line_text(project: &str, items: &[&Item], questions: usize) -> String {
     let mut counts: Vec<(Group, usize)> = Vec::new();
     for item in items {
         match counts.iter_mut().find(|(group, _)| *group == item.group()) {
@@ -21,13 +21,16 @@ pub(super) fn line_text(project: &str, items: &[&Item]) -> String {
             None => counts.push((item.group(), 1)),
         }
     }
-    let said: Vec<String> = counts.iter().map(|(group, count)| format!("{count} {}", group.title().to_lowercase())).collect();
+    let mut said: Vec<String> = counts.iter().map(|(group, count)| format!("{count} {}", group.title().to_lowercase())).collect();
+    if questions > 0 {
+        said.push(plural(questions, "question"));
+    }
     format!("{project} · {}", said.join(" · "))
 }
 
-pub(super) fn project_line(project: &str, items: &[&Item], selected: bool, focused: bool) -> Line<'static> {
+pub(super) fn project_line(project: &str, items: &[&Item], questions: usize, selected: bool, focused: bool) -> Line<'static> {
     let marker = if selected && focused { Span::styled("▌", bold(MAUVE)) } else { Span::raw(" ") };
-    let mut spans = vec![marker, Span::styled("▸ ", style(MUTED)), Span::styled(line_text(project, items), style(TEXT))];
+    let mut spans = vec![marker, Span::styled("▸ ", style(MUTED)), Span::styled(line_text(project, items, questions), style(TEXT))];
     if selected {
         spans.push(Span::styled(format!("  {} its Space", keys::map().label(Act::Options)), style(FAINT)));
     }
@@ -104,7 +107,7 @@ mod tests {
         app.set_tasks(vec![task("cart", Some("shop"), "working"), asking, task("search", Some("shop"), "working"), task("fix", None, "working")]);
         assert_eq!(app.tasks.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), ["pay", "fix", "cart", "search"], "the folded tasks come last, the one that asks stays in its group");
         assert!(!app.project_hidden(2) && app.project_hidden(3), "the project's first folded task holds its line");
-        assert_eq!((app.folded_projects(), line_text("shop", &app.folded_items("shop"))), (1, "shop · 2 working".to_string()));
+        assert_eq!((app.folded_projects(), line_text("shop", &app.folded_items("shop"), 0)), (1, "shop · 2 working".to_string()));
         app.work_selected = 2;
         assert_eq!(app.on_project_line().as_deref(), Some("shop"));
         app.work_selected = 3;

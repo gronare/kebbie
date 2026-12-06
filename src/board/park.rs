@@ -91,8 +91,7 @@ pub(super) fn draw_park(frame: &mut Frame, name: &str, index: usize, date: Optio
     (0..CHOICES.len() as u16).map(|choice| (Rect::new(area.x, area.y + 1 + choice, area.width, 1), Hit::Choice(choice as usize))).filter(|(rect, _)| rect.y + 1 < area.bottom()).collect()
 }
 
-pub(super) fn waiting_counts(parked: &[&Item]) -> Vec<String> {
-    let questions = parked.iter().filter(|item| item.question.is_some()).count();
+pub(super) fn waiting_counts(parked: &[&Item], questions: usize) -> Vec<String> {
     let red = parked.iter().filter(|item| item.ci.as_ref().is_some_and(|ci| !ci.running())).count();
     let mut counts = Vec::new();
     if questions > 0 {
@@ -104,23 +103,23 @@ pub(super) fn waiting_counts(parked: &[&Item]) -> Vec<String> {
     counts
 }
 
-pub(super) fn collapsed_text(parked: &[&Item]) -> String {
+pub(super) fn collapsed_text(parked: &[&Item], questions: usize) -> String {
     let mut parts = vec![format!("{} parked", parked.len())];
-    parts.extend(waiting_counts(parked));
+    parts.extend(waiting_counts(parked, questions));
     parts.push(format!("{} shows them", keys::map().label(Act::Options)));
     parts.join(" · ")
 }
 
-pub(super) fn collapsed_line(parked: &[&Item], selected: bool, focused: bool) -> Line<'static> {
-    let waiting = !waiting_counts(parked).is_empty();
+pub(super) fn collapsed_line(parked: &[&Item], questions: usize, selected: bool, focused: bool) -> Line<'static> {
+    let waiting = !waiting_counts(parked, questions).is_empty();
     let marker = if selected && focused { Span::styled("▌", bold(super::widgets::MAUVE)) } else { Span::raw(" ") };
-    let line = Line::from(vec![marker, Span::styled("◌ ", style(MUTED)), Span::styled(collapsed_text(parked), style(if waiting { PEACH } else { MUTED }))]);
+    let line = Line::from(vec![marker, Span::styled("◌ ", style(MUTED)), Span::styled(collapsed_text(parked, questions), style(if waiting { PEACH } else { MUTED }))]);
     if selected { line.style(Style::new().bg(SURFACE)) } else { line }
 }
 
-pub(super) fn open_header(parked: &[&Item]) -> Line<'static> {
+pub(super) fn open_header(parked: &[&Item], questions: usize) -> Line<'static> {
     let mut spans = vec![Span::styled("PARKED", bold(MUTED)), Span::styled(format!("  {}", parked.len()), style(FAINT))];
-    for count in waiting_counts(parked) {
+    for count in waiting_counts(parked, questions) {
         spans.push(Span::styled(format!(" · {count}"), style(if count.contains("CI") { RED } else { PEACH })));
     }
     spans.push(Span::styled(format!("  {} hides them", keys::map().label(Act::Back)), style(FAINT)));
@@ -265,12 +264,13 @@ mod tests {
     fn board_with_two_parked() -> crate::board::App {
         crate::board::clock::pin(NOON, 0);
         let mut asking = served("refund-mails");
-        asking.question = crate::messages::fold(QUESTION).into_iter().next();
+        asking.question = crate::messages::fold(&QUESTION.replace("billing@web", "refund-mails@web")).into_iter().next();
         asking.parked = Some(tasks::Parked { until: None });
         let mut red = served("nightly-import");
         red_ci(&mut red);
         red.parked = Some(tasks::Parked { until: Some(now() + 3600) });
         let mut app = test_app(Vec::new());
+        app.questions = asking.question.clone().into_iter().collect();
         app.set_tasks(vec![red, served("search-filters"), asking]);
         app
     }

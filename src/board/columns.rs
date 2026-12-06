@@ -174,6 +174,13 @@ fn wrapped_row(icon: Span<'static>, name: &str, facts: &str, width: usize) -> Ve
     }).collect()
 }
 
+// The row's own line names one question at most, so a row holding more, or only kebbie's, says how many wait.
+fn questions_line(app: &App, item: &Item) -> Option<String> {
+    let waiting = app.questions_on(item).len();
+    let named = usize::from(item.question.is_some());
+    (waiting > named).then(|| if waiting == 1 { "1 question waits on you".to_string() } else { format!("{waiting} questions wait on you") })
+}
+
 // One line under the row, cut with … however wide the text is: the selected row unfolds its detail below instead.
 fn under_row(text: &str, color: Color, highlighted: bool, width: usize) -> Line<'static> {
     let line = Line::from(vec![Span::raw("   "), Span::styled(cut(text, width.saturating_sub(4)), style(color))]);
@@ -329,7 +336,7 @@ pub(super) fn work_lines(app: &mut App, width: usize, unfold: bool, height: usiz
                 selected_line = lines.len();
             }
             rows.push((lines.len(), lines.len() + 1, Hit::Task(index)));
-            lines.push(super::fold::project_line(project, &app.folded_items(project), selected, focused));
+            lines.push(super::fold::project_line(project, &app.folded_items(project), app.questions_of_project(project), selected, focused));
             continue;
         }
         if item.parked.is_some() && current != Some(Group::Parked) {
@@ -344,10 +351,10 @@ pub(super) fn work_lines(app: &mut App, width: usize, unfold: bool, height: usiz
                     selected_line = lines.len();
                 }
                 rows.push((lines.len(), lines.len() + 1, Hit::Task(index)));
-                lines.push(super::park::collapsed_line(&parked, selected, focused));
+                lines.push(super::park::collapsed_line(&parked, app.questions_waiting(&parked), selected, focused));
                 continue;
             }
-            lines.push(super::park::open_header(&parked));
+            lines.push(super::park::open_header(&parked, app.questions_waiting(&parked)));
         }
         if current != Some(item.group()) {
             if current.is_some() {
@@ -403,6 +410,9 @@ pub(super) fn work_lines(app: &mut App, width: usize, unfold: bool, height: usiz
             lines.push(under_row(&wanted, PEACH, selected && open && unfold, width));
         } else if let Some(waiting) = item.waiting() {
             lines.push(under_row(waiting, MUTED, selected && open && unfold, width));
+        }
+        if let Some(waiting) = questions_line(app, item) {
+            lines.push(under_row(&waiting, YELLOW, selected && open && unfold, width));
         }
         if let Some(notes) = item.queued_notes() {
             lines.push(under_row(&notes, MUTED, selected && open && unfold, width));
@@ -1170,5 +1180,29 @@ mod tests {
         assert!(rows[second - 1].contains('╰') && rows[second - 1].chars().nth(2) == Some('▌'), "the task above ends right over it, its bar kept: {screen}");
         let third = find(&rows, "◐ subtask-steps")[0].1;
         assert!(rows[third - 1].contains("◐ ci-cancelled"), "{screen}");
+    }
+
+    #[test]
+    fn every_question_the_header_counts_shows_on_a_row_of_the_board() {
+        let verify = |id: &str, from: &str| format!(r#"{{"id":"{id}","at":30,"from":"{from}","to":"you","kind":"{}","text":"Check it on the phone","state":"asked","question":{{"options":[{{"label":"Verified","meaning":"it holds"}},{{"label":"Not yet","meaning":"later"}}],"recommend":0}}}}"#, crate::kebbie_questions::VERIFY_KIND);
+        let mut asking = crate::status::tests::task(Some("idle"), Some("needs-you"), 1);
+        asking.question = crate::messages::fold(QUESTION).into_iter().next();
+        let mut working = crate::status::tests::task(Some("working"), Some("working"), 1);
+        working.name = "search".to_string();
+        let mut folded = crate::status::tests::task(Some("working"), Some("working"), 1);
+        folded.name = "infra".to_string();
+        folded.project = Some("hub".to_string());
+        let mut parked = crate::status::tests::task(Some("idle"), Some("working"), 1);
+        parked.name = "docs".to_string();
+        parked.parked = Some(tasks::Parked { until: None });
+        let mut app = test_app(vec![asking, working, folded, parked]);
+        app.questions = crate::messages::fold(&[QUESTION.to_string(), verify("k1", "billing@web"), verify("k2", "search@web"), verify("k3", "infra@web"), verify("k4", "docs@web"), verify("k5", &crate::projects::lead_address("hub")), verify("k6", "ended@web")].join("\n"));
+        let (rows, _) = render(&mut app, 140, 50);
+        let screen = rows.join("\n");
+        assert!(screen.contains("? 7 questions · 1 only in the inbox"), "a question whose asker has no row is counted apart: {screen}");
+        assert!(screen.contains("2 questions wait on you"), "the asking task's row counts kebbie's question beside its own: {screen}");
+        assert!(screen.contains("1 question waits on you"), "a working task's row shows kebbie's question on it: {screen}");
+        assert!(screen.contains("hub · 1 working · 2 questions"), "the folded project line counts its tasks' questions and its lead's: {screen}");
+        assert!(screen.contains("1 parked · 1 question"), "the parked line counts kebbie's question on a parked task: {screen}");
     }
 }

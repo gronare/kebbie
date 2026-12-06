@@ -18,6 +18,7 @@ fn pills(app: &App, compact: bool) -> Vec<Span<'static>> {
     let (needs, working, review, ready) = (count(Group::NeedsYou) + app.devices.len() + app.work_asks().len(), count(Group::Working), count(Group::InReview), count(Group::ReadyToPush));
     let ci = count(Group::CiRunning);
     let questions = app.questions.len();
+    let rowless = app.questions_without_row();
     let accept: usize = app.tasks.iter().map(super::steps::accept_count).sum();
     let title = app.project.as_ref().map_or_else(|| "kebbie".to_string(), |project| format!("kebbie · {project}"));
     let mut spans = vec![Span::styled(title, bold(MAUVE)), Span::raw(if compact { "  " } else { "   " })];
@@ -45,7 +46,8 @@ fn pills(app: &App, compact: bool) -> Vec<Span<'static>> {
     if ci > 0 {
         spans.extend(pill(format!("⧗ {ci} CI running"), YELLOW, true));
     }
-    spans.extend(pill(format!("? {}", plural(questions, "question")), YELLOW, questions > 0));
+    let asked = if rowless == 0 { plural(questions, "question") } else { format!("{} · {rowless} only in the inbox", plural(questions, "question")) };
+    spans.extend(pill(format!("? {asked}"), YELLOW, questions > 0));
     if let Some(offers) = super::bug_report::indicator(&app.offers, false) {
         spans.extend(pill(offers, YELLOW, true));
     }

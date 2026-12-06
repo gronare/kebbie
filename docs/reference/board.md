@@ -178,6 +178,8 @@ A task with [stages](commands.md#kebbie-stages-name-titlerequirement-) shows one
 
 Beside a task's own question, kebbie asks you four things itself, in the inbox (`i`) and on the phone, each answered with its number key: a stage's verification, a check a task asked with `kebbie ask --verify`, and a check a task named for once its change is out (`kebbie report --verify-after-push`), asked after its push and closing the task on Verified (`1` Verified, `2` Not yet, `3` Something is wrong with what you saw, `w` in your own words), and whether to close a task it would otherwise leave to you (`1` Close, `2` Not yet). Not yet on a verification leaves it waiting; on a close it lets the task be. None holds the task's messages, and only the check after a push holds the task: it stays open under Needs you until you answer Verified. kebbie asks to close a task that reports ready with nothing to push, a routine's findings with nothing committed, a task landed on main beside its own open question, and a task you pushed through its last commit and kept open; a task that named a check with `--verify-after-push` is followed through CI as a whole push instead, and asks you Verified rather than whether to close it. An answer from the phone waits on the hub up to a week for a machine that sleeps.
 
+The status line's `? N questions` counts every question, kebbie's among them, and every one of them shows where its task does: a task's row holding more than the one its `you:` line names, or only kebbie's, adds `2 questions wait on you` in yellow under the row; a parked or folded task's question counts on the parked line and the project's line, which counts its lead's questions too. A question whose asker has no row on the board, such as a lead's whose project shows no line, is counted apart as `? 3 questions · 1 only in the inbox`. `s` opens the questions window at the row's first question, and `i` holds them all.
+
 While Claude waits on a prompt of its own, such as a permission or trust question, the `you:` line says `answer Claude's prompt in its Space or through the lead`. `g` takes you to its Space, and the lead has the question and its options in its chat. A Codex task on a start-up question says what Codex asks, as `answer Codex in its Space: it asks whether you trust its folder`. See [Claude's own prompts in a task](../explanation/lead-and-away-mode.md#claudes-own-prompts-in-a-task).
 
 The selected task opens in place with its review progress, its question and options, its report, its latest test run, and a warning about files changed in a main checkout outside any task.
@@ -316,7 +318,7 @@ A task you park with `Z` leaves its group, whatever its phase, and keeps working
 | Line or mark | Means |
 | --- | --- |
 | `◌ 3 parked · ⏎ shows them` | The parked line, under the other groups: how many tasks are parked. Select it and press `⏎`, or click it twice, to show them. |
-| `· 1 question`, `· 1 red CI` | On the parked line, peach: a parked task has an open question or a failed CI run. It stays parked; the line counts it so you see something waits. |
+| `· 1 question`, `· 1 red CI` | On the parked line, peach: a parked task has an open question, its own or kebbie's, or a failed CI run. It stays parked; the line counts it so you see something waits. |
 | `PARKED  3 · 1 question  esc hides them` | The header while the parked tasks show, each on its own row. `esc` folds them back into the line. |
 | `back 09:00 tomorrow` | On a parked row: when it returns to its group by itself. |
 | `back when you unpark it` | On a parked row: parked until you bring it back. |
@@ -329,7 +331,7 @@ A task started in a project (`kebbie start --project`) stands in its group, with
 
 | Shown | Meaning |
 |---|---|
-| `▸ shop · 2 working · 1 queued` | The project's line: its folded tasks, counted by group. Select it and press `⏎`, or click it twice, to open the project's Space. |
+| `▸ shop · 2 working · 1 queued · 1 question` | The project's line: its folded tasks, counted by group, and the questions waiting on them or on the project's lead. Select it and press `⏎`, or click it twice, to open the project's Space. |
 
 Task keys on a project's line act on the line only. The project's own board, in its Space, folds nothing: it shows the project's tasks in their groups, and only the questions of its lead and its tasks. See [`kebbie project`](commands.md#kebbie-project-name).
 
