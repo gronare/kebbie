@@ -533,9 +533,7 @@ fn question_urls(message: &Message) -> Vec<String> {
 
 // Every web address the brief and the plan name gets a row of its own above the plan, mocks first, so the user never searches the plan's text for one.
 fn plan_link_lines(urls: &[String], width: usize) -> Vec<Line<'static>> {
-    let mut named: Vec<(String, &String)> = urls.iter().map(|url| (super::link_label(url), url)).collect();
-    named.sort_by_key(|(label, _)| label != "Open the mock");
-    named.into_iter().take(MOST_PLAN_LINKS).flat_map(|(label, url)| {
+    rowed(urls).into_iter().flat_map(|(label, url)| {
         let label = match label.as_str() {
             "Open the mock" => "mock",
             "Open the CI run" => "CI run",
@@ -543,8 +541,42 @@ fn plan_link_lines(urls: &[String], width: usize) -> Vec<Line<'static>> {
             "Open the dev server" => "server",
             _ => "link",
         };
-        super::detail::url_lines(label, Vec::new(), url, width)
+        super::detail::url_lines(label, Vec::new(), &url, width)
     }).collect()
+}
+
+fn rowed(urls: &[String]) -> Vec<(String, String)> {
+    let mut named: Vec<(String, String)> = urls.iter().map(|url| (super::link_label(url), url.clone())).collect();
+    named.sort_by_key(|(label, _)| label != "Open the mock");
+    named.truncate(MOST_PLAN_LINKS);
+    named
+}
+
+// A link drawn on a row of its own leaves the question's text, so the user meets it once; a link past the rows stays where it was written.
+fn without_rowed(text: &str, urls: &[String]) -> String {
+    let mut rowed: Vec<String> = rowed(urls).into_iter().map(|(_, url)| url).collect();
+    if rowed.is_empty() {
+        return text.to_string();
+    }
+    rowed.sort_by_key(|url| std::cmp::Reverse(url.len()));
+    let lines: Vec<String> = text.lines().filter_map(|line| {
+        if !rowed.iter().any(|url| line.contains(url.as_str())) {
+            return Some(line.to_string());
+        }
+        let mut line = line.to_string();
+        for url in &rowed {
+            while let Some(close) = line.find(&format!("]({url})")) {
+                let Some(open) = line[..close].rfind('[') else { break };
+                line = format!("{}{}{}", &line[..open], &line[open + 1..close], &line[close + url.len() + 3..]);
+            }
+            line = line.replace(&format!("<{url}>"), "").replace(&format!("({url})"), "").replace(url.as_str(), "");
+        }
+        let indent: String = line.chars().take_while(|char| char.is_whitespace()).collect();
+        let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let words = words.trim_end_matches([':', ' ']);
+        (!words.is_empty()).then(|| format!("{indent}{words}"))
+    }).collect();
+    lines.join("\n").trim().to_string()
 }
 
 // A plan's brief reads above the plan, in the plan's own scroll, its first line staying the question.
@@ -606,8 +638,8 @@ pub(super) fn draw_questions(frame: &mut Frame, app: &mut App) -> Vec<(Rect, Hit
     let width = main.width as usize;
     let answers = answers(message);
     window.option = window.option.min(answers.len().saturating_sub(1));
-    let shown = if planned { crate::plan_brief::title(&message.text) } else { message.text.as_str() };
-    let asked: Vec<Line> = rich_wrap(shown, width, 4, TEXT).into_iter().map(|line| line.style(Style::new().add_modifier(Modifier::BOLD))).collect();
+    let shown = without_rowed(if planned { crate::plan_brief::title(&message.text) } else { message.text.as_str() }, &links);
+    let asked: Vec<Line> = rich_wrap(&shown, width, 4, TEXT).into_iter().map(|line| line.style(Style::new().add_modifier(Modifier::BOLD))).collect();
     let comment_rows = comment_rows(&window.comment, width) as u16;
     let answer_height = if window.typing { 2 + comment_rows } else { 3 };
     let link_lines = plan_link_lines(&links, width);
@@ -691,8 +723,9 @@ struct AskBody {
 
 fn ask_body(message: &Message, answers: &[Answer], option: usize, typing: bool, comment_rows: usize, width: usize) -> AskBody {
     let mut lines = vec![Line::default()];
-    lines.extend(rich_wrap(&message.text, width, usize::MAX, TEXT).into_iter().map(|line| line.style(Style::new().add_modifier(Modifier::BOLD))));
-    let links = plan_link_lines(&question_urls(message), width);
+    let urls = question_urls(message);
+    lines.extend(rich_wrap(&without_rowed(&message.text, &urls), width, usize::MAX, TEXT).into_iter().map(|line| line.style(Style::new().add_modifier(Modifier::BOLD))));
+    let links = plan_link_lines(&urls, width);
     if !links.is_empty() {
         lines.push(Line::default());
         lines.extend(links);
@@ -726,7 +759,7 @@ fn ask_body(message: &Message, answers: &[Answer], option: usize, typing: bool, 
                 lines.push(Line::from(vec![Span::raw(indent.clone()), Span::styled(recommended, style(GREEN))]));
             }
             let color = if own { MUTED } else { SUBTEXT };
-            for line in rich_wrap(&answer.meaning, width.saturating_sub(INDENT + 1), usize::MAX, color) {
+            for line in rich_wrap(&without_rowed(&answer.meaning, &urls), width.saturating_sub(INDENT + 1), usize::MAX, color) {
                 let mut spans = vec![Span::raw(indent.clone())];
                 spans.extend(line.spans);
                 lines.push(Line::from(spans));
@@ -1275,6 +1308,30 @@ mod tests {
         assert!(screen.contains("mock    https://claude.ai/artifact/abc123") && !screen.contains("step 40"), "the mock's row shows above the plan's first page: {screen}");
         assert_whole_link(&buffer, "https://claude.ai/artifact/abc123", 1, "the mock's row");
         assert!(screen.find("mock    https://claude.ai").unwrap() < screen.find("link    https://acme.dev/spec").unwrap(), "the question's own link keeps its row, after the mock: {screen}");
+    }
+
+    #[test]
+    fn a_link_with_a_row_of_its_own_is_not_printed_again_in_the_question_or_its_answer() {
+        let state = crate::sh::test_dir("verify-link-once");
+        let recorded = r#"[{"address":"mock-to-review@kebbie","at":1796485840,"id":"kq-4489249c11de","kind":"verify","stage":null,"text":"Lämna en kommentar på var och en av de tre rutorna på provsidan. Svara Verified när de finns där. https://claude.ai/artifact/RErucJT4jA8miCTtAw5iJn"}]"#;
+        std::fs::write(state.join("kebbie-questions.json"), recorded).unwrap();
+        let asked = questions::parse(&["Keep it: the page as [the mock](https://claude.ai/artifact/abc123) shows it", "Drop it: no new page"], Some("1"), false, "Do you want the clearer invoice page? See https://acme.dev/spec").unwrap();
+        let mut app = test_app(Vec::new());
+        app.questions = crate::kebbie_questions::as_messages(&state);
+        app.questions.extend(messages::fold(&questions::record("q11", 20, "pay@web", &asked, None, None).to_string()));
+        for (at, urls) in [(0, vec!["https://claude.ai/artifact/RErucJT4jA8miCTtAw5iJn"]), (1, vec!["https://claude.ai/artifact/abc123", "https://acme.dev/spec"])] {
+            app.open_questions(Some(at));
+            let (rows, buffer) = render(&mut app, 100, 40);
+            let screen = rows.join("\n");
+            for url in urls {
+                assert_eq!(screen.matches(url).count(), 1, "{url} once, on its row: {screen}");
+                assert_whole_link(&buffer, url, 1, "the link's row");
+            }
+            assert!(screen.contains("Verified när de finns där.") || screen.contains("Do you want the clearer invoice page? See"), "the words around the link stay: {screen}");
+        }
+        assert!(without_rowed("the page as [the mock](https://claude.ai/artifact/abc123) shows it", &["https://claude.ai/artifact/abc123".to_string()]) == "the page as the mock shows it");
+        let five: Vec<String> = (1..=5).map(|at| format!("https://acme.dev/{at}")).collect();
+        assert!(without_rowed(&five.join(" "), &five).contains("https://acme.dev/5"), "a link past the rows stays in the text");
     }
 
     #[test]
