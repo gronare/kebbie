@@ -20,7 +20,7 @@ A probe is a throwaway run that tests your change from outside: a scratch repo, 
 
 A probe task is a worktree `wt1.<repo>` on a branch of a scratch repo in that temp directory, with an origin cloned from the repo: kebbie run there acts on the probe task, and in the probe's state you write its subtasks, order and stages as your own.
 
-When the probe ends, the user's machine-wide state is exactly as it was before it ran.
+When the probe ends, the user's machine-wide state is exactly as it was before it ran. A probe's folder under your temp folder can stay, since kebbie clears that folder when the task ends; to remove one sooner, name the literal path the probe printed, as kebbie refuses an `rm` on a path the shell computes (`$VAR`, `$(…)`, backticks), which would stop you on a permission prompt only the user can answer.
 
 ## Your peers
 

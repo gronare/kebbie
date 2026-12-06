@@ -1,6 +1,8 @@
 use crate::hooks::{Answer, Payload};
 
 const REASON: &str = "A task never pushes: kebbie refuses git push in a task's shell in every form. The user pushes from the board, or the lead with kebbie push for a task the user gave push permission; report ready when the work is done.";
+const COMPUTED_REMOVAL: &str = "kebbie refuses rm, rmdir and unlink on a path the shell computes ($VAR, $(…) or backticks): Claude Code would stop on a permission prompt only the user can answer. Leave a probe's folder in the task's temp folder, which kebbie clears when the task ends, or remove it by the literal path the probe printed.";
+const REMOVERS: [&str; 3] = ["rm", "rmdir", "unlink"];
 const SHELLS: [&str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "fish"];
 const WRAPPERS: [&str; 13] = ["env", "command", "exec", "nohup", "time", "nice", "sudo", "doas", "xargs", "timeout", "stdbuf", "caffeinate", "builtin"];
 const PUSHING: [&str; 4] = ["push", "send-pack", "http-push", "receive-pack"];
@@ -13,11 +15,12 @@ struct Parsed {
     redirects: Vec<String>,
 }
 
-// The words of one shell command line, split into simple commands, each with the files its redirects name; a $(…) or `…` inside double quotes is a command line of its own.
+// The words of one shell command line, split into simple commands, each with the files its redirects name; a $(…) or `…` is a command line of its own, and the word it stands in keeps its $ or `.
 fn commands(line: &str) -> Vec<Parsed> {
     let mut found: Vec<Parsed> = vec![Parsed::default()];
     let mut word: Option<String> = None;
     let mut redirect = false;
+    let mut backtick = false;
     let mut chars = line.chars().peekable();
     let end_word = |found: &mut Vec<Parsed>, word: &mut Option<String>, redirect: &mut bool| {
         if let Some(done) = word.take() {
@@ -45,12 +48,15 @@ fn commands(line: &str) -> Vec<Parsed> {
                         '$' if chars.peek() == Some(&'(') => {
                             chars.next();
                             let inner = until_close(&mut chars, '(', ')');
-                            found.extend(commands(&inner));
+                            let at = found.len() - 1;
+                            found.splice(at..at, commands(&inner));
                             text.push_str(&format!("$({inner})"));
                         }
                         '`' => {
                             let inner: String = chars.by_ref().take_while(|next| *next != '`').collect();
-                            found.extend(commands(&inner));
+                            let at = found.len() - 1;
+                            found.splice(at..at, commands(&inner));
+                            text.push_str(&format!("`{inner}`"));
                         }
                         other => text.push(other),
                     }
@@ -66,7 +72,16 @@ fn commands(line: &str) -> Vec<Parsed> {
                 redirect = true;
             }
             '&' if redirect && word.is_none() || chars.peek() == Some(&'>') => {}
-            ';' | '&' | '|' | '\n' | '(' | ')' | '`' | '{' | '}' => {
+            '`' => {
+                if !backtick {
+                    word.get_or_insert_with(String::new).push('`');
+                }
+                backtick = !backtick;
+                end_word(&mut found, &mut word, &mut redirect);
+                redirect = false;
+                found.push(Parsed::default());
+            }
+            ';' | '&' | '|' | '\n' | '(' | ')' | '{' | '}' => {
                 end_word(&mut found, &mut word, &mut redirect);
                 redirect = false;
                 found.push(Parsed::default());
@@ -176,6 +191,11 @@ pub fn pushes(line: &str) -> bool {
     simple_commands(line).iter().any(|command| pushes_program(&command.words))
 }
 
+// Whether a shell command line removes a path the shell expands first, which Claude Code cannot check and so puts to the user.
+pub fn removes_computed(line: &str) -> bool {
+    simple_commands(line).iter().any(|command| command.words.first().is_some_and(|first| REMOVERS.contains(&base(first))) && command.words[1..].iter().any(|word| word.contains(['$', '`'])))
+}
+
 // The PreToolUse hook on a task's shell commands, Claude's and Codex's alike; cluster says what the task's kubectl and helm may reach.
 pub fn hook(input: &str, cluster: crate::kube_guard::Cluster) -> String {
     answer(&Payload::parse(input), cluster).render()
@@ -185,7 +205,14 @@ pub(crate) fn answer(payload: &Payload, cluster: crate::kube_guard::Cluster) -> 
     let shell = payload.tool_name().is_none_or(|tool| tool == "Bash" || tool == "exec_command" || tool == "shell");
     let Some(command) = payload.command().filter(|_| shell) else { return Answer::Silent };
     let within = crate::kube_guard::within(payload.cwd());
-    Answer::deny_if(if pushes(command) { Some(REASON.to_string()) } else { crate::kube_guard::refusal(command, cluster, &within) })
+    let refusal = if pushes(command) {
+        Some(REASON.to_string())
+    } else if removes_computed(command) {
+        Some(COMPUTED_REMOVAL.to_string())
+    } else {
+        crate::kube_guard::refusal(command, cluster, &within)
+    };
+    Answer::deny_if(refusal)
 }
 
 #[cfg(test)]
@@ -224,6 +251,22 @@ mod tests {
         }
         let ops: Value = serde_json::from_str(&crate::agent::Agent::Claude.task_settings("/k", "billing@app", None, &crate::profiles::built_in(crate::profiles::OPS).unwrap(), false)).unwrap();
         assert!(ops["env"].get(crate::push_block::SSH_AGENT).is_none() && ops["env"]["GH_TOKEN"] == "" && ops["hooks"]["PreToolUse"][0]["hooks"][0]["command"] == "'/k' hook push-guard --own-cluster", "an unsandboxed ops task keeps the ssh agent, drops the token and meets the guard: {ops}");
+    }
+
+    #[test]
+    fn a_probe_folder_is_removed_only_by_a_path_claude_code_can_read() {
+        for line in [
+            "rm -rf \"$(cat $TMPDIR/probe)\"", "rm -rf $(cat /tmp/x/probe)", "rm -rf `cat probe`", "rm -rf \"`cat probe`\"", "rm -rf \"$P/work\"", "rm -rf ${PROBE}", "rm -rf $TMPDIR/probe",
+            "/bin/rm -r \"$dir\"", "rmdir \"$(cat probe)\"", "unlink $FILE", "cd /tmp && rm -rf \"$(cat probe)\"", "sh -c 'rm -rf \"$P\"'", "env rm -rf $P", "true; rm -rf -- \"$(cat probe)\"",
+        ] {
+            assert!(removes_computed(line), "{line:?} gets through");
+            let decision: Value = serde_json::from_str(&hook(&json!({ "tool_name": "Bash", "tool_input": { "command": line } }).to_string(), crate::kube_guard::Cluster::None)).unwrap();
+            assert_eq!(decision["hookSpecificOutput"]["permissionDecisionReason"], COMPUTED_REMOVAL, "{line:?}");
+        }
+        for line in ["rm -rf /tmp/kebbie-1001/wt1.app-a1b2c3/tmp.x7", "rm -f target/out.log", "rm -rf -- probe", "echo $(rm -rf probe)", "grep -r '$(cat' src", "cargo test > $TMPDIR/t.log", "git rm --cached \"$F\"", "cat $(ls) | rm -rf probe"] {
+            assert!(!removes_computed(line), "{line:?} is refused");
+        }
+        assert!(include_str!("../roles/task.md").contains("kebbie refuses an `rm` on a path the shell computes"), "the role names the refusal");
     }
 
     #[test]
