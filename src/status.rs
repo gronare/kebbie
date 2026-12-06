@@ -717,7 +717,7 @@ impl Item {
 
     // The lead holds push permission for it, so accepting and pushing it are the lead's unless task.require_accept leaves accepting to the user; a held review not passed yet refuses its push.
     pub fn lead_pushes(&self) -> bool {
-        self.permit.is_some() && self.to_accept.is_none() && !self.awaiting_review()
+        crate::permit::kebbie_pushes(self.permit, self.to_accept.is_some(), self.awaiting_review())
     }
 
     // A task that reported ready is pushed whole, so without task.require_accept nothing in it waits on accepting.

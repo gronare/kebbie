@@ -109,6 +109,11 @@ pub fn lead_may_push(permit: Option<Permit>) -> std::result::Result<(), String> 
     }
 }
 
+// The one rule for who pushes a ready task: the board's Going out and the phone's ready-to-push notice both ask it, so they never disagree.
+pub fn kebbie_pushes(permit: Option<Permit>, to_accept: bool, review_held: bool) -> bool {
+    permit.is_some() && !to_accept && !review_held
+}
+
 // Unlike lead_may_push, a repo's permission needs no review here, since the user made review optional; a review asked for still holds the push at the review gate.
 pub fn keeper_may_push(permit: Option<Permit>) -> std::result::Result<(), String> {
     permit.map(|_| ()).ok_or_else(|| "the user has given no push permission for it or its repo".to_string())
@@ -552,6 +557,16 @@ mod tests {
         set_repo_in(&state, "app", false).unwrap();
         assert_eq!(in_state(&state, "billing@app", "app"), None);
         fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn kebbie_pushes_a_permitted_task_only_when_nothing_is_left_to_accept_and_no_review_holds_it() {
+        for permit in [Permit::Task, Permit::Repo] {
+            assert!(kebbie_pushes(Some(permit), false, false), "{permit:?}: Going out, so no ready-to-push notice");
+            assert!(!kebbie_pushes(Some(permit), true, false), "{permit:?}: the user accepts it first");
+            assert!(!kebbie_pushes(Some(permit), false, true), "{permit:?}: a held review not passed yet refuses its push");
+        }
+        assert!(!kebbie_pushes(None, false, false), "no permission: it waits for the user under Ready to push");
     }
 
     #[test]

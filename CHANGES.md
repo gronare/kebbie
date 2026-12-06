@@ -23,6 +23,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - kebbie done on a task that is already closed says it is closed already, rather than that there is no such task.
 - A task's check after its push, or a stage's check, counts as holding only once the task has run a command since kebbie handed it the check; a report of it holding before that is refused, however often it is sent.
 - A task in the sandbox can show the backlog template, mark a kept row filed and list the areas when it files a backlog item, and a backlog search shows each item's state.
+- Your phone says a task is ready to push only when it waits for you under Ready to push; a task kebbie pushes under your push permission goes under Going out without that notice.
 
 ## 0.43.1
 

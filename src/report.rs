@@ -286,14 +286,32 @@ pub fn forget_check_in(state: &Path, address: &str) {
     let _ = fs::remove_file(check_file(state, address));
 }
 
-// The phone hears a task is ready once per head, and only once nothing holds its push: no review waiting or running, no open obstacle.
+// The phone hears a task is ready once per head, and only once nothing holds its push (no review waiting or running, no open obstacle) and the user, not kebbie, pushes it.
 pub fn notice_ready(cwd: &Path, state: &Path, me: &str, summary: &str) {
     let Ok(head) = git(cwd, &["rev-parse", "HEAD"]) else { return };
     let review = main_checkout(cwd).and_then(|repo| default_branch(&repo)).ok().and_then(|upstream| crate::review::shown(me, cwd, &upstream));
-    if !pushable(review.as_ref(), crate::obstacle::shown_in(state, me).is_some()) || !first_for_head(state, me, &head) {
+    if !pushable(review.as_ref(), crate::obstacle::shown_in(state, me).is_some()) {
         return;
     }
-    crate::hub::notices::send(&ready_notice(cwd, state, me, summary), None);
+    let Some(notice) = ready_notice(cwd, state, me, summary, review.as_ref()) else { return };
+    if first_for_head(state, me, &head) {
+        crate::hub::notices::send(&notice, None);
+    }
+}
+
+// The board's own rule, asked of this worktree: under the user's push permission kebbie pushes the task, so the board shows it Going out.
+fn kebbie_pushes_it(cwd: &Path, state: &Path, me: &str, review: Option<&crate::review::Shown>) -> bool {
+    let Ok(repo) = main_checkout(cwd) else { return false };
+    let permit = crate::permit::in_state(state, me, &name_of(&repo));
+    let to_accept = permit.is_some() && tasks::accept_required(&repo) && unaccepted(cwd, state, me, &repo).is_some();
+    crate::permit::kebbie_pushes(permit, to_accept, review.is_some_and(|shown| shown.held && shown.pending()))
+}
+
+fn unaccepted(cwd: &Path, state: &Path, me: &str, repo: &Path) -> Option<tasks::Unaccepted> {
+    let upstream = default_branch(repo).ok()?;
+    let tips = git(cwd, &["rev-parse", &crate::repo::tracking(&upstream), "HEAD"]).ok()?;
+    let (upstream, head) = tips.split_once('\n')?;
+    tasks::unaccepted_at(state, me, cwd, &tasks::SubtaskTips { upstream: upstream.to_string(), head: head.to_string() })
 }
 
 // A review that passed lets the task's last ready report reach the phone, when that report is of the code it passed.
@@ -324,7 +342,11 @@ pub fn first_for_head(state: &Path, me: &str, head: &str) -> bool {
     crate::state::write(&file, head).is_ok()
 }
 
-fn ready_notice(cwd: &Path, state: &Path, me: &str, summary: &str) -> crate::hub::notices::About {
+// None for a task kebbie pushes itself: "ready to push" is only ever said of a task waiting on the user.
+fn ready_notice(cwd: &Path, state: &Path, me: &str, summary: &str, verdict: Option<&crate::review::Shown>) -> Option<crate::hub::notices::About> {
+    if kebbie_pushes_it(cwd, state, me, verdict) {
+        return None;
+    }
     let commits = main_checkout(cwd).and_then(|repo| default_branch(&repo)).and_then(|upstream| crate::repo::ahead_behind(cwd, &upstream)).map_or(0, |(ahead, _)| ahead);
     let review = match crate::assessment::word_in(state, me) {
         Some(crate::assessment::Word::Assessing | crate::assessment::Word::NotAssessed) | None => None,
@@ -332,7 +354,7 @@ fn ready_notice(cwd: &Path, state: &Path, me: &str, summary: &str) -> crate::hub
     };
     let subtasks = crate::tasks::subtasks_for(cwd, false);
     let to_review = subtasks.listed().then(|| subtasks.items.iter().filter(|subtask| subtask.state == crate::tasks::SubtaskState::Ready).count());
-    crate::hub::notices::About::Ready { address: me.to_string(), does: summary.to_string(), commits, review, to_review }
+    Some(crate::hub::notices::About::Ready { address: me.to_string(), does: summary.to_string(), commits, review, to_review })
 }
 
 // The tasks a ready task must be pushed after, each as task@repo; a bare name is a task in its own repo.
@@ -665,6 +687,31 @@ mod tests {
         forget_card_in(&state, "billing@app");
         assert!(first_for_head(&state, "billing@app", "def"), "a task that ends forgets what it announced");
         std::fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn the_phone_hears_ready_to_push_only_for_a_task_the_user_pushes_never_one_kebbie_pushes_under_permission() {
+        use crate::tasks::test_support::{cleanup, state_of, task_with_a_commit};
+        let (dir, origin, slot, _) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let address = peers::address("billing", &name_of(&dir));
+        let told = |head: &str| {
+            crate::hub::notices::SENT.with(|sent| sent.borrow_mut().clear());
+            let _ = fs::remove_file(ready_notice_file(&state, &address));
+            notice_ready(&slot.path, &state, &address, head);
+            crate::hub::notices::SENT.with(|sent| sent.borrow().iter().filter(|(about, _)| matches!(about, crate::hub::notices::About::Ready { .. })).count())
+        };
+        assert_eq!(told("no permission"), 1, "with no permission the task waits under Ready to push, so the phone says so");
+        crate::permit::set_task_in(&state, &address, true).unwrap();
+        assert_eq!(told("task permission"), 0, "the board shows it under Going out, so the phone must not say ready to push");
+        crate::permit::set_task_in(&state, &address, false).unwrap();
+        crate::permit::set_repo_in(&state, &name_of(&dir), true).unwrap();
+        assert_eq!(told("repo permission"), 0, "a repo's permission makes kebbie push it too");
+        let config = crate::config::repo_file(&dir);
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(&config, "[task]\nrequire_accept = true\n").unwrap();
+        assert_eq!(told("commits to accept"), 1, "with task.require_accept on, the user accepts its commits first, so it waits on them");
+        cleanup(dir, origin, &slot);
     }
 
     #[test]
