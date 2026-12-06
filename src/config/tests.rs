@@ -131,6 +131,15 @@ fn a_repo_names_its_deploy_window_and_config_toml_cannot() {
 }
 
 #[test]
+fn a_repo_names_what_runs_once_its_push_lands_and_config_toml_cannot() {
+    assert_eq!(settings(&Worktree::default(), &Machine::default()).push_then, Setting { value: Vec::new(), layer: Layer::Default });
+    let set = settings(&repo("[push]\nthen = [\"hub-ops:pin-hub\", \"gitops:move-tag\"]\n"), &Machine::default());
+    assert_eq!(set.push_then, Setting { value: vec!["hub-ops:pin-hub".to_string(), "gitops:move-tag".to_string()], layer: Layer::Repo }, "needs no push.branch: it follows a push to the default branch");
+    assert!(parse_repo("[push]\nthen = [\"pin-hub\"]\n", "hub.toml").unwrap_err().contains("push.then: \"pin-hub\" must be repo:action"));
+    assert!(parse_machine("[push]\nthen = [\"hub-ops:pin-hub\"]\n", "config.toml").unwrap_err().contains("push.then: each repo opts in on its own"));
+}
+
+#[test]
 fn a_repo_names_a_branch_of_its_own_per_task_and_config_toml_cannot() {
     assert_eq!(settings(&Worktree::default(), &Machine::default()).push_branch, Setting { value: None, layer: Layer::Default });
     let set = settings(&repo("[push]\nbranch = \"feature/{task}\"\n"), &Machine::default());
@@ -139,7 +148,7 @@ fn a_repo_names_a_branch_of_its_own_per_task_and_config_toml_cannot() {
     assert_eq!(settings(&repo("[push]\nbranch = \"release/{next}\"\n"), &Machine::default()).push_branch.value.as_deref(), Some("release/{next}"), "a branch the tasks share");
     assert!(parse_repo("[push]\nbranch = \"feature/{task}..x\"\n", "app.toml").unwrap_err().contains("is no branch name git takes"));
     assert!(parse_machine("[push]\nbranch = \"feature/{task}\"\n", "config.toml").unwrap_err().contains("push.branch: each repo opts in on its own"));
-    assert!(unknown_repo("[push]\nto = \"x\"\n").contains("push.to: unknown key; known keys here: branch, choices, prepare, version"));
+    assert!(unknown_repo("[push]\nto = \"x\"\n").contains("push.to: unknown key; known keys here: branch, choices, prepare, then, version"));
     let shaped = settings(&repo("[push]\nbranch = \"release/{next}/{task}\"\nchoices = [\"feature/{task}\"]\nprepare = \"bin/bump\"\n[push.version]\nfile = \"App.xcodeproj/project.pbxproj\"\nkey = \"MARKETING_VERSION\"\nbump = \"patch\"\n"), &Machine::default());
     assert_eq!((shaped.push_choices.value, shaped.push_prepare.value.as_deref(), shaped.push_version_key.value.as_deref(), shaped.push_version_bump.value), (vec!["feature/{task}".to_string()], Some("bin/bump"), Some("MARKETING_VERSION"), Bump::Patch));
     assert_eq!(fill("release/{next}/{task}", "login", Some("3.5")), "release/3.5/login");
@@ -771,6 +780,7 @@ fn sample(entry: &Entry) -> String {
     match &entry.kind {
         _ if entry.key == "ci.deploy_window" => "\"08:00-17:00\"".to_string(),
         _ if entry.key == "push.branch" => "\"feature/{task}\"".to_string(),
+        _ if entry.key == "push.then" => "[\"ops:pin\"]".to_string(),
         _ if entry.key.starts_with("push.") => {
             let value = match &entry.kind { Kind::Choice(options) => format!("{:?}", options[1]), Kind::List => "[\"x/{task}\"]".to_string(), _ => "\"x\"".to_string() };
             let file = if entry.key == "push.version.key" { "\nfile = \"x\"" } else { "" };
@@ -787,7 +797,7 @@ fn sample(entry: &Entry) -> String {
 fn each_keys_scope_is_the_files_that_take_it_and_what_its_text_says() {
     let loaded = Loaded { machine: PathBuf::from("/nowhere/config.toml"), repo: None, settings: settings(&Worktree::default(), &Machine::default()) };
     let all = entries(&loaded);
-    assert_eq!(all.len(), 75);
+    assert_eq!(all.len(), 76);
     for entry in all {
         let (section, field) = entry.key.rsplit_once('.').unwrap();
         let text = format!("[{section}]\n{field} = {}\n", sample(&entry));

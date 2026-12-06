@@ -1024,6 +1024,7 @@ fn unknown(state: &Path, watch: &mut Watch, now: u64, refused: bool) -> Event {
 // A task that named a check for after its push runs it now, and closes once it reports that the check held.
 fn green(state: &Path, watch: &Watch, what: String, ci: crate::tasks::unblocked::Ci, now: u64) -> Event {
     let watch = &release_and_tell(state, watch, &mut |ending| { tell_landed(state, watch, ending, ci); });
+    crate::push_then::after(state, &watch.repo, watch.task(), &watch.sha);
     if !watch.pushed.stages.is_empty() {
         return staged(state, watch, what, None, now);
     }
@@ -1066,6 +1067,7 @@ fn rolled_on(state: &Path, watch: &Watch, text: String) -> Event {
 // A repo without workflows has its push out as soon as it went: main is as green as it gets, and the stages go on from there.
 fn staged_without_ci(state: &Path, watch: &Watch, now: u64) -> Event {
     let watch = &release_and_tell(state, watch, &mut |ending| { tell_landed(state, watch, ending, crate::tasks::unblocked::Ci::NoneRan); });
+    crate::push_then::after(state, &watch.repo, watch.task(), &watch.sha);
     staged(state, watch, format!("No CI ran for {}", watch.short()), Some("no CI ran for it"), now)
 }
 

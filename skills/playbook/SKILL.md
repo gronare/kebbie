@@ -78,7 +78,7 @@ The task's note is where the why lives: kebbie writes the recipe and the assesso
 ### `across-repos`
 
 - **When**: one change needs commits in more than one repo, such as a payload one repo sends and another consumes.
-- **Phases**: one task with a half per repo (`--repo api --repo web`) when the halves land together. When the second needs the first on main, a task per repo, the second queued `--after <task>@<repo>`; when it needs a release of the first, the second waits as waiting on outside does.
+- **Phases**: one task with a half per repo (`--repo api --repo web`) when the halves land together. When the second needs the first on main, a task per repo, the second queued `--after <task>@<repo>`; when it needs a release of the first, the second waits as waiting on outside does. A repo that reaches users only through others (a pin, an image tag) takes those steps by its `push.then`, which kebbie starts after each push: no task of yours for them.
 - **The user**: a push per repo.
 
 ### `waiting-on-outside`

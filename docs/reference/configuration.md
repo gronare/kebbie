@@ -143,6 +143,7 @@ The Where column says which file may set a key: `either`, `config.toml only` or 
 | `push.branch` | none | repo | The branch on origin the repo's tasks push to instead of the default branch: one per task, such as `"feature/{task}"`, or one they share, such as `"release/{next}"`. |
 | `push.choices` | `[]` | repo | Other branches the push window offers, as templates like `push.branch`, such as `["feature/{task}", "release/{current}"]`. |
 | `push.prepare` | none | repo | A command kebbie runs once when a push creates a shared branch, such as a version bump; its commit goes first on the new branch. |
+| `push.then` | `[]` | repo | Task actions kebbie starts on its own once a push lands on the default branch, as `"repo:action"`, such as `["hub-ops:pin-hub"]`. See [After a push lands](#after-a-push-lands). |
 | `push.version.file` | none | repo | A file on the default branch that holds the released version, such as `"App.xcodeproj/project.pbxproj"` or `"package.json"`. |
 | `push.version.key` | `"version"` | repo | The key in `push.version.file` whose value is the version, such as `"MARKETING_VERSION"`. |
 | `push.version.command` | none | repo | A command whose output is what `{next}` becomes. |
@@ -173,6 +174,28 @@ For both:
 - The push window names the branch under `TO` before you push, and `t` picks one of `push.choices` or the default branch instead. `kebbie push --to <template>` does the same. Only your own pick sends a push to the default branch: the lead's and kebbie's pushes follow `push.branch`.
 - Unset, tasks rebase onto the default branch and push to it.
 - Repo config only: config.toml refuses every `push` key.
+
+#### After a push lands
+
+Some repos reach users only through other repos: a library that a second repo pins, an image whose tag a GitOps repo moves. Name those steps in `push.then`, and kebbie takes them after every push, with no one asking:
+
+```toml
+# ~/.config/kebbie/repos/hub.toml
+[push]
+then = ["hub-ops:pin-hub"]
+
+# ~/.config/kebbie/repos/hub-ops.toml
+[[actions]]
+id = "pin-hub"
+key = "P"
+title = "Pin the hub"
+task = "Pin hub to {sha} and deploy it: bump the rev, then move the image tag in homelab-gitops once the image is built."
+```
+
+- Each target is an [`[[actions]]`](#actions) entry with `task`, in the repo config of the repo it names. kebbie starts it as a task in that repo, named after the action and the pushed commit, such as `pin-hub-4f2a9c1`. The task then goes through review and Ready to push as any other.
+- The prompt fills `{sha}`, `{short}`, `{repo}` (the repo pushed to) and `{task}` (the task pushed). An action that asks for anything else, and a script action, which runs only on your `y`, is not started: the lead hears why.
+- It runs once per pushed commit: when CI is green on it, or when it went out if kebbie watches no CI for it. A push to a branch other than the default branch starts nothing.
+- The lead hears each task it started.
 
 ### Review and docs
 

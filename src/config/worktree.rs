@@ -45,6 +45,7 @@ pub struct Worktree {
     pub docs_required: Option<bool>,
     pub push_branch: Option<String>,
     pub push_choices: Option<Vec<String>>,
+    pub push_then: Option<Vec<String>>,
     pub push_prepare: Option<String>,
     pub push_version_file: Option<String>,
     pub push_version_key: Option<String>,
@@ -93,6 +94,7 @@ fn worktree(table: &Table) -> Result<Worktree> {
         docs_required: None,
         push_branch: None,
         push_choices: None,
+        push_then: None,
         push_prepare: None,
         push_version_file: None,
         push_version_key: None,
@@ -223,6 +225,10 @@ fn with_push(table: &Table, mut worktree: Worktree) -> Result<Worktree> {
         branch_template(choice).map_err(|error| format!("push.choices: {error}"))?;
     }
     worktree.push_prepare = text(push, "prepare", "push.prepare")?;
+    worktree.push_then = push.get("then").map(|value| strings(value, "push.then")).transpose()?;
+    if let Some(bad) = worktree.push_then.iter().flatten().find(|target| !target.split_once(':').is_some_and(|(repo, action)| !repo.is_empty() && !action.is_empty())) {
+        return Err(format!("push.then: \"{bad}\" must be repo:action, naming an action in that repo's [[actions]]"));
+    }
     if let Some(version) = subtable(push, "version", "push.version")? {
         worktree.push_version_file = text(version, "file", "push.version.file")?;
         worktree.push_version_key = text(version, "key", "push.version.key")?;
