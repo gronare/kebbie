@@ -101,6 +101,15 @@ struct Store {
     confirm: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     started: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    asked: Vec<AskedCase>,
+}
+
+// A case whose question the lead puts to the user in its chat, waiting for kebbie fault answer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct AskedCase {
+    case: String,
+    question: String,
 }
 
 fn store_file(state: &Path) -> PathBuf {
@@ -227,9 +236,30 @@ pub fn pending(state: &Path) -> Vec<Case> {
     load(state).cases.into_iter().filter(|case| case.settled.is_none()).collect()
 }
 
-#[cfg(test)]
 pub fn cases(state: &Path) -> Vec<Case> {
     load(state).cases
+}
+
+pub fn put_asked(state: &Path, case: &str, question: &str) -> Result<()> {
+    change(state, |store| {
+        store.asked.retain(|asked| asked.case != case);
+        store.asked.push(AskedCase { case: case.to_string(), question: question.to_string() });
+    })
+}
+
+// The question the case waits on an answer to.
+pub fn asked_question(state: &Path, case: &str) -> Result<String> {
+    let store = load(state);
+    store.asked.iter().find(|asked| asked.case == case).map(|asked| asked.question.clone()).ok_or_else(|| {
+        let waiting: Vec<&str> = store.asked.iter().map(|asked| asked.case.as_str()).collect();
+        let open = if waiting.is_empty() { "none waits on one now".to_string() } else { format!("these wait on one: {}", waiting.join(", ")) };
+        format!("The fault watcher has no question waiting on case {case}; {open}")
+    })
+}
+
+// Taken once its answer is with the watcher, so a second answer to it is refused.
+pub fn take_asked(state: &Path, case: &str) -> Result<()> {
+    change(state, |store| store.asked.retain(|asked| asked.case != case))
 }
 
 pub fn tried(state: &Path, ids: &[String]) -> Result<()> {

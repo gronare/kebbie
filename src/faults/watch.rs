@@ -69,6 +69,10 @@ pub fn tick(state: &Path) -> Vec<String> {
         notes.push("faults: the fault watcher stopped without an answer; its cases wait for the next run".to_string());
     }
     let now = crate::messages::now();
+    match super::question::retire_board_questions(state, |text| word_to_lead(text, true)) {
+        Ok(retired) => notes.extend(retired),
+        Err(error) => notes.push(format!("faults: the fault watcher's board questions stay where they are: {error}")),
+    }
     let pending = super::pending(state);
     notes.extend(drop_spent(state, &pending, word_to_lead));
     notes.extend(ask_confirm(state, installed, word_to_lead));
@@ -198,13 +202,15 @@ pub fn settle_all(state: &Path, cases: &[Case], answer: &str, act: impl Fn(&Case
     let verdicts = parse(answer);
     let mut said = Vec::new();
     for case in cases {
-        let carried = match verdicts.iter().find(|verdict| verdict.case == case.id) {
+        let verdict = verdicts.iter().find(|verdict| verdict.case == case.id);
+        let carried = match verdict {
             Some(verdict) => act(case, verdict).map_err(|error| format!("its verdict was not carried out: {error}")),
             None => Err("the watcher gave no verdict on it".to_string()),
         };
+        let asks = verdict.is_some_and(|verdict| verdict.kind == Some(Kind::Ask));
         let outcome = match carried {
             Ok(outcome) => {
-                if case.urgent() {
+                if case.urgent() && !asks {
                     tell(&verdict_word(case, &outcome.0), true);
                 }
                 outcome
@@ -417,7 +423,7 @@ pub fn act(state: &Path, case: &Case, verdict: &Verdict, checkout: Option<&Path>
         }
         Kind::Ask => {
             let question = verdict.question.clone().ok_or("an ask names no question")?;
-            let asked = ask_user(case, verdict, &question)?;
+            let asked = ask_user(state, case, verdict, &question)?;
             Ok((format!("asked the user: {question} ({asked})"), None))
         }
     }
@@ -453,7 +459,7 @@ fn act_on_filed(state: &Path, case: &Case, id: &str, verdict: &Verdict, checkout
         Kind::New => queue_filed(state, case, issue, verdict, checkout, now),
         Kind::Ask => {
             let question = verdict.question.clone().ok_or("an ask names no question")?;
-            let asked = ask_user(case, verdict, &question)?;
+            let asked = ask_user(state, case, verdict, &question)?;
             Ok((format!("asked the user about kebbie issue {id}: {question} ({asked})"), None))
         }
     }
@@ -678,12 +684,12 @@ pub fn queue_fix(state: &Path, issue: &Issue, came_back: bool, pointed: bool, ch
     Ok(format!("queued {name}.{when}").trim_end_matches('.').to_string())
 }
 
-// The watcher's question goes on the board as kebbie's own, and the user's answer comes back to it as the same case.
-fn ask_user(case: &Case, verdict: &Verdict, question: &str) -> Result<String> {
+// The watcher's question goes to the lead, which puts it to the user in its chat and passes their answer back with kebbie fault answer.
+fn ask_user(state: &Path, case: &Case, verdict: &Verdict, question: &str) -> Result<String> {
     let asked = super::question::asked(question, &verdict.options, verdict.recommend.as_deref())?;
-    let id = super::question::put(case, &asked)?;
-    tell_lead(&format!("The fault watcher asks the user on the board about case {} ({}): {} Their answer goes back to the watcher.", case.id, case.said(), asked.text));
-    Ok(format!("question {id} on the board"))
+    super::put_asked(state, &case.id, &asked.text)?;
+    word_to_lead(&super::question::to_lead(case, &asked), true);
+    Ok("the lead puts it to them in its chat".to_string())
 }
 
 #[cfg(test)]

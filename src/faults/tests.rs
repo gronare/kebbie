@@ -242,26 +242,63 @@ fn a_task_the_watcher_names_is_kept_by_its_bare_name() {
 }
 
 #[test]
-fn the_watchers_question_goes_on_the_board_and_the_users_answer_back_to_the_watcher() {
+fn the_watchers_question_goes_to_the_lead_and_never_waits_on_the_board() {
     let state = crate::lead::state_dir().unwrap();
     let said = case(&state, Source::Chat, "billing@app", "the board should not hide that parked task, or should it? q-5e1f", 10);
     let mut verdict = Verdict { kind: Some(Kind::Ask), title: Some("The board hides a parked task".to_string()), reason: "two readings".to_string(), question: Some("Do you want parked tasks shown on the board?".to_string()), ..Verdict::default() };
-    assert!(watch::act(&state, &said, &verdict, None, 10).unwrap_err().contains("cannot go on the board"), "a question without options goes back to the lead, never to a backlog");
+    assert!(watch::act(&state, &said, &verdict, None, 10).unwrap_err().contains("cannot be put to the user"), "a question without options goes back to the lead, never to a backlog");
     verdict.options = vec!["Show them: a parked task keeps its row".to_string(), "Hide them: the board shows only work that moves".to_string()];
     verdict.recommend = Some("1".to_string());
     let (outcome, _) = watch::act(&state, &said, &verdict, None, 10).unwrap();
-    assert!(outcome.starts_with("asked the user: Do you want parked tasks shown on the board?") && outcome.contains("on the board"), "{outcome}");
-    let asked = crate::messages::load().into_iter().rev().find(|message| message.kind.as_deref() == Some(question::QUESTION_KIND)).expect("kebbie asked on the board");
-    assert_eq!((asked.from.as_str(), question::case_of(asked.about.as_deref())), ("kebbie", Some(said.id.as_str())));
-    assert_eq!(asked.question.as_ref().unwrap().options.len(), 2);
+    assert!(outcome.starts_with("asked the user: Do you want parked tasks shown on the board?") && outcome.contains("the lead puts it to them in its chat"), "{outcome}");
+    let log = crate::messages::load();
+    assert!(crate::questions::open_now(&log).iter().all(|open| open.about.as_deref() != Some(&format!("{}:{}", question::QUESTION_KIND, said.id))), "no question waits on the board, where nothing would show it");
+    let told = log.iter().rev().find(|message| message.text.contains(&format!("kebbie fault answer {}", said.id))).expect("the lead gets the question with the command that answers it");
+    assert!(told.question.is_none() && told.text.contains("Do you want parked tasks shown on the board?") && told.text.contains("1. Show them: a parked task keeps its row") && told.text.contains("2. Hide them") && told.text.contains("recommends 1") && told.text.contains("It is not on the board."), "{}", told.text);
     settle(&state, &said.id, &outcome, None).unwrap();
-    let answered = crate::questions::answer_as(&crate::permit::Caller::User, &asked.id, Some(0), "").unwrap();
-    assert!(answered.contains("Answered"), "{answered}");
+    assert!(question::answer_as(&state, &crate::permit::Caller::Task("billing@app".to_string()), &said.id, "Show them", 20).unwrap_err().contains("the lead's"));
+    assert!(question::answer_as(&state, &crate::permit::Caller::Lead, &said.id, " ", 20).unwrap_err().contains("needs the user's answer"));
+    assert!(question::answer_as(&state, &crate::permit::Caller::Lead, &said.id, "Show them, a parked task keeps its row", 20).unwrap().contains("Passed on"));
     let again = pending(&state).into_iter().find(|case| case.words == said.words).expect("the case comes back with the answer");
-    assert!(again.urgent() && again.answered.as_deref().is_some_and(|answer| answer.contains("Do you want parked tasks shown on the board?") && answer.contains("Show them")), "{again:?}");
+    assert!(again.urgent() && again.answered.as_deref().is_some_and(|answer| answer.contains("Do you want parked tasks shown on the board?") && answer.contains("Show them, a parked task keeps its row")), "{again:?}");
     assert!(watch::brief(&state, std::slice::from_ref(&again), Path::new("/k"), "English").contains("The fault watcher asked the user:"));
-    assert!(crate::questions::open_now(&crate::messages::load()).iter().all(|open| open.id != asked.id), "the question is answered");
+    assert!(question::answer_as(&state, &crate::permit::Caller::Lead, &said.id, "Hide them", 30).unwrap_err().contains("no question waiting on case"), "an answer is passed on once");
+    put_asked(&state, "c-unkept", "Still there?").unwrap();
+    assert!(question::answer_as(&state, &crate::permit::Caller::Lead, "c-unkept", "Yes", 30).is_err());
+    assert_eq!(asked_question(&state, "c-unkept").unwrap(), "Still there?", "an answer the watcher could not take leaves the question waiting, so it can be given again");
+    take_asked(&state, "c-unkept").unwrap();
     settle(&state, &again.id, "done", None).unwrap();
+}
+
+#[test]
+fn a_question_an_earlier_kebbie_left_on_the_board_moves_to_the_lead() {
+    let state = crate::lead::state_dir().unwrap();
+    let said = case(&state, Source::Chat, "lead", "where is the question? q-c52", 10);
+    let asked = crate::questions::Asked { text: "Is c52 a fault in kebbie?".to_string(), options: vec![("Yes".to_string(), "file it".to_string()), ("No".to_string(), "drop it".to_string())], recommend: 1, comment: Vec::new() };
+    let mut record = crate::questions::record("q-old-fault", 10, "kebbie", &asked, None, None);
+    record["kind"] = serde_json::json!(question::QUESTION_KIND);
+    record["about"] = serde_json::json!(format!("{}:{}", question::QUESTION_KIND, said.id));
+    crate::messages::append(&record).unwrap();
+    assert!(crate::questions::answer_as(&crate::permit::Caller::User, "q-old-fault", Some(0), "").is_err(), "the board no longer takes an answer for the watcher");
+    let told = std::cell::RefCell::new(Vec::new());
+    let retired = question::retire_board_questions(&state, |text| told.borrow_mut().push(text.to_string())).unwrap();
+    assert!(retired.iter().any(|note| note.contains(&said.id)), "{retired:?}");
+    assert!(crate::questions::open_now(&crate::messages::load()).iter().all(|open| open.id != "q-old-fault"), "it no longer waits on the board");
+    assert!(told.borrow().iter().any(|text| text.contains("Is c52 a fault in kebbie?") && text.contains("1. Yes: file it") && text.contains(&format!("kebbie fault answer {}", said.id))), "{told:?}");
+    assert!(question::retire_board_questions(&state, |text| assert!(!text.contains("q-c52"), "told twice: {text}")).unwrap().iter().all(|note| !note.contains(&said.id)));
+    let mut gone = crate::questions::record("q-gone-fault", 11, "kebbie", &asked, None, None);
+    gone["kind"] = serde_json::json!(question::QUESTION_KIND);
+    gone["about"] = serde_json::json!(format!("{}:c-gone", question::QUESTION_KIND));
+    crate::messages::append(&gone).unwrap();
+    let told = std::cell::RefCell::new(Vec::new());
+    question::retire_board_questions(&state, |text| {
+        crate::messages::to_lead(crate::messages::ToLead::FaultVerdict, text).unwrap();
+        told.borrow_mut().push(text.to_string());
+    }).unwrap();
+    assert!(told.borrow().iter().any(|text| text.contains("case c-gone, which it no longer keeps") && text.contains("Is c52 a fault in kebbie?")), "a question whose case is gone still reaches the lead: {told:?}");
+    assert!(crate::questions::open_now(&crate::messages::load()).iter().all(|open| open.id != "q-gone-fault"));
+    assert!(question::answer_as(&state, &crate::permit::Caller::Lead, &said.id, "Yes", 20).is_ok());
+    settle(&state, &said.id, "done", None).unwrap();
 }
 
 #[test]

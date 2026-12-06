@@ -371,9 +371,7 @@ fn answer_heard(caller: &crate::permit::Caller, id: &str, choice: Option<usize>,
         return Ok((crate::obstacle::answer_question(&message, choice, comment, caller).map_err(Unanswered::Invalid)?, Some(message)));
     }
     if message.kind.as_deref() == Some(crate::faults::question::QUESTION_KIND) {
-        let message = (*message).clone();
-        drop(_lock);
-        return Ok((crate::faults::question::answer_question(&message, choice, comment, caller).map_err(Unanswered::Invalid)?, None));
+        return Err(Unanswered::NotAllowed("The fault watcher's questions go to the lead, which asks them in its chat; this one moves there within minutes".to_string()));
     }
     let text = answer_text(message, choice, comment).map_err(Unanswered::Invalid)?;
     let told = match sessions.iter().find(|session| session.address == message.from) {

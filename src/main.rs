@@ -980,7 +980,10 @@ fn run(arguments: &Arguments) -> Result<String> {
         Some("issues") => Ok(issues::list_watched(&issues::dir(&lead::state_dir()?), arguments.flag("--all"), arguments.flag("--json"), dev::on())),
         Some("fault") => {
             let words: Vec<String> = std::env::args().skip_while(|argument| argument != "fault").skip(1).collect();
-            faults::report(&messages::tell_text(&words, &mut std::io::stdin())?)
+            match words.as_slice() {
+                [answer, case, said @ ..] if answer == "answer" && !said.is_empty() => faults::question::answer(case, &messages::tell_text(said, &mut std::io::stdin())?),
+                _ => faults::report(&messages::tell_text(&words, &mut std::io::stdin())?),
+            }
         }
         Some("faults") if arguments.flag("--watch") => faults::watch::run(),
         Some("faults") => Ok(issues::list_watched(&issues::dir(&lead::state_dir()?), arguments.flag("--all"), arguments.flag("--json"), true)),
