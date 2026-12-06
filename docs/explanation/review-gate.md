@@ -106,6 +106,10 @@ It reads the task's whole work since it started, the subtasks already pushed inc
 
 Its answer is one line in your terms, such as `review suggested: changes how VAT is rounded and its tests` or `no review: wording in two templates`. A suggestion reaches the lead as a message, never the task's row on the board. An assessor that gives no answer leaves `review not assessed`, which counts as a suggestion, never as no review.
 
+## A reader weighs every check a task asks of you
+
+A task asks you to check something with `kebbie ask --verify`, `kebbie report --verify-after-push` or a stage's `:verified:`. Before it reaches you, a second short, read-only Claude, started by the keeper like the assessor, weighs it by `roles/verify-weigh.md`: a check is yours only when only you can see it, in your own work as it runs. One a probe could make, or one on something you would first have to create, goes back to the task with the reason, and the same words are refused at once from then on. A check naming a mockup or a page published for the task is refused without a reader. A reader that gives no word lets the check through.
+
 ## You choose what a suggestion does
 
 [`review.auto`](../reference/configuration.md#review-and-docs) decides what kebbie does with work the assessor says needs a review:

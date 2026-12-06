@@ -16,6 +16,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A closed task's Claude left open in a reused worktree is never restarted as the task there now, and its reports are refused.
 - A question shows a mockup link from its plan as a row of its own, on the board and on your phone.
 - A link in a question or its answers shows once on the board, on its own row, rather than also in the text above it.
+- A task's check for you reaches you only when only you can make it: one on a mockup is refused, and a read-only reader sends back a check the task can test itself or one on something that does not exist for you.
 - After every reboot, kebbie restart gives each task that herdr resumed its role back, not only after the first.
 - A task whose close was cut off by a restart or an update still counts as done, so a task waiting for it starts, and closing it again says it is closed already.
 - A fix task queued behind another fault fix starts once that one ends, however it ends.

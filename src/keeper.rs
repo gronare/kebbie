@@ -89,6 +89,7 @@ fn every_routine() -> Vec<Routine> {
         Routine::everyone("obstacle", crate::obstacle::EVERY, |ctx| { ctx.notes.extend(crate::obstacle::tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("tests", crate::commit_tests::EVERY, |ctx| { ctx.notes.extend(crate::commit_tests::tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("assess", crate::rules_check::EVERY, |ctx| { ctx.notes.extend(crate::assessment::tick(&crate::lead::state_dir()?)); Ok(()) }),
+        Routine::everyone("verify", crate::rules_check::EVERY, |ctx| { ctx.notes.extend(crate::verify_weigh::tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("routines", crate::routines::EVERY, |ctx| { ctx.notes.extend(crate::routines::tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("clock", crate::clock::EVERY, |ctx| { ctx.notes.extend(crate::clock::tick(&crate::lead::state_dir()?)?); Ok(()) }),
         Routine::everyone("hub", crate::hub::EVERY, |_| crate::hub::tick()),

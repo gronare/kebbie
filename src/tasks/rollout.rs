@@ -243,13 +243,21 @@ pub fn command(cwd: &Path, words: &[String], as_json: bool) -> Result<String> {
 fn declare_as(caller: &Caller, state: &Path, task: &Task, repo: &Path, words: &[String]) -> Result<String> {
     plan::writes(caller, task)?;
     let specs = words.iter().map(|word| spec(word)).collect::<Result<Vec<_>>>()?;
+    let verified: Vec<&str> = specs.iter().filter(|(_, kind, _)| *kind == RequirementKind::Verified).filter_map(|(_, _, detail)| detail.as_deref()).collect();
+    for detail in &verified {
+        crate::verify_weigh::refuse_mock(detail)?;
+        if let Some(reason) = crate::verify_weigh::refused(state, task.address, detail) {
+            return Err(crate::verify_weigh::refusal(detail, &reason));
+        }
+    }
+    let verified: Vec<String> = verified.into_iter().map(str::to_string).collect();
     if specs.len() > MAX_STAGES {
         return Err(format!("a task holds at most {MAX_STAGES} stages"));
     }
     if specs.iter().any(|(_, kind, _)| *kind == RequirementKind::Deploy) && !crate::config::resolve(Some(repo))?.settings.ci_watch.value {
         return Err(format!("a deploy requirement needs kebbie to watch CI, and ci.watch is off for {}: use :check:<what the task checks> or :verified:<what you verify> instead", name_of(repo)));
     }
-    changed(state, task.address, |old| {
+    let said = changed(state, task.address, |old| {
         let plan = old.filter(|plan| !plan.parts.is_empty()).ok_or_else(|| format!("{} has no subtasks yet: list them with kebbie subtasks first, then its stages", task.address))?;
         let mut stages: Vec<StagePlan> = Vec::new();
         for (title, kind, detail) in specs {
@@ -274,7 +282,12 @@ fn declare_as(caller: &Caller, state: &Path, task: &Task, repo: &Path, words: &[
         }
         let count = stages.len();
         Ok((Some(Plan { stages, ..plan }), format!("{} has {} now; a subtask no stage names goes out with the last.", task.address, if count == 1 { "1 stage".to_string() } else { format!("{count} stages") })))
-    })
+    })?;
+    for detail in &verified {
+        crate::verify_weigh::weigh(state, task.address, task.path, detail, crate::verify_weigh::Entry::Stage)?;
+    }
+    let weighed = if verified.is_empty() { "" } else { " kebbie's reader weighs whether only the user can make each check you named for them, and tells you when one is yours." };
+    Ok(format!("{said}{weighed}"))
 }
 
 fn find_stage<'a>(stages: &'a [StagePlan], said: &str) -> Option<&'a StagePlan> {
@@ -491,6 +504,10 @@ pub fn rolled_out(state: &Path, address: &str, ids: &[String], unseen: Option<&s
     }).unwrap_or_default();
     rolled.all_met = !stages.is_empty() && stages.iter().all(|stage| stage.state == StageState::Met);
     for (id, title, detail, verified) in ask {
+        if verified && let Some(reason) = detail.as_deref().and_then(|detail| crate::verify_weigh::refused(state, address, detail)) {
+            eprintln!("kebbie: does not ask you to verify {title} of {address}, whose check its reader sent back: {reason}");
+            continue;
+        }
         let text = if verified {
             format!("{title} is out. {}", detail.unwrap_or_default())
         } else {

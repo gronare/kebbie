@@ -33,6 +33,7 @@ pub fn goes_with(state: &str, verify: Option<&str>, usage: &str, limit: usize) -
     if verify.chars().count() > limit {
         return Err(format!("{FLAG} is over {limit} characters; the user reads it as one question, so name what to check and where, not its steps"));
     }
+    crate::verify_weigh::refuse_mock(&verify)?;
     Ok(Some(verify))
 }
 
@@ -80,6 +81,10 @@ pub fn hold(state: &Path, address: &str, pushed: Option<&str>) -> Option<String>
     if held.fixing.is_some() && pushed.is_none() {
         return Some(format!("It waits for the fix of what you saw to be pushed; kebbie asks you again then ({}).", held.what));
     }
+    if let Some(reason) = crate::verify_weigh::refused(state, address, &held.what) {
+        eprintln!("kebbie does not ask the user to verify {address}, whose check its reader sent back: {reason}");
+        return None;
+    }
     let landed = pushed.map(str::to_string).filter(|commits| !commits.is_empty()).or(held.landed.clone());
     let task = crate::status::with_titles_in(state, address);
     let asked = match crate::kebbie_questions::ask_solved(state, address, &format!("{task} is out. Check: {}", held.what)) {
@@ -126,6 +131,14 @@ pub fn forget(state: &Path, address: &str) {
     let _ = fs::remove_file(file(state, address));
 }
 
+// The reader sent the check back: kebbie asks nothing after the push, unless a later ready report named another check.
+pub fn forget_named(state: &Path, address: &str, what: &str) {
+    let _held = locked(state, address);
+    if load(state, address).is_some_and(|held| held.what == what && held.asked.is_none()) {
+        let _ = fs::remove_file(file(state, address));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,6 +150,21 @@ mod tests {
         assert!(goes_with("needs-you", Some("it loads"), "usage", 300).unwrap_err().contains("goes with --state ready"));
         assert!(goes_with("ready", Some("  "), "usage", 300).unwrap_err().contains("needs what the user verifies"));
         assert!(goes_with("ready", Some(&"x".repeat(301)), "usage", 300).unwrap_err().contains("over 300 characters"));
+    }
+
+    #[test]
+    fn a_ready_report_naming_a_mockup_or_a_check_the_reader_sent_back_is_refused() {
+        let (_dir, _origin, slot, _) = crate::tasks::test_support::task_with_a_commit("mockpage");
+        let state = crate::lead::state_dir().unwrap();
+        let me = crate::peers::me(&slot.path).unwrap();
+        let mock = crate::report::report(&slot.path, Some("ready"), Some("push"), None, &[], None, Some("leave three comments on https://claude.ai/artifact/RErucJT4jA8miCTtAw5iJn"), None, "done").unwrap_err();
+        assert!(mock.contains("mockup") && mock.contains("probe"), "{mock}");
+        let check = "Öppna en planfråga med en mocklänk i telefonen: mockens länk står som första länkrad under frågan, ovanför svaren.";
+        crate::verify_weigh::weigh(&state, &me, &slot.path, check, crate::verify_weigh::Entry::AfterPush).unwrap();
+        let weighed = crate::verify_weigh::pending(&state, &me).remove(0);
+        crate::verify_weigh::settle(&state, &me, &weighed, crate::verify_weigh::Verdict::Task { reason: "no plan question with a mock link waits for the user".to_string() });
+        let again = crate::report::report(&slot.path, Some("ready"), Some("push"), None, &[], None, Some(check), None, "done").unwrap_err();
+        assert!(again.contains("no plan question with a mock link waits for the user") && again.contains("probe"), "{again}");
     }
 
     #[test]
@@ -164,7 +192,7 @@ mod tests {
         crate::repo::git(&slot.path, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "--amend", "-m", "Add refunds\n\nThe billing page lists refunds now."]).unwrap();
         assert!(crate::report::report(&slot.path, Some("working"), Some("nothing"), None, &[], None, Some("the refunds page loads"), None, "refunds").unwrap_err().contains("goes with --state ready"));
         let said = crate::report::report(&slot.path, Some("ready"), Some("push and close"), None, &[], None, Some("the refunds page loads"), None, "refunds done").unwrap();
-        assert!(said.contains("asks the user to verify it once the push is out"), "{said}");
+        assert!(said.contains("kebbie asks them once the push is out") && said.contains("reader weighs"), "{said}");
         assert!(crate::kebbie_questions::load(&state).iter().all(|asked| asked.address != address), "nothing is asked before the push");
         let gh = state.join("gh-green");
         crate::executable::write(&gh, "#!/bin/sh\necho '[{\"databaseId\":1,\"name\":\"CI\",\"workflowName\":\"CI\",\"status\":\"completed\",\"conclusion\":\"success\",\"url\":\"u\"}]'\n").unwrap();

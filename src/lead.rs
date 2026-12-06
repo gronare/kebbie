@@ -47,7 +47,7 @@ pub fn forget_roles(address: &str) {
 
 pub fn forget_roles_in(dir: &Path, address: &str) {
     const OWN: [&str; 3] = ["md", "known.json", "settings.json"];
-    const REVIEWERS: [&str; 5] = ["assess", "rules", "review", "second", "investigate"];
+    const REVIEWERS: [&str; 6] = ["assess", "rules", "review", "second", "investigate", "weigh"];
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();

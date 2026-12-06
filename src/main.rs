@@ -123,6 +123,7 @@ mod vault_machines;
 mod vault_snapshot;
 mod vault_watch;
 mod verify_after;
+mod verify_weigh;
 mod when;
 
 use std::path::Path;
@@ -917,6 +918,7 @@ fn run(arguments: &Arguments) -> Result<String> {
         Some("review") if arguments.flag("--run") => review::run(&cwd),
         Some("review") if arguments.flag("--second-opinion") => review::run_second(&cwd),
         Some("review") if arguments.flag("--assess") => assessment::run(&cwd),
+        Some("review") if arguments.flag("--weigh-verify") => verify_weigh::run(&cwd),
         Some("review") if arguments.flag("--withdraw") => review::withdraw(&cwd, name),
         Some("review") if arguments.flag("--confirm") => review::confirm(&cwd, name, &arguments.rest(2).join(" ")),
         Some("review") if arguments.flag("--view") => board::review::run(Path::new(name.ok_or("kebbie review --view needs the review's folder")?)),

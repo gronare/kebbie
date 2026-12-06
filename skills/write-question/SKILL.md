@@ -23,7 +23,7 @@ Keep the text under 300 characters where you can; the phone then shows it whole 
 - What he gets is one sentence: what he will see or be able to do with that choice, and what it costs him, such as a later delivery.
 - `--recommend` names the option you would pick; its reason is the option's own sentence, so the context needs none.
 
-**A check** (`kebbie ask --verify`, `kebbie report --verify-after-push`) is one sentence: what to check and where, as a step he can follow ("Open the board on your phone and pull to refresh: the note line stays."), with the page's address after it.
+**A check** (`kebbie ask --verify`, `kebbie report --verify-after-push`) is one he alone can make, in his own work as it runs: his phone on a real page, a real deploy. kebbie's reader sends back a check a probe could make, or one on something he would first have to create. It is one sentence: what to check and where, as a step he can follow ("Open the board on your phone and pull to refresh: the note line stays."), with the page's address after it.
 
 An example, in an English vault:
 

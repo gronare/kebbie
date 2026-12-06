@@ -328,3 +328,24 @@ fn a_task_whose_last_stage_is_met_waits_on_the_users_verification_rather_than_cl
     assert!(crate::kebbie_questions::load(&state).iter().any(|asked| asked.address == address && asked.kind == crate::kebbie_questions::Kind::Solved));
     cleanup(dir, origin, &slot);
 }
+
+#[test]
+fn a_stage_check_on_a_mockup_or_one_the_reader_sent_back_is_refused_and_never_asked() {
+    let (dir, _origin, slot, upstream) = task_with_a_commit("mockrow");
+    let state = state_of(&dir);
+    let address = peers::address("mockrow", &name_of(&dir));
+    let task = Task { path: &slot.path, upstream: &upstream, address: &address };
+    super::super::plan::list_at(&state, &slot.path, &upstream, &address, &["Row", "Phone"]).unwrap();
+    let mock = declare_as(&Caller::User, &state, &task, &dir, &["Row:verified:comment on https://claude.ai/artifact/abc123".to_string()]).unwrap_err();
+    assert!(mock.contains("mockup") && mock.contains("probe"), "{mock}");
+    let check = "open a plan question with a mock link on your phone";
+    let said = declare_as(&Caller::User, &state, &task, &dir, &[format!("Row:verified:{check}")]).unwrap();
+    assert!(said.contains("reader weighs"), "{said}");
+    let weighed = crate::verify_weigh::pending(&state, &address).remove(0);
+    assert_eq!((weighed.text.as_str(), weighed.entry), (check, crate::verify_weigh::Entry::Stage));
+    crate::verify_weigh::settle(&state, &address, &weighed, crate::verify_weigh::Verdict::Task { reason: "no such question waits for the user".to_string() });
+    assert!(declare_as(&Caller::User, &state, &task, &dir, &[format!("Row:verified:{check}")]).unwrap_err().contains("no such question waits for the user"), "the same words are refused at once");
+    mark_pushed(&state, &address, &["row".to_string()], &"1".repeat(40), 100);
+    rolled_out(&state, &address, &["row".to_string()], None, 110);
+    assert!(crate::kebbie_questions::load(&state).is_empty(), "a check the reader sent back never reaches the user");
+}

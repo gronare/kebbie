@@ -152,9 +152,19 @@ pub fn ask_from_task(cwd: &Path, text: &str) -> Result<String> {
     if text.is_empty() {
         return Err("kebbie ask --verify needs what the user checks and where: kebbie ask --verify \"<what to check, and where>\"".to_string());
     }
-    put(&state_dir()?, &me, Kind::Verify, &text, None)?;
+    crate::verify_weigh::refuse_mock(&text)?;
+    let state = state_dir()?;
+    if let Some(reason) = crate::verify_weigh::refused(&state, &me, &text) {
+        return Err(crate::verify_weigh::refusal(&text, &reason));
+    }
+    let answered = "They answer Verified, Not yet or Something is wrong; the answer reaches you as a message from kebbie. This question holds nothing: go on with the work it does not decide, or report blocked when everything left waits on it.";
+    if matches!(crate::verify_weigh::verdict_of(&state, &me, &text), Some(crate::verify_weigh::Verdict::User { .. })) {
+        put(&state, &me, Kind::Verify, &text, None)?;
+        return Ok(format!("Asked the user to verify: {text}\n{answered}"));
+    }
+    crate::verify_weigh::weigh(&state, &me, &crate::verify_weigh::worktree_of(cwd)?, &text, crate::verify_weigh::Entry::Ask)?;
     Ok(format!(
-        "Asked the user to verify: {text}\nThey answer Verified, Not yet or Something is wrong; the answer reaches you as a message from kebbie. This question holds nothing: go on with the work it does not decide, or report blocked when everything left waits on it."
+        "kebbie's reader weighs your check first: {text}\nIt reaches the user only when only they can make it, in their own work; else it comes back to you as a message with the reason, and you test it yourself with a probe. Once asked, {answered}"
     ))
 }
 
@@ -169,6 +179,7 @@ pub fn settle_stages(state: &Path, address: &str, stages: &[String]) {
 // Once its task is closed or dropped, nothing kebbie asked about it waits.
 pub fn forget(address: &str) {
     if let Ok(state) = state_dir() {
+        crate::verify_weigh::forget(&state, address);
         let _ = changed(&state, |all| all.retain(|one| one.address != address));
     }
 }
@@ -314,6 +325,25 @@ pub fn close(address: &str) -> std::result::Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tasks_check_waits_for_the_reader_a_mockup_is_refused_and_words_sent_back_are_refused_at_once() {
+        let (_dir, _origin, slot, _) = crate::tasks::test_support::task_with_a_commit("provsida");
+        let state = state_dir().unwrap();
+        let me = crate::peers::me(&slot.path).unwrap();
+        let mock = ask_from_task(&slot.path, "Lämna tre kommentarer på provsidan. Svara Verified när de finns där. https://claude.ai/artifact/RErucJT4jA8miCTtAw5iJn").unwrap_err();
+        assert!(mock.contains("mockup") && mock.contains("probe"), "{mock}");
+        let check = "Öppna en planfråga med en mocklänk i telefonen: mockens länk står som första länkrad.";
+        let said = ask_from_task(&slot.path, check).unwrap();
+        assert!(said.contains("reader weighs"), "{said}");
+        assert_eq!(crate::verify_weigh::pending(&state, &me).iter().map(|weighed| weighed.text.as_str()).collect::<Vec<_>>(), [check]);
+        assert!(load(&state).iter().all(|asked| asked.address != me), "nothing reaches the user while it is weighed");
+        let weighed = crate::verify_weigh::pending(&state, &me).remove(0);
+        crate::verify_weigh::settle(&state, &me, &weighed, crate::verify_weigh::Verdict::Task { reason: "no plan question with a mock link waits for the user".to_string() });
+        let again = ask_from_task(&slot.path, check).unwrap_err();
+        assert!(again.contains("no plan question with a mock link waits for the user"), "{again}");
+        assert!(load(&state).iter().all(|asked| asked.address != me));
+    }
 
     fn state() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("kebbie-kq-{}-{}", std::process::id(), messages::new_id("t")));

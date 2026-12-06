@@ -49,6 +49,9 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
     let (mut report, summary) = parse(state, next, card.is_some(), summary)?;
     let check = check_goes_with(&report.state, after_push)?;
     let verify = crate::verify_after::goes_with(&report.state, verify_after_push, USAGE, CHECK_LIMIT)?;
+    if let Some(verify) = &verify && let Some(me) = peers::me(cwd) && let Some(reason) = crate::verify_weigh::refused(&state_dir()?, &me, verify) {
+        return Err(format!("Not reported: {}", crate::verify_weigh::refusal(verify, &reason)));
+    }
     if red_cause.is_some() && report.state != "ready" {
         return Err(format!("--red-cause goes with --state ready: it names the cause of a red test you leave red. {USAGE}"));
     }
@@ -114,7 +117,8 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
     }
     if let Some(verify) = &verify {
         crate::verify_after::name(&state, &me, verify)?;
-        kept.push_str(" kebbie asks the user to verify it once the push is out and CI is green, and closes the task on Verified.");
+        crate::verify_weigh::weigh(&state, &me, &crate::verify_weigh::worktree_of(cwd)?, verify, crate::verify_weigh::Entry::AfterPush)?;
+        kept.push_str(" kebbie's reader weighs whether only the user can make that check, and tells you when it is yours; if it is theirs, kebbie asks them once the push is out and CI is green, and closes the task on Verified.");
     }
     kept.push_str(&settle_open_check(cwd, &state, &me, &report.state));
     show_in_sidebar(&report);
