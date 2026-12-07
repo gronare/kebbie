@@ -149,9 +149,19 @@ fn label(line: &str) -> Option<&str> {
     (rest.trim().is_empty() && !head.is_empty() && head.chars().all(|character| character.is_alphabetic() || character == ' ')).then_some(head)
 }
 
-fn says_nothing(item: &str) -> bool {
-    let bare = item.chars().filter(|character| character.is_alphanumeric() || character.is_whitespace()).collect::<String>().trim().to_lowercase();
-    ["", "nothing", "none", "na", "ingenting", "inget"].contains(&bare.as_str())
+const NOTHING: [&str; 10] = ["nothing", "none", "no", "na", "nil", "ingenting", "inget", "inga", "ingen", "intet"];
+const EMPTY: [&str; 38] = ["outside", "beyond", "else", "more", "other", "further", "additional", "was", "were", "is", "to", "found", "noticed", "seen", "spotted", "worth", "noteworthy", "of", "here", "findings", "finding", "utanför", "utöver", "annat", "mer", "mera", "övrigt", "var", "att", "noterat", "noterades", "hittat", "hittades", "sett", "här", "fynd", "nämnvärt", "värt"];
+
+// A line says nothing when it is a negation alone or followed by a word that empties it ("Inget utanför tasken", "Nothing was noticed"), never by what it names ("Inget test täcker X").
+pub(crate) fn says_nothing(item: &str) -> bool {
+    let item = item.rfind(&format!("({MARK}")).map_or(item, |at| &item[..at]);
+    let bare = item.chars().map(|character| if character.is_alphanumeric() { character } else { ' ' }).collect::<String>().to_lowercase();
+    let mut words = bare.split_whitespace();
+    match (words.next(), words.next()) {
+        (None, _) => true,
+        (Some("n"), Some("a")) => words.next().is_none(),
+        (Some(first), next) => NOTHING.contains(&first) && next.is_none_or(|word| EMPTY.contains(&word)),
+    }
 }
 
 // The card as filed, and each item it made recurring: found by a second task, and not yet raised as a problem of its own.
@@ -315,9 +325,17 @@ mod tests {
     #[test]
     fn an_also_noticed_line_that_says_nothing_files_nothing() {
         let state = crate::sh::test_dir("found-nothing");
-        let card = "**X.**\n\nAlso noticed:\n- nothing\n- None.\n- n/a\n- *Ingenting*\n- inget\n- \n";
+        let card = "**X.**\n\nAlso noticed:\n- nothing\n- None.\n- n/a\n- *Ingenting*\n- inget\n- \n- Inget utanför tasken.\n- Inget utanför uppgiften.\n- Nothing outside this task\n- Nothing else noticed.\n- Inget annat att rapportera\n- None found\n- Nothing outside this task's scope\n- Nothing was noticed outside the task\n- Inget utanför den här tasken\n- Inga fynd\n- No findings\n- Inget att notera\n- Nothing to note\n- Inget utanför tasken (found:f31)\n";
         assert_eq!(file_card(&state, "billing@app", card, 100).unwrap().text, card.strip_suffix('\n').unwrap(), "no line gets a found mark");
         assert!(load(&state).is_empty(), "{:?}", load(&state));
+        let _ = fs::remove_dir_all(state);
+    }
+
+    #[test]
+    fn a_finding_that_opens_with_a_negation_is_still_filed() {
+        let state = crate::sh::test_dir("found-negation");
+        let card = file_card(&state, "billing@app", "**X.**\n\nAlso noticed:\n- Inget test täcker momsavrundningen\n- No test covers the refund path\n- Nothing logs a failed push\n", 100).unwrap().text;
+        assert_eq!(load(&state).len(), 3, "{card}");
         let _ = fs::remove_dir_all(state);
     }
 

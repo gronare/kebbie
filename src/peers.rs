@@ -882,7 +882,7 @@ mod tests {
             for choice in AlsoNoticed::ALL {
                 let role = role(choice, vault);
                 assert!(role.contains("## What you notice outside your task\n\nAs you work you will notice things outside this task") && !role.contains("{noticed}"), "{role}");
-                assert!(role.contains("under **Also noticed** on your sign-off card") && role.contains("**Also noticed** (only what lies outside the task)"), "{role}");
+                assert!(role.contains("under **Also noticed** on your sign-off card") && role.contains("**Also noticed** (only what lies outside the task, the part left out when nothing does)"), "{role}");
                 assert!(role.contains("`not filed` when filing fails, so the lead files it"), "{role}");
                 assert!(role.contains("written out by the skill `kebbie:write-backlog-item`") || role.contains("write it out by the skill `kebbie:write-backlog-item`"), "{role}");
                 let filed_in_vault = role.contains("file it in the vault's backlog as a task note");

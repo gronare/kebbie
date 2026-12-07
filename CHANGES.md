@@ -9,6 +9,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### Fixed
 
 - kebbie writes the assessor's word, the recipe and obstacle decisions into a task's vault note itself, so no task is asked to record them.
+- A card's Also noticed line such as "Inget utanför tasken." files nothing under Found by tasks.
 
 ## 0.44.0
 

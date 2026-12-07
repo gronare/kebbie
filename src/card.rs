@@ -267,6 +267,9 @@ pub fn parse(text: &str) -> std::result::Result<Parsed, String> {
     if let Some(long) = decisions.iter().find(|line| line.chars().count() > MAX_DECISION) {
         return Err(refused(&format!("a decision is over {MAX_DECISION} characters: {}…", long.chars().take(60).collect::<String>())));
     }
+    if let Some(nothing) = noticed.iter().find(|line| crate::found::says_nothing(line)) {
+        return Err(refused(&format!("the Also noticed line \"{nothing}\" says nothing was noticed; leave Also noticed: out when nothing lies outside the task")));
+    }
     if decisions.len() > MAX_DECISIONS || noticed.len() > MAX_NOTICED {
         return Err(refused(&format!("it lists at most {MAX_DECISIONS} decisions and {MAX_NOTICED} things noticed")));
     }
@@ -589,6 +592,16 @@ mod tests {
         assert_eq!(parsed.decisions[0], Claimed { text: "A link wider than its row breaks across rows, because clipping hid the end of the address".to_string(), by: Some(By::Task), replaced_by: None });
         assert_eq!(parsed.decisions[1].by, Some(By::Investigator));
         assert_eq!(parsed.noticed, ["The note line under a task could link to the note too, in the board's detail lines."]);
+    }
+
+    #[test]
+    fn a_card_whose_also_noticed_says_nothing_was_noticed_is_refused_and_one_without_the_part_is_taken() {
+        for said in ["Inget utanför tasken.", "Nothing outside this task", "inget", "Inget utanför tasken (found:f31)"] {
+            let error = parse(&format!("**X.**\n\nBuilt:\n- y\n\nAlso noticed:\n- {said}\n")).unwrap_err();
+            assert!(error.contains(said) && error.contains("leave Also noticed: out"), "{said}: {error}");
+        }
+        assert!(parse("**X.**\n\nBuilt:\n- y\n").unwrap().noticed.is_empty());
+        assert_eq!(parse("**X.**\n\nBuilt:\n- y\n\nAlso noticed:\n- Inget test täcker momsavrundningen\n").unwrap().noticed, ["Inget test täcker momsavrundningen"]);
     }
 
     #[test]
