@@ -256,7 +256,7 @@ A recipe is named by its slug or as the board shows it (`small fix`), with a one
 - `kebbie start` takes the same text as `--recipe`. A start from the lead without it is refused, unless the task has a recipe already, as a restart does; one you start by hand needs none and shows none.
 - The task's prompt gets a line `Recipe: small fix, because one function and its test.`
 - The board shows `recipe: small fix` under the task's row, with its why on the open task. See [A task row](board.md#a-task-row).
-- The choice is written to the task's note as a decision: by the task's Claude in its vault note, or by kebbie in its own note, `notes/<task>@<repo>.md` in the state directory, when the task has none. See [Files](files.md#tasks).
+- kebbie writes the choice to the task's note as a decision: its vault note through the vault command, or its own note, `notes/<task>@<repo>.md` in the state directory, when the task has none or the vault cannot take the line. See [Files](files.md#tasks).
 
 A task's Claude can set its own recipe, never another task's.
 

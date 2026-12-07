@@ -362,7 +362,7 @@ pub fn vault_section(note: Option<&str>, kebbie: &str) -> String {
         "\n\n## Your note in the vault\n\n\
          This task's note is `{note}` in the vault: kebbie opened it when the task started and keeps it tied to this task. It is your own memory for the task, read and written with the vault MCP tools, in whatever shape serves you.\n\n\
          1. A short purpose line at its top, what the user can do once the task is done, in your own clear words, helps whoever reads it next. Nothing waits for it.\n\
-         2. Keep in it what you would want back after a restart: research, paths, decisions with their reasons. A `Recipe:` line in your prompt is the lead's choice of how this task is done: note it with its reason, and each decision kebbie hands you later as it gives it.\n\
+         2. Keep in it what you would want back after a restart: research, paths, decisions with their reasons. kebbie writes its own decisions on the task (its recipe, the assessor's word on its review, an obstacle's decision) into the note's Decisions section itself: leave those lines as they stand.\n\
          3. kebbie writes the repo's log line after each push from your commit subjects, so write subjects that read well on their own.\n\n\
          `{kebbie} done` closes the note; a reset puts it back in the backlog."
     )
@@ -374,7 +374,7 @@ pub fn lead_keeps_note(note: Option<&str>, kebbie: &str) -> String {
         "\n\n## Your note in the vault\n\n\
          This task's note is `{note}` in the vault, and the lead keeps it for you: a Codex session has no vault tools, so don't look for them and don't wait for them.\n\n\
          1. A short purpose line helps whoever reads the note next: send it once it is clear, `{kebbie} tell lead \"Write into {note}: <what the user can do once the task is done>\"`. Nothing waits for it.\n\
-         2. Send each decision the same way as you make it, `{kebbie} tell lead \"Write into {note}, decision: <the choice>, because <the reason>\"`. A `Recipe:` line in your prompt is the lead's choice of how this task is done: send it, with its reason, as the first decision.\n\
+         2. Send each decision of yours the same way as you make it, `{kebbie} tell lead \"Write into {note}, decision: <the choice>, because <the reason>\"`. kebbie writes its own decisions on the task (its recipe, the assessor's word, an obstacle's decision) into the note itself.\n\
          3. kebbie writes the repo's log line after each push from your commit subjects, so write subjects that read well on their own.\n\n\
          `{kebbie} done` closes the note."
     )
@@ -846,7 +846,7 @@ mod tests {
         let off = fill(include_str!("../roles/task.md"), &[("vault", &vault_section(None, "/bin/kebbie"))]);
         assert!(!off.contains("vault") && !off.contains("{vault}"), "without the vault plugin no vault concept shows");
         let on = fill(include_str!("../roles/task.md"), &[("vault", &vault_section(Some("Projects/kebbie-billing.md"), "/bin/kebbie"))]);
-        for needed in ["## Your note in the vault", "`Projects/kebbie-billing.md`", "your own memory for the task", "A short purpose line at its top", "Nothing waits for it", "A `Recipe:` line in your prompt is the lead's choice", "`/bin/kebbie done` closes the note"] {
+        for needed in ["## Your note in the vault", "`Projects/kebbie-billing.md`", "your own memory for the task", "A short purpose line at its top", "Nothing waits for it", "kebbie writes its own decisions on the task", "leave those lines as they stand", "`/bin/kebbie done` closes the note"] {
             assert!(on.contains(needed), "{needed}: {on}");
         }
         let own = vault_section(Some("Projects/kebbie-billing.md"), "/bin/kebbie") + &lead_keeps_note(Some("Projects/kebbie-billing.md"), "/bin/kebbie");
@@ -864,7 +864,7 @@ mod tests {
         assert!(!tools, "a Codex session gets no vault MCP tools, so it files what it notices with kebbie backlog add");
         assert!(plan.contains("/bin/kebbie ask --plan /src/app/.git/worktrees/wt1.app/kebbie-plan/plan.md") && !plan.contains("vault"), "{plan}");
         let role = fill(include_str!("../roles/task.md"), &[("vault", &vault)]);
-        for needed in ["## Your note in the vault", "`Projects/kebbie-billing.md` in the vault, and the lead keeps it for you", "don't wait for them", "/bin/kebbie tell lead \"Write into Projects/kebbie-billing.md: <what the user can do", "Nothing waits for it", "decision: <the choice>, because <the reason>", "A `Recipe:` line in your prompt", "`/bin/kebbie done` closes the note."] {
+        for needed in ["## Your note in the vault", "`Projects/kebbie-billing.md` in the vault, and the lead keeps it for you", "don't wait for them", "/bin/kebbie tell lead \"Write into Projects/kebbie-billing.md: <what the user can do", "Nothing waits for it", "decision: <the choice>, because <the reason>", "kebbie writes its own decisions on the task", "`/bin/kebbie done` closes the note."] {
             assert!(role.contains(needed), "{needed}: {role}");
         }
         assert!(!role.contains("vault MCP tools") && !role.contains("with the vault tools"), "{role}");

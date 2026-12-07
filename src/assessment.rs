@@ -340,23 +340,14 @@ pub fn brief(address: &str, worktree: &Path, upstream: &str, facts: &Facts, push
     )
 }
 
-fn tell_task(address: &str, text: &str) -> Result<()> {
-    let sessions = peers::sessions()?;
-    let task = peers::resolve(address, "kebbie", &sessions)?;
-    crate::messages::tell_from_kebbie(&task, text, &sessions)
-}
-
 // What an assessment, or none, does under review.auto, said to the lead too when it suggests or starts a review.
 pub(crate) fn settle(state: &Path, address: &str, worktree: &Path, auto: ReviewAuto, assessment: Option<&Assessment>) -> String {
     let word = Word::of(assessment, auto);
     let reason = word.text();
     let _ = write_word(state, address, word.clone(), record_in(state, address).map(|record| record.code).unwrap_or_default());
     QUEUE.done(state, address);
-    match crate::decisions::write(state, address, &reason, crate::messages::now()) {
-        Ok(note) => if let Some(line) = crate::decisions::for_the_task(&note, &reason) && let Err(error) = tell_task(address, &line) {
-            eprintln!("kebbie: {address} was not told to note its review: {error}");
-        },
-        Err(error) => eprintln!("kebbie: {address}'s note did not take its review: {error}"),
+    if let Err(error) = crate::decisions::write(state, address, &reason, crate::messages::now()) {
+        eprintln!("kebbie: {address}'s note did not take its review: {error}");
     }
     let started = match (assessment, auto) {
         (Some(Assessment { needed: true, .. }), ReviewAuto::Run) => crate::review::advise(state, address, worktree).map(|_| " The reviewer reads it now; its push is not held."),

@@ -8,6 +8,8 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- kebbie writes the assessor's word, the recipe and obstacle decisions into a task's vault note itself, so no task is asked to record them.
+
 ## 0.44.0
 
 ### What's new

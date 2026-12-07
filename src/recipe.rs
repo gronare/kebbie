@@ -98,20 +98,18 @@ pub fn asked_of(caller: &Caller, given: Option<&str>, recorded: bool) -> Result<
     }
 }
 
-// Saved for the board and written to the task's note; the returned line is what a vault note's task must write itself.
-pub fn record(state: &Path, address: &str, name: &str, why: &str, caller: &Caller, now: u64) -> Result<Option<String>> {
+// Saved for the board and written by kebbie into the task's note.
+pub fn record(state: &Path, address: &str, name: &str, why: &str, caller: &Caller, now: u64) -> Result<()> {
     let recipe = Recipe { name: name.to_string(), why: why.to_string(), by: by(caller).to_string() };
     save(state, address, &recipe)?;
-    let line = decision_line(&recipe);
-    let note = crate::decisions::write(state, address, &line, now)?;
-    Ok(crate::decisions::for_the_task(&note, &line))
+    crate::decisions::write(state, address, &decision_line(&recipe), now).map(|_| ())
 }
 
-// A start writes the recipe into kebbie's own note once the task has none in the vault; a vault note's task, or the lead for a Codex one, writes it from the prompt.
+// A start writes the recipe into the task's note, which is known only once the task has started.
 pub fn note_started(state: &Path, address: &str, now: u64) -> Result<()> {
-    match (load(state, address), crate::decisions::of(state, address)) {
-        (Some(recipe), crate::decisions::Note::Local(_)) => crate::decisions::write(state, address, &decision_line(&recipe), now).map(|_| ()),
-        _ => Ok(()),
+    match load(state, address) {
+        Some(recipe) => crate::decisions::write(state, address, &decision_line(&recipe), now).map(|_| ()),
+        None => Ok(()),
     }
 }
 
@@ -148,15 +146,13 @@ pub(crate) fn command_as(state: &Path, caller: &Caller, cwd: &Path, words: &[Str
         return Err(format!("the task {own} names its own recipe, not {address}'s"));
     }
     let (recipe, why) = parse(&text)?;
-    let told = record(state, &address, &recipe, &why, caller, now)?;
+    record(state, &address, &recipe, &why, caller, now)?;
     let mut said = crate::notice::Notice::new(crate::notice::Tone::Done, "Recipe set").detail("task", &address).detail("recipe", format!("{}, because {why}", shown_name(&recipe)));
     if !matches!(caller, Caller::Task(_)) {
-        let text = format!("Your recipe is now {}, because {why}.{}", shown_name(&recipe), told.map(|line| format!(" {line}")).unwrap_or_default());
+        let text = format!("Your recipe is now {}, because {why}.", shown_name(&recipe));
         if let Err(error) = tell(&address, &text) {
             said = said.detail("its agent", format!("not told ({error})"));
         }
-    } else if let Some(line) = told {
-        said = said.next(line);
     }
     Ok(said.to_string())
 }
@@ -216,7 +212,7 @@ mod tests {
     }
 
     #[test]
-    fn a_started_tasks_recipe_goes_to_kebbies_note_only_when_the_task_has_no_vault_note() {
+    fn a_started_tasks_recipe_is_written_by_kebbie_whatever_note_the_task_has() {
         let state = crate::sh::test_dir("recipe-started");
         let recipe = Recipe { name: "small-fix".to_string(), why: "one function".to_string(), by: "the lead".to_string() };
         note_started(&state, "billing@app", 1_792_670_400).unwrap();
@@ -228,7 +224,7 @@ mod tests {
         fs::write(state.join("started/search@app"), "Projects/app-search.md\n").unwrap();
         save(&state, "search@app", &recipe).unwrap();
         note_started(&state, "search@app", 1_792_670_400).unwrap();
-        assert!(!crate::decisions::local_file(&state, "search@app").exists(), "a vault note's task writes the recipe from its prompt, once");
+        assert!(fs::read_to_string(crate::decisions::local_file(&state, "search@app")).unwrap().contains("recipe: small fix"), "with no vault command on, kebbie's own note keeps a vault note's recipe rather than the task");
         let _ = fs::remove_dir_all(state);
     }
 

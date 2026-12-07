@@ -854,10 +854,9 @@ pub fn carry_out(state: &Path, address: &str, obstacle: &Obstacle, answer: &Answ
 // The decision goes to the task's note with who took it, and to the task.
 fn record_and_tell(state: &Path, address: &str, obstacle: &Obstacle, decision: &Decision, said: &str) -> Result<()> {
     let line = format!("obstacle {} ({}): {}", obstacle.id, obstacle.short(), decision.line());
-    let note = crate::decisions::write(state, address, &line, crate::messages::now())?;
-    let write = crate::decisions::for_the_task(&note, &line).map(|line| format!("\n{line}")).unwrap_or_default();
+    crate::decisions::write(state, address, &line, crate::messages::now())?;
     let from = if decision.by == By::You { USER_LABEL } else { QUESTION_FROM };
-    tell_task(address, from, &format!("{said}{write}"))?;
+    tell_task(address, from, said)?;
     crate::phase::record(state, address, "obstacle", &crate::phase::Event::Resumed);
     Ok(())
 }

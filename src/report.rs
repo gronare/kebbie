@@ -105,8 +105,7 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
     };
     if let Some(cause) = &red {
         let line = format!("the latest test run stays red: {cause} (task)");
-        let note = crate::decisions::write(&state, &me, &line, messages::now())?;
-        kept.push_str(&crate::decisions::for_the_task(&note, &line).map(|write| format!(" {write}")).unwrap_or_default());
+        crate::decisions::write(&state, &me, &line, messages::now())?;
     }
     if let Some(from_main) = &from_main {
         kept.push_str(&from_main.taken());

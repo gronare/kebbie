@@ -30,7 +30,7 @@ You start a task by hand without one, and it shows no recipe.
 
 The recipe is the lead's, so the line under the task's row leaves it out: the task's panel shows `small fix` with the lead's why, and `kebbie status` names it for the lead. The board shows only how things stand now.
 
-The why is history, and history lives once, in the task's note: the vault note when the task has one, else kebbie's own `notes/<task>@<repo>.md` in its state. kebbie writes the recipe and the assessor's word in its own note; a task with a vault note is told to write them there, and writes its own decisions beside them as it goes: the mockup you approved, its plan's subtasks and why they changed. A Codex session has no vault tools, so for a Codex task the lead writes them.
+The why is history, and history lives once, in the task's note: the vault note when the task has one, else kebbie's own `notes/<task>@<repo>.md` in its state. kebbie writes the recipe, the assessor's word on the review and each obstacle's decision into the note's Decisions section itself, through the vault command for a vault note, and never asks the task to: a task's agent asked to record that its own work needs no review is refused by Claude's auto-mode check. When the vault cannot take a line, kebbie's own note keeps it and `vault.log` says why. The task writes its own decisions beside them as it goes: the mockup you approved, its plan's subtasks and why they changed. A Codex session has no vault tools, so for a Codex task the lead writes those.
 
 ## A correction has something to correct
 
