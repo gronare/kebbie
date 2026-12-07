@@ -508,7 +508,45 @@ fn asked_file(state: &Path) -> Result<PathBuf> {
 }
 
 fn load_asked(state: &Path) -> Map<String, Value> {
-    asked_file(state).ok().and_then(|file| std::fs::read_to_string(file).ok()).and_then(|text| serde_json::from_str::<Value>(&text).ok()).and_then(|value| value.as_object().cloned()).unwrap_or_default()
+    asked_file(state).ok().map_or_else(Map::new, |file| asked_in(&file))
+}
+
+fn asked_in(file: &Path) -> Map<String, Value> {
+    std::fs::read_to_string(file).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).and_then(|value| value.as_object().cloned()).unwrap_or_default()
+}
+
+// A restart question waits on the board only while an entry here names it, so a question whose entry was dropped or never saved cannot outlive its session.
+pub fn waiting_questions() -> HashSet<String> {
+    let Ok(state) = lead::state_location() else { return HashSet::new() };
+    asked_in(&state.join("restart").join("asked.json")).values().filter_map(|entry| entry["question"].as_str().map(str::to_string)).collect()
+}
+
+// Each change reads the file afresh under the message lock, so no run writes back a map that drops what another run asked or the board answered meanwhile.
+fn change_asked(state: &Path, change: impl FnOnce(&mut Map<String, Value>)) -> Result<()> {
+    let _lock = Lock::take(true)?;
+    let mut asked = load_asked(state);
+    change(&mut asked);
+    save_asked(state, &asked)
+}
+
+pub(crate) fn record_asked(state: &Path, session: &str, pid: u32, question: &str) -> Result<()> {
+    change_asked(state, |asked| {
+        asked.insert(session.to_string(), json!({ "pid": pid, "question": question, "answer": null }));
+    })
+}
+
+// A run drops only the questions it saw for sessions now gone, keeping one another run asked meanwhile, and marks each answered so the log carries no open question.
+pub(crate) fn forget(state: &Path, gone: &[(String, String)]) -> Result<()> {
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let open: HashSet<String> = questions::open_now(&messages::load()).into_iter().map(|question| question.id.clone()).collect();
+    change_asked(state, |asked| asked.retain(|session, entry| !gone.iter().any(|(gone, id)| gone == session && entry["question"].as_str() == Some(id))))?;
+    let _lock = Lock::take(true)?;
+    for (_, id) in gone.iter().filter(|(_, id)| open.contains(id)) {
+        messages::append(&json!({ "id": id, "at": messages::now(), "state": "answered" }))?;
+    }
+    Ok(())
 }
 
 const COOLDOWN: u64 = 30 * 60;
@@ -586,10 +624,16 @@ fn answer_of(entry: Option<&Value>) -> Option<Answer> {
 
 pub fn answer(session: &str, yes: bool) -> Result<String> {
     let state = lead::state_dir()?;
-    let mut asked = load_asked(&state);
-    let entry = asked.get_mut(session).ok_or("That restart is no longer waiting")?;
-    entry["answer"] = json!(if yes { "yes" } else { "no" });
-    save_asked(&state, &asked)?;
+    let mut waiting = false;
+    change_asked(&state, |asked| {
+        if let Some(entry) = asked.get_mut(session) {
+            entry["answer"] = json!(if yes { "yes" } else { "no" });
+            waiting = true;
+        }
+    })?;
+    if !waiting {
+        return Err("That restart is no longer waiting".to_string());
+    }
     if !yes {
         return crate::notice::Notice::new(crate::notice::Tone::Done, "Kept running").next("It restarts once its background work is done and it is idle.").ok();
     }
@@ -597,16 +641,7 @@ pub fn answer(session: &str, yes: bool) -> Result<String> {
     Ok(lines.first().map_or(crate::notice::Notice::new(crate::notice::Tone::Done, "Restarted").to_string(), |line| crate::notice::Notice::new(crate::notice::Tone::Done, "Restarted").detail(&line.label, &line.said).to_string()))
 }
 
-fn close_question(id: &str) {
-    if let Ok(Some(_lock)) = Lock::take(true) {
-        let messages = messages::load();
-        if questions::open_now(&messages).iter().any(|question| question.id == id) {
-            let _ = messages::append(&json!({ "id": id, "at": messages::now(), "state": "answered" }));
-        }
-    }
-}
-
-fn ask(label: &str, session: &str, cwd: &Path) -> Result<String> {
+fn ask(state: &Path, label: &str, session: &str, pid: u32, cwd: &Path) -> Result<String> {
     let text = format!("{label}: restart anyway? background work is running and would be cut off");
     let asked = questions::Asked {
         text: text.clone(),
@@ -622,6 +657,7 @@ fn ask(label: &str, session: &str, cwd: &Path) -> Result<String> {
         let _lock = Lock::take(true)?;
         messages::append(&record)?;
     }
+    record_asked(state, session, pid, &id)?;
     crate::notify::send(cwd, &crate::notify::Notice::from(crate::notify::Event::Question, FROM, text));
     Ok(id)
 }
@@ -1061,7 +1097,7 @@ pub fn run_counted(mode: Mode, memory: &mut Memory, only: Option<&str>, counted:
             },
         };
         let verdict = match verdict {
-            Verdict::Ask => match ask(&pane.label, &session, cwd.as_deref().unwrap_or(Path::new("/"))) {
+            Verdict::Ask => match ask(&state, &pane.label, &session, process.pid, cwd.as_deref().unwrap_or(Path::new("/"))) {
                 Ok(id) => {
                     asked.insert(session.clone(), json!({ "pid": process.pid, "question": id, "answer": null }));
                     Verdict::Asked
@@ -1102,28 +1138,15 @@ pub fn run_counted(mode: Mode, memory: &mut Memory, only: Option<&str>, counted:
         }
     }
     counted(total, total);
-    if only.is_none() {
-        let gone: Vec<String> = asked.iter().filter(|(session, entry)| live.get(*session).map(|pid| u64::from(*pid)) != entry["pid"].as_u64()).map(|(session, _)| session.clone()).collect();
-        for session in gone {
-            if let Some(id) = asked.remove(&session).and_then(|entry| entry["question"].as_str().map(str::to_string)) {
-                close_question(&id);
-            }
-        }
-    } else if let Some(only) = only && !live.contains_key(only) && let Some(id) = asked.remove(only).and_then(|entry| entry["question"].as_str().map(str::to_string)) {
-        close_question(&id);
-    }
-    keep_answers(&mut asked, &load_asked(&state));
-    save_asked(&state, &asked)?;
+    let gone: Vec<(String, String)> = asked.iter()
+        .filter(|(session, entry)| match only {
+            None => live.get(*session).map(|pid| u64::from(*pid)) != entry["pid"].as_u64(),
+            Some(only) => *session == only && !live.contains_key(only),
+        })
+        .map(|(session, entry)| (session.clone(), entry["question"].as_str().unwrap_or_default().to_string()))
+        .collect();
+    forget(&state, &gone)?;
     Ok(lines)
-}
-
-// The board answers in its own process while a run here goes through the sessions, so an answer saved meanwhile must survive this run's save.
-pub fn keep_answers(asked: &mut Map<String, Value>, on_disk: &Map<String, Value>) {
-    for (session, entry) in asked.iter_mut() {
-        if let Some(saved) = on_disk.get(session).filter(|saved| entry["answer"].is_null() && !saved["answer"].is_null() && saved["pid"] == entry["pid"] && saved["question"] == entry["question"]) {
-            entry["answer"] = saved["answer"].clone();
-        }
-    }
 }
 
 // kebbie restart says what each restart was for; an update's report leaves it out, as the update is the reason; a held line names its own.
@@ -1778,14 +1801,51 @@ mod tests {
         assert!(perform.find("codex::ready_to_start(").unwrap() < perform.find(".end(&pane.pane)").unwrap(), "a Codex is ended only when kebbie's plugin is the one it writes, so the resumed session reports");
     }
 
+    fn ask_on_the_log(session: &str) -> String {
+        let id = messages::new_id("restart");
+        let asked = questions::Asked { text: format!("{session}: restart anyway?"), options: vec![("Yes".to_string(), "now".to_string()), ("No".to_string(), "later".to_string())], recommend: 2, comment: Vec::new() };
+        let mut record = questions::record(&id, messages::now(), FROM, &asked, None, None);
+        record["kind"] = json!(QUESTION_KIND);
+        record["about"] = json!(session);
+        messages::append(&record).unwrap();
+        id
+    }
+
+    fn waits(id: &str) -> bool {
+        questions::open_now(&messages::load()).iter().any(|question| question.id == id)
+    }
+
     #[test]
-    fn an_answer_saved_by_the_board_during_a_run_is_kept() {
-        let mut asked: Map<String, Value> = json!({ "726d": { "pid": 1, "question": "q1", "answer": null }, "9913": { "pid": 2, "question": "q2", "answer": null }, "new": { "pid": 3, "question": "q3", "answer": null } }).as_object().unwrap().clone();
-        let on_disk: Map<String, Value> = json!({ "726d": { "pid": 1, "question": "q1", "answer": "yes" }, "9913": { "pid": 9, "question": "q2", "answer": "no" } }).as_object().unwrap().clone();
-        keep_answers(&mut asked, &on_disk);
-        assert_eq!(asked["726d"]["answer"], "yes");
-        assert!(asked["9913"]["answer"].is_null(), "an answer for an earlier process is not this one's");
-        assert!(asked["new"]["answer"].is_null());
+    fn a_restart_question_no_asked_entry_names_never_waits_on_the_board() {
+        let orphan = ask_on_the_log(&format!("gone-{}", std::process::id()));
+        assert!(!waits(&orphan), "a restart question whose entry a run dropped, or never saved, has nothing left to restart and never heads kebbie next");
+    }
+
+    #[test]
+    fn a_restart_question_waits_while_its_entry_does_and_closes_with_it() {
+        let state = lead::state_dir().unwrap();
+        let session = format!("asked-{}", std::process::id());
+        let id = ask_on_the_log(&session);
+        record_asked(&state, &session, 7, &id).unwrap();
+        assert!(waits(&id), "a session kebbie asked about and still tracks waits on the board");
+        forget(&state, &[(session.clone(), id.clone())]).unwrap();
+        assert!(!waits(&id) && !load_asked(&state).contains_key(&session));
+        assert!(messages::load().iter().any(|message| message.id == id && message.question.as_ref().is_some_and(|question| question.answered)), "the log marks the dropped question answered");
+    }
+
+    #[test]
+    fn a_run_drops_only_the_entries_it_saw_and_keeps_what_others_wrote_meanwhile() {
+        let state = lead::state_dir().unwrap();
+        let [gone, asked_again, answered] = ["gone", "again", "answered"].map(|name| format!("{name}-{}", std::process::id()));
+        record_asked(&state, &gone, 1, "q-gone").unwrap();
+        record_asked(&state, &asked_again, 2, "q-new").unwrap();
+        record_asked(&state, &answered, 3, "q-answered").unwrap();
+        change_asked(&state, |asked| asked[&answered]["answer"] = json!("no")).unwrap();
+        forget(&state, &[(gone.clone(), "q-gone".to_string()), (asked_again.clone(), "q-old".to_string())]).unwrap();
+        let asked = load_asked(&state);
+        assert!(!asked.contains_key(&gone));
+        assert_eq!(asked[&asked_again]["question"], "q-new", "a question another run asked for the session keeps its entry");
+        assert_eq!(asked[&answered]["answer"], "no", "an answer the board saved survives a run's write");
     }
 
     #[test]

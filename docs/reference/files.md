@@ -125,7 +125,7 @@ A `comments/` file holds the comment as GitHub gave it (author, text, file and l
 | `away` | Present while away mode is on. |
 | `lead-thread.json`, `lead-thread.lock` | The messages your devices sent the lead, with when the lead took each, every away switch, and the lead's last reply a notification told. |
 
-`restart/` holds `updated`, when `kebbie update` last ran; `asked.json`, the sessions the board asked you about; `restarted.json`, the restarts done, each with the Claude process it started; and one lock per session while it restarts.
+`restart/` holds `updated`, when `kebbie update` last ran; `asked.json`, the sessions the board asked you about, and a restart question waits on the board only while its entry here names it; `restarted.json`, the restarts done, each with the Claude process it started; and one lock per session while it restarts.
 
 ### The keeper, board and backlog
 

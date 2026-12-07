@@ -161,7 +161,7 @@ fn read_plan(cli: Option<&crate::vault_cli::Cli>, key: &str, now: Instant) -> Op
     body
 }
 
-// Questions waiting on the user, oldest first: a task's later question, its end, its answer, a report of it other than needs-you, or a turn a prompt began in it settles one.
+// Questions waiting on the user, oldest first: a task's later question, its end, its answer, a report of it other than needs-you, or a turn a prompt began in it settles one; a restart question waits only while kebbie still tracks its session.
 pub fn open(messages: &[Message], prompted: impl Fn(&str) -> Option<u64>) -> Vec<&Message> {
     let mut open: Vec<&Message> = Vec::new();
     for message in messages {
@@ -178,6 +178,8 @@ pub fn open(messages: &[Message], prompted: impl Fn(&str) -> Option<u64>) -> Vec
         Some(relayed) => relay_open(messages, question, relayed, &prompted),
         None => still_asking(messages, question) && prompted(&question.from).is_none_or(|at| at <= question.at),
     });
+    let restarts = std::cell::OnceCell::new();
+    open.retain(|question| question.kind.as_deref() != Some(crate::restart::QUESTION_KIND) || restarts.get_or_init(crate::restart::waiting_questions).contains(&question.id));
     open
 }
 
@@ -778,6 +780,9 @@ mod tests {
             asking["kind"] = json!(kind);
             asking["about"] = json!("session");
             messages::append(&asking).unwrap();
+            if kind == crate::restart::QUESTION_KIND {
+                crate::restart::record_asked(&state_dir().unwrap(), &format!("hub-{}", std::process::id()), 1, &id).unwrap();
+            }
             let refused = answer_as(&phone, &id, Some(0), "").unwrap_err();
             assert!(matches!(&refused, Unanswered::NotAllowed(text) if text.contains("answer it on the board")), "{kind}: {refused:?}");
             messages::append(&json!({ "id": id, "at": messages::now(), "state": "answered" })).unwrap();
