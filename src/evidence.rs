@@ -1272,11 +1272,8 @@ pub fn brief_for(state: &Path, address: &str, worktree: &Path, sha: &str, commit
     let runs = runs_in(state, address);
     let reviewed = tree_of(worktree, sha);
     let current = |code: &str| code == sha || (reviewed.is_some() && tree_of(worktree, code) == reviewed);
-    let trees: Vec<(String, Option<String>)> = commits.iter().map(|commit| (commit.sha.clone(), tree_of(worktree, &commit.sha))).collect();
-    let covered = |run: &Run| {
-        let tree = tree_of(worktree, &run.code);
-        trees.iter().filter(|(commit, own)| *commit == run.code || (own.is_some() && *own == tree)).map(|(commit, _)| commit.clone()).collect::<Vec<_>>()
-    };
+    let trees = trees_of(worktree, commits.iter().map(|commit| commit.sha.as_str()));
+    let covered = |run: &Run| covered_by(worktree, &trees, &run.code);
     let judge = |run: &Run| match covered(run).first() {
         Some(commit) if !current(&run.code) && run.result == Outcome::Passed => on_commit(run, commit),
         _ => on_reviewed(shown(run, current, true), run),
@@ -1327,6 +1324,16 @@ fn on_reviewed(shown: Shown, run: &Run) -> Shown {
     let counts = if run.summary.is_empty() { String::new() } else { format!(" · {}", run.summary) };
     let unverified = if run.sandboxed { "" } else { UNVERIFIED };
     Shown { text: format!("{}{counts} · covers the reviewed code{unverified}", run.runner), ..shown }
+}
+
+pub fn trees_of<'a>(worktree: &Path, shas: impl IntoIterator<Item = &'a str>) -> Vec<(String, Option<String>)> {
+    shas.into_iter().map(|sha| (sha.to_string(), tree_of(worktree, sha))).collect()
+}
+
+// The commits under review a run on `code` covers: the commit it ran on, and every one holding its tree; the reviewer's brief and the trigger that sends a task back to it both count by this.
+pub fn covered_by(worktree: &Path, trees: &[(String, Option<String>)], code: &str) -> Vec<String> {
+    let tree = tree_of(worktree, code);
+    trees.iter().filter(|(commit, own)| commit == code || (own.is_some() && *own == tree)).map(|(commit, _)| commit.clone()).collect()
 }
 
 pub fn tree_of(worktree: &Path, rev: &str) -> Option<String> {

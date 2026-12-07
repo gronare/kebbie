@@ -85,7 +85,7 @@ A branch of several commits also gets one line per commit, with the newest resul
 
 The brief also tells a missing record from a missing run. When the task's hooks run a kebbie that is no longer installed, or the hook that records runs never ran in the task, the reviewer is told the record is missing, so it does not take that as proof that no test ran. A command that looks like a test run but is not in [`task.test_commands`](../reference/configuration.md#keys) is named too. When the repo lists its test commands there, the brief names them, so a finding that asks for a test run asks for it through them.
 
-A review that asked for tests does not wait for a code change. When the task records a passing run on the reviewed code after the verdict, it goes back to the reviewer by itself, and the lead hears the new verdict.
+A review that asked for tests does not wait for a code change. When the task records a passing run after the verdict on any commit under review, the branch's last or a commit that ends a part, it goes back to the reviewer by itself, and the lead hears the new verdict.
 
 ## The row shows the latest run
 

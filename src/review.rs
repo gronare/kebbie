@@ -292,13 +292,20 @@ pub fn asks_for_tests(verdict: &str) -> bool {
     verdict.lines().filter(|line| line.starts_with("- ")).any(|line| line.to_lowercase().contains("test"))
 }
 
-// The verdict asked for tests, and a run on the code it reviewed passed after it was given.
-pub fn tests_answered_in(state: &Path, address: &str, current: impl Fn(&str) -> bool) -> bool {
+// The verdict asked for tests, and a run on a commit under review, `covers` says which, passed after it was given.
+pub fn tests_answered_in(state: &Path, address: &str, current: impl Fn(&str) -> bool, covers: impl Fn(&str) -> bool) -> bool {
     let file = verdict_file(state, address);
     let Ok(text) = fs::read_to_string(&file) else { return false };
     let Some(verdict) = parse_verdict(&text) else { return false };
     let given = fs::metadata(&file).and_then(|meta| meta.modified()).ok().and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map_or(u64::MAX, |at| at.as_secs());
-    !verdict.ok && asks_for_tests(&text) && current(&verdict.sha) && crate::evidence::runs_in(state, address).iter().any(|run| run.result == crate::evidence::Outcome::Passed && run.at > given && current(&run.code))
+    !verdict.ok && asks_for_tests(&text) && current(&verdict.sha) && crate::evidence::runs_in(state, address).iter().any(|run| run.result == crate::evidence::Outcome::Passed && run.at > given && covers(&run.code))
+}
+
+fn answered(state: &Path, address: &str, worktree: &Path, upstream: &str, head: &str) -> bool {
+    let current = |sha: &str| tasks::same_code(worktree, upstream, sha, head);
+    let shas = git(worktree, &["log", "--format=%H", &format!("{}..{head}", crate::repo::tracking(upstream))]).unwrap_or_default();
+    let trees = crate::evidence::trees_of(worktree, shas.lines());
+    tests_answered_in(state, address, current, |code| current(code) || !crate::evidence::covered_by(worktree, &trees, code).is_empty())
 }
 
 fn again(cwd: &Path, stale_too: bool) -> Result<Option<String>> {
@@ -307,8 +314,7 @@ fn again(cwd: &Path, stale_too: bool) -> Result<Option<String>> {
     let upstream = default_branch(&repo)?;
     let address = peers::address(tasks::task_of(&slot), &name_of(&repo));
     let head = git(&slot.path, &["rev-parse", "HEAD"])?;
-    let current = |sha: &str| tasks::same_code(&slot.path, &upstream, sha, &head);
-    let tests = tests_answered_in(&state_dir()?, &address, current);
+    let tests = answered(&state_dir()?, &address, &slot.path, &upstream, &head);
     let shown = shown(&address, &slot.path, &upstream).filter(|shown| stale_too || !shown.stale);
     if !review_again(shown.as_ref(), tests) {
         return Ok(None);
@@ -321,7 +327,8 @@ fn again(cwd: &Path, stale_too: bool) -> Result<Option<String>> {
         stop_rerunning(&state, &address, &slot.path);
         return Ok(None);
     }
-    want(&state, &address, &slot.path).map(|_| Some(format!("{address} goes back to the reviewer")))
+    let why = if shown.is_some_and(|shown| shown.stale) { "Your review read older code" } else { "Your tests passed where your review asked for runs" };
+    want(&state, &address, &slot.path).map(|_| Some(why.to_string()))
 }
 
 pub const RERUNS: usize = 2;
@@ -1964,6 +1971,43 @@ mod tests {
     }
 
     #[test]
+    fn a_verdict_that_asked_only_for_runs_on_the_commits_ending_parts_goes_back_once_they_pass_there() {
+        let dir = crate::sh::test_dir("review-runs-on-parts");
+        let state = crate::sh::test_dir("review-runs-on-parts-state");
+        let git = |args: &[&str]| {
+            let out = Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&dir).output().unwrap();
+            assert!(out.status.success(), "{args:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        git(&["checkout", "-q", "-b", "task"]);
+        fs::write(dir.join("a.rs"), "fn model() {}\n").unwrap();
+        git(&["add", "a.rs"]);
+        git(&["commit", "-q", "-m", "Add the model"]);
+        let model = git(&["rev-parse", "HEAD"]);
+        fs::write(dir.join("a.rs"), "fn model() {}\nfn view() {}\n").unwrap();
+        git(&["commit", "-q", "-am", "Add the view"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        fs::create_dir_all(super::dir(&state)).unwrap();
+        fs::write(verdict_file(&state, "billing@app"), format!("verdict: changes\nreviewed: {head}\n\n- commit {} ends a part with no test run recorded on its code.\n", &model[..7])).unwrap();
+        let given = 1_792_670_400;
+        fs::File::options().write(true).open(verdict_file(&state, "billing@app")).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(given)).unwrap();
+        let run = |at: u64, code: &str| crate::evidence::Run { command: "cargo test".to_string(), runner: "cargo test".to_string(), result: crate::evidence::Outcome::Passed, sha: code.to_string(), code: code.to_string(), at, ..Default::default() };
+        crate::evidence::save(&state, "billing@app", &run(given + 5, &base)).unwrap();
+        assert!(!answered(&state, "billing@app", &dir, "main", &head), "a pass on the default branch is on no commit under review");
+        crate::evidence::save(&state, "billing@app", &run(given + 6, &model)).unwrap();
+        assert!(answered(&state, "billing@app", &dir, "main", &head), "the run the review asked for, on the commit that ends a part, sends the task back although HEAD holds other code");
+        fs::write(dir.join("a.rs"), "fn model() {}\nfn view() { todo!() }\n").unwrap();
+        git(&["commit", "-q", "-am", "Fill the view"]);
+        let moved = git(&["rev-parse", "HEAD"]);
+        assert!(!answered(&state, "billing@app", &dir, "main", &moved), "a verdict on code that changed since goes the stale way");
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
     fn a_verdict_that_asked_for_tests_goes_back_to_the_reviewer_once_a_run_passes_on_the_code_it_read() {
         let state = crate::sh::test_dir("review-tests-answered");
         fs::create_dir_all(dir(&state)).unwrap();
@@ -1973,22 +2017,22 @@ mod tests {
         fs::File::options().write(true).open(verdict_file(&state, "billing@app")).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(given)).unwrap();
         let run = |at: u64, ok: bool, code: &str| crate::evidence::Run { command: "cargo test".to_string(), runner: "cargo test".to_string(), result: if ok { crate::evidence::Outcome::Passed } else { crate::evidence::Outcome::Failed }, why: String::new(), exit: Some(0), duration_ms: None, summary: String::new(), sha: code.to_string(), dirty: false, code: code.to_string(), at, background: String::new(), transcript: String::new(), ..Default::default() };
         let current = |sha: &str| sha == "abc";
-        assert!(!tests_answered_in(&state, "billing@app", current), "no run yet");
+        assert!(!tests_answered_in(&state, "billing@app", current, current), "no run yet");
         crate::evidence::save(&state, "billing@app", &run(given.saturating_sub(100), true, "abc")).unwrap();
-        assert!(!tests_answered_in(&state, "billing@app", current), "a run the reviewer already saw answers nothing");
+        assert!(!tests_answered_in(&state, "billing@app", current, current), "a run the reviewer already saw answers nothing");
         crate::evidence::save(&state, "billing@app", &run(given + 5, false, "abc")).unwrap();
-        assert!(!tests_answered_in(&state, "billing@app", current), "a failed run answers nothing");
+        assert!(!tests_answered_in(&state, "billing@app", current, current), "a failed run answers nothing");
         crate::evidence::save(&state, "billing@app", &crate::evidence::Run { result: crate::evidence::Outcome::Unknown, ..run(given + 5, true, "abc") }).unwrap();
-        assert!(!tests_answered_in(&state, "billing@app", current), "a run without a result answers nothing");
+        assert!(!tests_answered_in(&state, "billing@app", current, current), "a run without a result answers nothing");
         crate::evidence::save(&state, "billing@app", &run(given + 6, true, "other")).unwrap();
-        assert!(!tests_answered_in(&state, "billing@app", current), "a pass on other code is not on the reviewed code");
+        assert!(!tests_answered_in(&state, "billing@app", current, current), "a pass on other code is not on the reviewed code");
         crate::evidence::save(&state, "billing@app", &crate::evidence::Run { lint: true, ..run(given + 6, true, "abc") }).unwrap();
-        assert!(!tests_answered_in(&state, "billing@app", current), "a green lint is no test run");
+        assert!(!tests_answered_in(&state, "billing@app", current, current), "a green lint is no test run");
         crate::evidence::save(&state, "billing@app", &run(given + 7, true, "abc")).unwrap();
-        assert!(tests_answered_in(&state, "billing@app", current));
-        assert!(!tests_answered_in(&state, "billing@app", |_| false), "a verdict on older code goes the stale way");
+        assert!(tests_answered_in(&state, "billing@app", current, current));
+        assert!(!tests_answered_in(&state, "billing@app", |_| false, current), "a verdict on older code goes the stale way");
         fs::write(verdict_file(&state, "billing@app"), "verdict: changes\nreviewed: abc\n\n- src/billing.rs:41 — the refund is booked twice.\n").unwrap();
-        assert!(!tests_answered_in(&state, "billing@app", current), "a review that asked for no test waits for the code to change");
+        assert!(!tests_answered_in(&state, "billing@app", current, current), "a review that asked for no test waits for the code to change");
         assert!(asks_for_tests(asked) && !asks_for_tests("verdict: changes\nreviewed: abc\n\nThe tests look fine.\n"));
         let hook = include_str!("evidence.rs");
         let hook = &hook[hook.find("\npub fn hook(").unwrap()..];

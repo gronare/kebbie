@@ -386,7 +386,7 @@ pub fn card_goes_with(state: &str, card: bool, routine: bool) -> Result<()> {
 
 fn review_again(cwd: &Path) -> String {
     match crate::review::again_if_stale(cwd) {
-        Ok(Some(_)) => " Your review read older code, so the reviewer reads the branch again; the lead hears its verdict.".to_string(),
+        Ok(Some(why)) => format!(" {why}, so the reviewer reads the branch again; the lead hears its verdict."),
         Ok(None) => String::new(),
         Err(error) => format!(" The reviewer could not be started again: {error}."),
     }
