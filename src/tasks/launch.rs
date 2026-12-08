@@ -603,7 +603,7 @@ fn launch_new(repo: &Path, task: &str, slot: &Slot, address: &str, place: Launch
     }
     store_prompt(&prompt_file(&session_file(task, repo)?), prompt)?;
     let space = open_space(repo, slot, task, false)?;
-    let agent_pane = agent_pane(&space, &slot.path, task, space.root_pane_id.clone(), &codex_session(profile.agent).env)?;
+    let agent_pane = agent_pane(&space, &slot.path, task, space.root_pane_id.clone(), &pane_env(profile.agent, &slot.path)?)?;
     name_agent_tab(&agent_pane, task);
     let configured = configured_mode(repo)?;
     let configured = profile.permission_mode.clone().or(configured);
@@ -836,15 +836,34 @@ fn codex_session(agent: Agent) -> crate::agent::codex_setup::Session {
     crate::agent::codex_setup::session(&crate::agent::claude::home().unwrap_or_default(), &config)
 }
 
-// A Codex that reads the vault's keys from its environment starts in a tab whose shell has them, so they are never typed into a pane or put on a command line.
-fn agent_pane(space: &herdr::Space, cwd: &Path, task: &str, root: Option<String>, env: &[(String, String)]) -> Result<String> {
-    if env.is_empty() {
-        return match root {
-            Some(pane) => Ok(pane),
-            None => herdr::create_tab(&space.workspace_id, cwd, task),
-        };
+struct PaneEnv {
+    secret: Vec<(String, String)>,
+    plain: Vec<(String, String)>,
+}
+
+// A Claude Code that took its temp folder only from the settings' env can keep /tmp/claude-<uid>, which the sandbox denies, failing every shell call; its launch environment names the task's own.
+fn pane_env(agent: Agent, worktree: &Path) -> Result<PaneEnv> {
+    let mut plain = Vec::new();
+    if agent == Agent::Claude {
+        let tmp = task_tmp(worktree)?;
+        make_tmp(&tmp)?;
+        plain = crate::agent::claude::tmp_env(&tmp);
     }
-    let pane = herdr::create_tab_with_env(&space.workspace_id, cwd, task, env)?;
+    Ok(PaneEnv { secret: codex_session(agent).env, plain })
+}
+
+// Codex's vault keys go to its tab over herdr's socket, never on a command line; Claude's temp folder, no secret, on herdr's command line.
+fn agent_pane(space: &herdr::Space, cwd: &Path, task: &str, root: Option<String>, env: &PaneEnv) -> Result<String> {
+    let pane = match (&env.secret[..], &env.plain[..]) {
+        ([], []) => {
+            return match root {
+                Some(pane) => Ok(pane),
+                None => herdr::create_tab(&space.workspace_id, cwd, task),
+            };
+        }
+        ([], plain) => herdr::create_tab_with_plain_env(&space.workspace_id, cwd, task, plain)?,
+        (secret, plain) => herdr::create_tab_with_env(&space.workspace_id, cwd, task, &[secret, plain].concat())?,
+    };
     if let Some(root) = root {
         let _ = herdr::close_pane(&root);
     }
@@ -893,7 +912,7 @@ fn restart(place: &Launch, slot: &Slot, focus: bool, given: Option<&str>) -> Res
     }
     let space = open_space(place.repo, slot, task, false)?;
     let root = space.root_pane_id.clone().filter(|_| open.is_none());
-    let pane = agent_pane(&space, &slot.path, task, root, &codex_session(place.profile.agent).env)?;
+    let pane = agent_pane(&space, &slot.path, task, root, &pane_env(place.profile.agent, &slot.path)?)?;
     name_agent_tab(&pane, task);
     let Record { session: recorded, mode, .. } = recorded_session(task, place.repo);
     let agent = place.profile.agent;
@@ -1727,5 +1746,23 @@ mod tests {
         let mut kube = task.clone();
         kube.sandbox.kubeconfig = Some("~/.kube/kebbie-ops.yaml".to_string());
         assert_eq!(sandbox_said(true, &kube).unwrap(), "kubectl and helm run outside the sandbox in this task with ~/.kube/kebbie-ops.yaml alone: what it may do in the cluster is what that login's RBAC allows");
+    }
+
+    #[test]
+    fn a_claude_task_starts_with_its_own_temp_folder_in_its_launch_environment_and_not_only_in_its_settings() {
+        let dir = repo();
+        let tmp = task_tmp(&dir).unwrap();
+        let env = pane_env(Agent::Claude, &dir).unwrap().plain;
+        for name in crate::agent::claude::TMP_VARS {
+            assert!(env.contains(&(name.to_string(), tmp.to_string_lossy().to_string())), "{name} in {env:?}: a Claude Code that keeps its default /tmp/claude-<uid> fails every shell call under the sandbox's deny");
+        }
+        assert!(tmp.is_dir(), "the shell starts in a temp folder that exists");
+        assert!(pane_env(Agent::Codex, &dir).unwrap().plain.iter().all(|(name, _)| !crate::agent::claude::TMP_VARS.contains(&name.as_str())), "Codex takes its temp folder from its own env override");
+        let source = include_str!("launch.rs");
+        let source = &source[..source.find("#[cfg(test)]").unwrap()];
+        assert_eq!(source.matches("agent_pane(&space, &slot.path, task, ").count(), 2);
+        assert_eq!(source.matches("&pane_env(").count(), 2, "a start and a restart both launch with the temp folder");
+        let _ = std::fs::remove_dir_all(tmp);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

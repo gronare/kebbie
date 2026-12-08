@@ -306,8 +306,8 @@ pub(crate) fn settings(kebbie: &str, address: &str, dirs: Option<&TaskDirs>, san
         env[name] = json!(value);
     }
     if let Some(dirs) = dirs {
-        for name in TMP_VARS {
-            env[name] = json!(dirs.tmp.to_string_lossy());
+        for (name, value) in tmp_env(&dirs.tmp) {
+            env[name] = json!(value);
         }
     }
     let mut deny = vec!["Bash(git push:*)".to_string()];
@@ -339,6 +339,11 @@ pub(crate) fn with_build_guard(settings: &str, kebbie: &str) -> String {
 }
 
 pub(crate) const TMP_VARS: [&str; 4] = ["TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR"];
+
+// The task's temp folder as Claude Code reads it, set both in its launch environment and in its settings' env.
+pub(crate) fn tmp_env(tmp: &Path) -> Vec<(String, String)> {
+    TMP_VARS.iter().map(|name| (name.to_string(), tmp.to_string_lossy().to_string())).collect()
+}
 
 // A profile's rules go after kebbie's own, so kebbie's deny rules, hooks and env stay whatever the profile says; a profile that runs ssh keeps the user's ssh agent, and one with a kubeconfig points kubectl and helm at it while Claude's file tools stay out of it.
 pub(crate) fn with_profile(settings: &str, profile: &Profile) -> String {
@@ -821,6 +826,13 @@ mod tests {
         }
         let uid = unsafe { libc::getuid() };
         assert!(denied.contains(&format!("/private/tmp/claude-{uid}")) && denied.contains(&format!("/tmp/claude-{uid}")), "other Claude sessions' temp folders stay out of reach");
+        for name in TMP_VARS {
+            assert_eq!(written["env"][name], json!("/tmp/kebbie-501/wt1.app-a1b2c3"), "the deny on Claude Code's default temp folder holds only with the session moved off it: {name}");
+        }
+        let unmoved: Vec<String> = strings(&crate::sandbox::block("/k", &Policy::default(), None, false)["filesystem"]["denyWrite"]);
+        assert!(!unmoved.iter().any(|path| path.contains("/claude-")), "a session whose temp folder is not moved keeps its default one writable: {unmoved:?}");
+        let rules = crate::sandbox::Protected::here().deny_rules("/k", None);
+        assert!(!rules.iter().any(|rule| rule.contains(&format!("/claude-{uid}"))), "{rules:?}");
         for secret in ["~/.ssh", "~/.config/gh", "~/.git-credentials", "~/.netrc"] {
             assert!(strings(&sandbox["filesystem"]["denyRead"]).contains(&secret.to_string()), "{secret}");
         }

@@ -82,6 +82,14 @@ pub fn create_tab(workspace_id: &str, cwd: &Path, label: &str) -> Result<String>
     text(&result["root_pane"]["pane_id"]).ok_or_else(|| "herdr tab create returned no pane".to_string())
 }
 
+pub fn create_tab_with_plain_env(workspace_id: &str, cwd: &Path, label: &str, env: &[(String, String)]) -> Result<String> {
+    let cwd = cwd.to_string_lossy();
+    let mut args: Vec<String> = ["tab", "create", "--workspace", workspace_id, "--cwd", &cwd, "--label", label, "--no-focus"].map(str::to_string).to_vec();
+    args.extend(env.iter().flat_map(|(name, value)| ["--env".to_string(), format!("{name}={value}")]));
+    let result = call(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
+    text(&result["root_pane"]["pane_id"]).ok_or_else(|| "herdr tab create returned no pane".to_string())
+}
+
 pub fn run_in_pane(pane_id: &str, command: &str) -> Result<()> {
     call(&["pane", "run", pane_id, command]).map(|_| ())
 }

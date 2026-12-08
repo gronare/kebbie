@@ -119,6 +119,7 @@ fn git_pointers(dirs: &TaskDirs) -> [PathBuf; 4] {
     [dirs.worktree.join(".git"), git_dir.join("commondir"), git_dir.join("gitdir"), git_dir.join("config.worktree")]
 }
 
+// Claude Code's default temp folder: other sessions' only once this session's own is moved, else the deny refuses its own cwd file and every shell call fails.
 fn other_sessions_temp() -> [String; 2] {
     // SAFETY: getuid cannot fail.
     let uid = unsafe { libc::getuid() };
@@ -131,8 +132,9 @@ pub fn block(kebbie: &str, policy: &Policy, dirs: Option<&TaskDirs>, mac: bool) 
         network["allowLocalBinding"] = json!(true);
     }
     let mut writes = policy.writes();
-    let mut denied: Vec<String> = other_sessions_temp().to_vec();
+    let mut denied: Vec<String> = Vec::new();
     if let Some(dirs) = dirs {
+        denied.extend(other_sessions_temp());
         writes.extend([dirs.tmp.display().to_string(), dirs.plan_dir().display().to_string()]);
         denied.extend(git_pointers(dirs).iter().chain([&dirs.git_dir().join("kebbie-hooks")]).map(|path| path.display().to_string()));
         denied.extend(sibling_git_dirs(dirs).iter().map(|dir| dir.display().to_string()));
@@ -223,7 +225,9 @@ impl Protected {
             paths.push(tree(install));
         }
         paths.extend(self.path.iter().filter(|dir| outside(dir) && dir.parent().is_some()).map(|dir| tree(dir)));
-        paths.extend(other_sessions_temp().iter().map(|dir| tree(Path::new(dir))));
+        if dirs.is_some() {
+            paths.extend(other_sessions_temp().iter().map(|dir| tree(Path::new(dir))));
+        }
         for dirs in dirs.map(TaskDirs::all).unwrap_or_default() {
             let common = dirs.common_dir();
             paths.extend(WORKTREE_LOADED.iter().map(|path| {

@@ -1831,6 +1831,7 @@ fn a_start_in_a_free_worktree_waits_for_the_space_the_last_task_left_there_befor
     fs::write(lab.root.join("list-after.json"), &listed).unwrap();
     fs::write(answers.join("workspace-list.json"), listed.replacen(r#""workspaces":["#, &format!(r#""workspaces":[{left}"#), 1)).unwrap();
     fs::write(answers.join("worktree-open.json"), r#"{"result":{"workspace":{"workspace_id":"w_search"},"root_pane":{"pane_id":"p_search"}}}"#).unwrap();
+    fs::write(answers.join("tab-create.json"), r#"{"result":{"root_pane":{"pane_id":"p_search_agent"}}}"#).unwrap();
     fs::write(answers.join("pane-process-info.json"), r#"{"result":{"process_info":{"shell_pid":1,"foreground_processes":[]}}}"#).unwrap();
     fs::write(answers.join("agent-start.json"), r#"{"result":{}}"#).unwrap();
     tab_named(&lab, "1");
@@ -1866,6 +1867,7 @@ fn a_due_routine_starts_as_a_task_in_the_keeper_round_reports_its_findings_and_c
     )).unwrap();
     let answers = lab.root.join("answers");
     fs::write(answers.join("worktree-open.json"), r#"{"result":{"workspace":{"workspace_id":"w_routine"},"root_pane":{"pane_id":"p_routine"}}}"#).unwrap();
+    fs::write(answers.join("tab-create.json"), r#"{"result":{"root_pane":{"pane_id":"p_routine_agent"}}}"#).unwrap();
     fs::write(answers.join("pane-process-info.json"), r#"{"result":{"process_info":{"shell_pid":1,"foreground_processes":[]}}}"#).unwrap();
     fs::write(answers.join("agent-start.json"), r#"{"result":{}}"#).unwrap();
     tab_named(&lab, "1");
@@ -1885,6 +1887,11 @@ fn a_due_routine_starts_as_a_task_in_the_keeper_round_reports_its_findings_and_c
     let opened = calls.iter().find(|call| call[..2] == ["worktree", "open"]).expect("the run opens a Space through the start path");
     assert!(opened.contains(&task) && opened.contains(&"--no-focus".to_string()), "{opened:?}");
     assert!(!calls.iter().any(|call| call[..2] == ["workspace", "focus"]), "a run never steals focus");
+    let tab = calls.iter().find(|call| call[..2] == ["tab", "create"]).expect("Claude starts in a tab whose shell has the task's temp folder");
+    for name in ["TMPDIR", "CLAUDE_CODE_TMPDIR"] {
+        assert!(tab.iter().any(|arg| arg.starts_with(&format!("{name}=")) && arg.contains("/kebbie-")), "{name} in {tab:?}: a Claude Code left on /tmp/claude-<uid> fails every shell call in the sandbox");
+    }
+    assert!(calls.iter().any(|call| call[..2] == ["agent", "start"] && call.contains(&"p_routine_agent".to_string())), "Claude runs in that tab: {calls:?}");
     assert!(calls.contains(&vec!["tab".to_string(), "rename".to_string(), "w_lead:t1".to_string(), task.clone()]), "the task's tab carries the task's name: {calls:?}");
     let pasted = calls.iter().position(|call| call[..2] == ["pane", "send-text"] && call[3].starts_with("\u{1b}[200~") && call[3].contains("This is the routine \"Cluster health\" (cluster-health)") && call[3].contains("routine ok")).expect("the start prompt goes in as one bracketed paste");
     assert!(calls[pasted..].iter().any(|call| call[..2] == ["pane", "send-keys"] && call[3] == "enter"), "Enter follows the paste on its own: {calls:?}");

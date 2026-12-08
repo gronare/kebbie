@@ -101,7 +101,7 @@ Should the hook not run, the task's `Edit(...)` deny rules still hold those file
 - `~/.claude.json` and what `~/.claude` runs,
 - the shell's startup files, git's and ssh's config, `~/Library/LaunchAgents`, and every folder on your `PATH`,
 - the main checkout's `.claude` and `.mcp.json`, the repo's git config, hooks and the worktree's links into them,
-- other Claude sessions' temp folders.
+- other Claude sessions' temp folders, Claude Code's default `/tmp/claude-<uid>`, which the task's own session leaves for its temp folder: kebbie starts it with that folder in its environment and its settings both.
 
 With `task.sandbox = false` a task's shell can write all of these anyway, so kebbie adds neither the hook nor these rules, and a task's plan file stays in kebbie's state.
 

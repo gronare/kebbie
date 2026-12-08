@@ -74,6 +74,12 @@ For every command a Codex task runs:
 | `TMPDIR` | The task's temp folder, `/tmp/kebbie-<uid>/<worktree>-<hash>`, short enough for the Unix sockets tools such as headless Chrome make in it |
 | `KUBECONFIG` | The profile's [`sandbox.kubeconfig`](configuration.md#profiles), when it names one. A Claude task gets it in its settings' `env` too. |
 
+For a Claude task, in the shell kebbie starts Claude Code in and in its settings' `env` both:
+
+| Variable | Value |
+| --- | --- |
+| `TMPDIR`, `TMP`, `TEMP`, `CLAUDE_CODE_TMPDIR` | The task's temp folder, `/tmp/kebbie-<uid>/<worktree>-<hash>`, where Claude Code keeps its own files, the shell's working-directory file among them, in place of its default `/tmp/claude-<uid>`, which a sandboxed task cannot write |
+
 For a Claude task's build, run through the [build guard](configuration.md#builds):
 
 | Variable | Value |

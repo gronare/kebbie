@@ -19,6 +19,7 @@ argv() { kind=$1; shift; while [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done;
 case "$1 $2" in
   'worktree open') label=$(flag --label "$@"); printf '{"workspace_id":"w_%s","label":"%s","focused":false,"worktree":{"repo_root":"%s","checkout_path":"%s"}}' "$label" "$label" "$(flag --cwd "$@")" "$(flag --path "$@")" > "$d/workspaces/$label.json"; printf '{"result":{"workspace":{"workspace_id":"w_%s"},"root_pane":{"pane_id":"p_%s"}}}\n' "$label" "$label"; exit 0;;
   'workspace list') list workspaces; exit 0;;
+  'tab create') w=$(flag --workspace "$@"); printf '{"result":{"root_pane":{"pane_id":"p_%s"}}}\n' "${w#w_}"; exit 0;;
   'agent list') list agents; exit 0;;
   'workspace close') rm -f "$d/workspaces/${3#w_}.json" "$d/agents/${3#w_}.json" "$d/running-p_${3#w_}"; echo '{"result":{}}'; exit 0;;
   'pane process-info') p=$4; if [ -f "$d/running-$p" ]; then printf '{"result":{"process_info":{"foreground_process_group_id":%s,"shell_pid":1,"foreground_processes":[{"argv0":"agent","argv":%s,"cwd":"%s","pid":%s}]}}}\n' "$(cat "$d/pid")" "$(cat "$d/argv-$p")" "$(cat "$d/cwd-$p" 2>/dev/null)" "$(cat "$d/pid")"; else printf '{"result":{"process_info":{"foreground_process_group_id":1,"shell_pid":1,"foreground_processes":[]}}}\n'; fi; exit 0;;
