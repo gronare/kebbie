@@ -1,6 +1,6 @@
 # Work in subtasks
 
-Have a task list its work as titled subtasks, each a slice of the work in one or more small commits, and push the accepted ones from the top of the branch while the task builds on.
+Have a task list its work as titled subtasks, each a part of the work in the whole commits it needs, and push the accepted ones from the top of the branch while the task builds on.
 
 Tasks work in subtasks by default. Turned off, a task commits its own way and you push it as a whole or in part (see [Push part of a task](push-part-of-a-task.md)).
 
@@ -14,7 +14,7 @@ Tasks work in subtasks by default. Turned off, a task commits its own way and yo
 
    Each subtask gets a short id from its title: `add-refunds`, `refund-invoice`, `document-refunds`.
 
-2. It commits each subtask in small commits, each deployable on its own. Its commits go to the first subtask not done; when a subtask's work is finished, it marks it ready:
+2. It commits each subtask as the whole changes it holds, one commit or several, each deployable on its own; when the plan turns out finer than the change, it lists the subtasks again rather than cut the change to match. Its commits go to the first subtask not done; when a subtask's work is finished, it marks it ready:
 
    ```bash
    kebbie subtasks done add-refunds

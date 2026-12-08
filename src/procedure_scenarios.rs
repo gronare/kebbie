@@ -224,15 +224,32 @@ fn a_task_builds_and_tests_in_sweeps_with_one_verifying_run_per_part() {
 }
 
 #[test]
-fn a_task_cuts_its_work_into_increments_that_each_go_out_alone_and_checks_its_branch_before_ready() {
+fn a_task_cuts_its_work_into_whole_changes_that_each_go_out_alone_and_checks_its_branch_before_ready() {
     let rules = file("skills/work-rules/SKILL.md");
-    says(&rules, &["5. **Green alone.**", "6. **Safe to deploy alone.**", "7. **Easy first, risky last.**", "8. **Written for its own commit.**", "[CUT.md](CUT.md)", "by the task itself before it reports ready", "rules 1, 2 and 5 to 8"], "a task finished as commits that only worked together");
+    says(&rules, &["5. **Green alone.**", "6. **Safe to deploy alone.**", "7. **Easy first, risky last.**", "8. **Written for its own commit.**", "9. **Stands on its own.**", "[CUT.md](CUT.md)", "by the task itself before it reports ready", "rules 1, 2 and 5 to 9"], "a task finished as commits that only worked together");
     says(&rules, &["With subtasks off, the commits alone carry the cut"], "a repo with task.steps off");
     let cut = file("skills/work-rules/CUT.md");
-    says(section(&cut, "## Plan the cut"), &["Done when", "a data migration, a merge of identities, a deletion", "expand, migrate and contract", "With subtasks on", "with them off"], "the cut is planned before the first line of code");
-    says(section(&cut, "## Check the branch"), &["(rule 5)", "(rule 2)", "(rules 1 and 8)", "(rule 6)", "(rule 7)", "Done when each commit has a verdict on each question", "kebbie order move"], "the branch is judged commit by commit");
-    says(section(&cut, "## Worked example: anonymous tracking"), &["six increments", "1. **Move the tracking code**", "6. **Record anonymous page views**", "What a re-cut like this costs"], "the example shows a re-cut");
+    says(section(&cut, "## Plan the cut"), &["Done when", "a data migration, a merge of identities, a deletion", "expand, migrate and contract", "With subtasks on", "With them off"], "the cut is planned before the first line of code");
+    says(section(&cut, "## Check the branch"), &["(rule 5)", "(rule 2)", "(rules 1 and 8)", "(rule 6)", "(rule 7)", "(rule 9)", "Done when each commit has a verdict on each question and the branch a verdict on its shape", "kebbie order move"], "the branch is judged commit by commit and as a whole");
+    says(section(&cut, "## Worked example: anonymous tracking"), &["five commits", "1. **Move the tracking code**", "5. **Record anonymous page views**", "What a re-cut like this costs"], "the example shows a re-cut");
     says(section(&cut, "## Sources"), &["KentBeck/status/250733358307500032", "preparatory-refactoring-example", "ParallelChange", "DarkLaunching", "feature-toggles"], "the method is grounded");
+}
+
+#[test]
+fn a_task_cuts_its_history_for_the_reader_and_never_one_commit_per_planned_step() {
+    let situation = "a task wrote 13 commits for 4 Markdown files, one per planned subtask, and the rules check passed each commit alone";
+    let rules = file("skills/work-rules/SKILL.md");
+    says(&rules, &["Cut it for that **reader**", "The cut is a judgment, never a count", "2. **One whole change per commit.**", "touches a file again for the same purpose", "Subtasks are for planning; commits follow the change", "the plan's grain is never the history's", "list the subtasks again to match", "Size is not the measure", "earns its place when it stands on its own", "the branch's **shape**", "the commits to fold and the commit they fold into", "A split is asked only of a commit that carries two unrelated changes"], situation);
+    let cut = file("skills/work-rules/CUT.md");
+    says(section(&cut, "## Plan the cut"), &["never a step of building one", "a line is never cut to match a subtask"], situation);
+    says(section(&cut, "## Check the branch"), &["read the branch as a whole", "several commits fragment one change", "a later commit moves, renames, fixes or undoes", "touched again and again for one purpose", "out of proportion to the change"], situation);
+    says(section(&cut, "## What a whole change looks like"), &["one commit per guide", "A fix and its test: one commit."], situation);
+    says(&steps_section(true, "/bin/kebbie"), &["Subtasks are for planning and commits follow the change", "never cut a coherent change to match the list", "list the subtasks again to match"], situation);
+    for text in [&rules, &cut, &steps_section(true, "/bin/kebbie")] {
+        for procedure in ["small increments", "one or more small commits", "Each commit is an **increment**", "One logical change per commit", "Done when each commit has a verdict on each question."] {
+            assert!(!text.contains(procedure), "{situation}: the text reads as a procedure again: {procedure:?}");
+        }
+    }
 }
 
 #[test]

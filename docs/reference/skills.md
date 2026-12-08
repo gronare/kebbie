@@ -29,8 +29,8 @@ The skills the Claude Code plugin `kebbie@kebbie` ships, and the hooks kebbie gi
 
 `kebbie:work-rules`:
 
-- Its rules: the work cut into small commits, each green and safe to deploy on its own and written so it reads alone, preparatory commits (a move, a rename, an interface) first, the change itself after them and a risky step (a data migration, a merge of identities, a deletion) last and alone; with subtasks on, those commits grouped into subtasks in the order they go out; a subject and a body that says why, one logical change per commit, staging by explicit file list, the push left to you.
-- Its page `CUT.md` holds a checklist for planning the cut before any code, one for judging a finished branch commit by commit, the techniques that keep a commit safe (preparatory refactoring, parallel change, dark launches and flags) and a worked example.
+- Its rules: history cut for its reader, as a judgment rather than a count: each commit one whole change (its code, test and docs) that stands on its own, green and safe to deploy alone; a preparatory commit (a move, a rename, an extraction) first only where it is worth reading apart, the change itself after it and a risky step (a data migration, a merge of identities, a deletion) last and alone; with subtasks on, subtasks plan the parts you accept and the commits follow the change; a subject and a body that says why, staging by explicit file list, the push left to you.
+- Its page `CUT.md` holds a checklist for planning the cut before any code, one for judging a finished branch commit by commit and as a whole (commits that fragment one change, a later commit reworking an earlier one, one file touched again for one purpose), the techniques that keep a commit safe (preparatory refactoring, parallel change, dark launches and flags) and a worked example.
 - The task checks its own branch by it before it reports ready.
 - The reviewer runs it in the rules check on a ready report and in `kebbie review`. The lead runs it when that check gives no verdict.
 

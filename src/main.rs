@@ -217,7 +217,7 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
                                   with ready, --verify-after-push names what you check once the change is out: kebbie
                                   asks you once the push, CI and its rollout are green, and Verified closes the task
   kebbie subtasks \"<subtask>\" …   run by a task's agent in its worktree, with task.steps on: its work as
-                                  titled subtasks, each one or more small commits, reviewed and accepted on its own; a
+                                  titled subtasks, each holding the whole commits its part needs, reviewed and accepted on its own; a
                                   list again keeps each subtask's commits under the same title. kebbie subtasks add
                                   \"<subtask>\" --because \"<why>\" [--prepares <id>] adds one to the plan, kebbie
                                   subtasks on <id> sends the next commits to it, kebbie subtasks move <commit> <id>
