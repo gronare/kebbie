@@ -593,3 +593,15 @@ fn a_fold_at_the_tip_stays_in_the_subtask_of_the_commit_it_went_into_though_it_l
     assert_eq!((held(&kept), held(&renamed)), (vec!["model".to_string()], vec!["model".to_string()]), "the folded commit's tree names no subtask of its own");
 }
 
+#[test]
+fn a_tasks_claude_that_herdr_resumed_without_its_role_is_refused_its_subtasks_with_the_way_back() {
+    let restored = crate::permit::processes("  1     0 /sbin/launchd\n 40     1 /usr/bin/herdr server\n 50    40 /home/ada/.local/bin/claude --resume 1b2c3d4e\n 60    50 /bin/bash -c kebbie subtasks One Two\n 70    60 /bin/kebbie subtasks One Two\n");
+    let caller = crate::permit::caller_in(&restored, 70);
+    assert_eq!(caller, Caller::Agent, "a Claude without the task's settings never gets the task's rights");
+    assert!(crate::permit::plain_claude_in(&restored, 70));
+    let refused = writes_to(&caller, "billing@app", "writes its own subtasks and stages").unwrap_err();
+    let told = crate::permit::with_role_hint(refused.clone(), || false, || true);
+    assert!(told.starts_with(&refused) && told.contains("kebbie restart, run outside this pane, restarts you with your role in this same conversation"), "{told}");
+    assert!(!told.contains("press L"), "a task is not told the lead's way back: {told}");
+    assert!(include_str!("../main.rs").contains("permit::with_role_hint(error, permit::lead_without_role, permit::task_without_role)"), "every refusal kebbie prints gets the hint");
+}

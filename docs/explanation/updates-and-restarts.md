@@ -96,7 +96,7 @@ A running Claude session keeps the code it started with. kebbie calls it stale w
 - a plugin was updated after it started,
 - your MCP server config changed after it started,
 - `kebbie update` ran after it started, or
-- it is a task's Claude running without the role and settings kebbie gives a task, or its role file is gone. Such a session has none of kebbie's hooks and never reports, so the board would keep it under Needs you, or
+- it is a task's Claude running without the role and settings kebbie gives a task, or its role file is gone. Such a session has none of kebbie's hooks and never reports, so the board would keep it under Needs you. kebbie takes it for an agent and refuses it the task's own commands, such as `kebbie subtasks`, and the refusal tells it that `kebbie restart` run outside its pane gives it its role back, or
 - it is the lead's Claude running without the lead's role and settings. kebbie then takes it for an agent and refuses it the lead's commands, such as `kebbie approve` and `kebbie issue add`.
 
 A Codex task keeps the role and hooks it started with too. It is stale when:

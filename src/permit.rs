@@ -441,14 +441,30 @@ pub fn plain_claude_in(processes: &[(u32, u32, String)], pid: u32) -> bool {
     false
 }
 
-pub fn lead_without_role() -> bool {
-    crate::peers::in_lead_space() && crate::sh::run(PS, &["-A", "-o", "pid=,ppid=,args="], None).is_ok_and(|table| plain_claude_in(&processes(&table), std::process::id()))
+pub const TASK_WITHOUT_ROLE: &str = "kebbie takes this for an agent because this task's Claude runs without kebbie's task role and settings, as after herdr resumed it on its own, so it is refused the task's own commands such as kebbie subtasks: tell the user so, and that kebbie restart, run outside this pane, restarts you with your role in this same conversation or says why it cannot; with restart.auto on, kebbie also does it once you are idle and out of focus. Retry the command after the restart";
+
+fn under_plain_claude() -> bool {
+    crate::sh::run(PS, &["-A", "-o", "pid=,ppid=,args="], None).is_ok_and(|table| plain_claude_in(&processes(&table), std::process::id()))
 }
 
-// An agent's refusal in the lead Space under a plain Claude says how the lead gets its settings back.
-pub fn with_lead_hint(error: String, lead_without_role: impl FnOnce() -> bool) -> String {
-    if error.contains(&describe(&Caller::Agent)) && lead_without_role() {
+pub fn lead_without_role() -> bool {
+    crate::peers::in_lead_space() && under_plain_claude()
+}
+
+pub fn task_without_role() -> bool {
+    std::env::current_dir().is_ok_and(|cwd| crate::tasks::task_at(&cwd).is_some()) && under_plain_claude()
+}
+
+// An agent's refusal under a plain Claude, in the lead Space or in a task's worktree, says how that session gets its role back.
+pub fn with_role_hint(error: String, lead_without_role: impl FnOnce() -> bool, task_without_role: impl FnOnce() -> bool) -> String {
+    if !error.contains(&describe(&Caller::Agent)) {
+        return error;
+    }
+    if lead_without_role() {
         return format!("{error}\n{LEAD_WITHOUT_ROLE}");
+    }
+    if task_without_role() {
+        return format!("{error}\n{TASK_WITHOUT_ROLE}");
     }
     error
 }
@@ -742,10 +758,10 @@ mod tests {
         assert!(!plain_claude_in(&nested, 70), "an agent the lead started is not the lead");
         assert!(!plain_claude_in(&table("/bin/zsh -l"), 70), "no Claude above, nothing to restore");
         let refused = user_only_as(&caller_in(&restored, 70), "issue add").unwrap_err();
-        let told = with_lead_hint(refused.clone(), || true);
+        let told = with_role_hint(refused.clone(), || true, || panic!("the lead's hint comes first"));
         assert!(told.starts_with(&refused) && told.contains("press L on the board and choose Resume this conversation"), "{told}");
-        assert_eq!(with_lead_hint(refused.clone(), || false), refused, "outside the lead Space an agent's refusal stays as it was");
-        assert_eq!(with_lead_hint("approve is the lead's check; the task billing@app cannot".to_string(), || panic!("only an agent's refusal looks")), "approve is the lead's check; the task billing@app cannot");
+        assert_eq!(with_role_hint(refused.clone(), || false, || false), refused, "outside the lead Space and any task's worktree an agent's refusal stays as it was");
+        assert_eq!(with_role_hint("approve is the lead's check; the task billing@app cannot".to_string(), || panic!("only an agent's refusal looks"), || panic!("only an agent's refusal looks")), "approve is the lead's check; the task billing@app cannot");
     }
 
     #[test]
