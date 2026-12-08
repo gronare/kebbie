@@ -177,6 +177,18 @@ fn rebased_cleanly(worktree: &Path, upstream: &str, ran: &str, head: &str) -> bo
     tested.iter().all(|left| landed.contains(left))
 }
 
+// The files whose presence anywhere in the tree says a test runner can run there, the built-in test commands' among them.
+const RUNNER_FILES: [&str; 16] = ["Cargo.toml", "package.json", "pyproject.toml", "setup.py", "setup.cfg", "pytest.ini", "tox.ini", "go.mod", "Gemfile", "mix.exs", "composer.json", "pom.xml", "build.gradle", "build.gradle.kts", "Makefile", "justfile"];
+
+// Whether a test run can be made in this task at all: the repo names a test command, the task recorded a test run, or HEAD holds a test runner's file; a repo of skills or notes holds none, so its review findings owe no run that cannot happen. What kebbie cannot read counts as runnable, so the gate stays shut.
+pub fn can_test(settings: &Settings, tests: &[Run], worktree: &Path) -> bool {
+    if !settings.test_commands.value.is_empty() || settings.tests_full_command.value.is_some() || !tests.is_empty() {
+        return true;
+    }
+    let Ok(files) = git(worktree, &["ls-tree", "-r", "--name-only", "HEAD"]) else { return true };
+    files.lines().any(|file| RUNNER_FILES.contains(&file.rsplit('/').next().unwrap_or(file)))
+}
+
 // The test command a task is pointed to when any green test run will do: the one it ran last, else the repo's first named one.
 fn suggested(settings: &Settings, tests: &[Run]) -> String {
     tests.last().map(|run| run.runner.clone()).or_else(|| settings.test_commands.value.first().cloned()).unwrap_or_default()
@@ -200,7 +212,7 @@ fn owed_in(state: &Path, worktree: &Path, address: &str, findings: bool, excused
     };
     let (tests, lints) = (crate::evidence::runs_in(state, address), crate::evidence::lint_runs_in(state, address));
     let mut required = required(&settings);
-    if findings && !required.iter().any(|required| required.kind == Kind::Full) {
+    if findings && !required.iter().any(|required| required.kind == Kind::Full) && can_test(&settings, &tests, worktree) {
         required.push(Required { kind: Kind::Tests(After::Findings), command: suggested(&settings, &tests) });
     }
     if required.is_empty() {
@@ -382,6 +394,7 @@ mod tests {
         let (dir, origin, slot, _) = crate::tasks::test_support::task_with_a_commit("billing");
         let state = crate::lead::state_dir().unwrap();
         let address = crate::peers::address("billing", &crate::repo::name_of(&dir));
+        crate::tasks::test_support::commit(&slot.path, "Cargo.toml", "[package]\n");
         let head = || git(&slot.path, &["rev-parse", "HEAD"]).unwrap();
         let verdict = crate::review::verdict_file(&state, &address);
         std::fs::create_dir_all(verdict.parent().unwrap()).unwrap();
@@ -409,6 +422,22 @@ mod tests {
         assert!(owed(&slot.path, &address, Some(&older)).unwrap().gap.is_some(), "a red run on older code excuses nothing on HEAD");
         let _ = std::fs::remove_file(verdict);
         let _ = std::fs::remove_file(crate::evidence::file(&state, &address));
+        crate::tasks::test_support::cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn after_findings_a_task_in_a_repo_that_can_run_no_test_owes_no_run() {
+        let (dir, origin, slot, _) = crate::tasks::test_support::task_with_a_commit("skills");
+        let state = crate::lead::state_dir().unwrap();
+        let address = crate::peers::address("skills", &crate::repo::name_of(&dir));
+        let head = crate::tasks::test_support::commit(&slot.path, "SKILL.md", "reword the skill");
+        let verdict = crate::review::verdict_file(&state, &address);
+        std::fs::create_dir_all(verdict.parent().unwrap()).unwrap();
+        std::fs::write(&verdict, format!("verdict: changes\nreviewed: {head}\n\n- SKILL.md:1 the heading names the wrong step\n")).unwrap();
+        assert!(owed(&slot.path, &address, None).unwrap().gap.is_none(), "no test command, no runner's file and no run: the findings owe no run that cannot happen");
+        crate::tasks::test_support::commit(&slot.path, "Makefile", "test:\n\ttrue\n");
+        assert!(owed(&slot.path, &address, None).unwrap().gap.is_some_and(|gap| gap.owed.iter().any(|owed| owed.required.kind == Kind::Tests(After::Findings))), "a runner's file in the tree can run tests, so the findings owe one");
+        let _ = std::fs::remove_file(verdict);
         crate::tasks::test_support::cleanup(dir, origin, &slot);
     }
 

@@ -1275,6 +1275,8 @@ pub struct Reviewed {
     pub group: Option<String>,
 }
 
+pub const NO_TESTS: &str = "This repo can run no test: it names no test command, holds no test runner's file such as Cargo.toml or package.json, and kebbie recorded no test run in this task. So no run is owed here: ask for none, and in the Tests step judge only whether the change needs a test the repo lacks.";
+
 // A run counts for the review when it ran on the reviewed commit's tree, so a reworded commit keeps it; uncommitted work since does not make it stale, as the reviewer reads commits.
 pub fn brief_for(state: &Path, address: &str, worktree: &Path, sha: &str, commits: &[Reviewed]) -> String {
     let seen = seen_in(state, address);
@@ -1282,6 +1284,9 @@ pub fn brief_for(state: &Path, address: &str, worktree: &Path, sha: &str, commit
     settle(state, address, &listed, crate::messages::now());
     let unrecorded: Vec<String> = seen.unrecorded.iter().filter(|command| recognise(command, &listed).is_none()).cloned().collect();
     let runs = runs_in(state, address);
+    if unrecorded.is_empty() && crate::commit_tests::results(state, address).is_empty() && crate::config::resolve(Some(worktree)).is_ok_and(|loaded| !crate::required_runs::can_test(&loaded.settings, &runs, worktree)) {
+        return NO_TESTS.to_string();
+    }
     let reviewed = tree_of(worktree, sha);
     let current = |code: &str| code == sha || (reviewed.is_some() && tree_of(worktree, code) == reviewed);
     let trees = trees_of(worktree, commits.iter().map(|commit| commit.sha.as_str()));
@@ -2158,6 +2163,28 @@ test result: ok. 3 passed; 0 failed; 0 ignored
         assert!(text.contains("No test run kebbie recorded ran on the code under review"), "the last commit's code is not covered: {text}");
         assert!(text.contains(&format!("○ cargo test · 2 passed · covers commit {} under review, not the last", &reworded[..7])), "the run still covers the commit it ran on: {text}");
         assert!(text.contains(&format!("- {} more · ends a part: no run on its code", &head[..7])), "{text}");
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn the_reviewers_brief_asks_for_no_run_in_a_repo_that_can_run_no_test() {
+        let dir = repo();
+        let state = crate::sh::test_dir("evidence-no-tests");
+        fs::write(dir.join("SKILL.md"), "# a skill\n").unwrap();
+        commit_all(&dir, "the skill");
+        let first = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        fs::write(dir.join("SKILL.md"), "# a skill, reworded\n").unwrap();
+        commit_all(&dir, "the wording");
+        let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let commits = [reviewed(&first, "the skill", true), reviewed(&head, "the wording", true)];
+        assert_eq!(brief_for(&state, "skills@docs", &dir, &head, &commits), NO_TESTS, "no command, no runner's file, no run: nothing to ask for, not even per commit");
+        fs::create_dir_all(dir.join("tool")).unwrap();
+        fs::write(dir.join("tool/package.json"), "{}\n").unwrap();
+        commit_all(&dir, "a package");
+        let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let text = brief_for(&state, "skills@docs", &dir, &head, &[]);
+        assert!(text.contains("no recorded run") && !text.contains("can run no test"), "a runner's file anywhere in the tree can run tests: {text}");
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(state).unwrap();
     }
