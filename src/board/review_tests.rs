@@ -185,11 +185,10 @@ fn a_narrow_review_with_steps_opens_on_the_first_ready_step_with_its_commits_and
     assert_eq!(opened.view.selected, Some(Sel::Step(3)), "step 2 is accepted, so it opens on step 3");
     let screen = opened.screen(80, 20);
     assert!(row(&screen, "review").contains("review billing · since origin/main · 1 accepted · 1 to accept") && row(&screen, "review").trim_end().ends_with("? keys"), "{}", screen.join("\n"));
-    assert!(row(&screen, "all").contains(&format!("▕ all ▏ ▕ ↑ 1 pushed ▏ ▕ ✓ 2 ▏ ▕ ● 3 ▏ ▕ · {} ▏ ▕ · {} ▏", &shas[1][..7], &shas[2][..7])), "the picked step opens its commits as tabs: {}", screen.join("\n"));
-    assert!(row(&screen, "◐ 4").contains("▕ ◐ 4 ▏") && row(&screen, "○ 5").contains("▕ ○ 5 ▏"), "{}", screen.join("\n"));
+    assert!(row(&screen, "all").contains("▕ all ▏ subtask 1 on main ▕ ✓ 2 ▏ ▕ ● 3 ▏  ◐ 4   ○ 5 "), "a subtask without a commit is no tab: {}", screen.join("\n"));
     assert!(row(&screen, "Add b and c").contains("▎ Add b and c  2 commits"), "{}", screen.join("\n"));
     for (sha, subject) in [(&shas[1], "Add b"), (&shas[2], "Add c")] {
-        assert!(row(&screen, &format!("{} {subject}", &sha[..7])).contains(&format!("▎   {} {subject}", &sha[..7])), "each commit of the step, one line each: {}", screen.join("\n"));
+        assert!(row(&screen, &format!("{} {subject}", &sha[..7])).contains(&format!("▎     {} {subject}", &sha[..7])), "each commit of the step, one line each: {}", screen.join("\n"));
     }
     assert!(row(&screen, "FILES").contains("FILES 2 · subtask 3 · 2 commits"), "the whole subtask: {}", screen.join("\n"));
     assert!(row(&screen, "+1").contains("▌ +1    -0    b"), "{}", screen.join("\n"));
@@ -518,4 +517,56 @@ fn the_review_opens_on_the_subtask_the_board_names_and_picks_it_again_when_alrea
     fs::write(subtask_file(&opened.repo.dir), "4").unwrap();
     opened.view.refresh();
     assert_eq!(opened.view.selected, Some(Sel::Step(3)), "a subtask without commits leaves the selection");
+}
+
+fn after_a_push(repo: &Repo) -> Vec<String> {
+    let mut shas = repo.shas.clone();
+    shas.push(commit(&repo.slot, "d", "four\n", "Add d\n\nWhy d exists."));
+    shas.push(commit(&repo.slot, "e", "five\n", "Add e"));
+    let commits: Vec<Value> = shas.iter().zip(["Change a", "Add b", "Add c", "Add d", "Add e"]).map(|(sha, subject)| json!({ "sha": sha, "subject": subject, "accepted": false })).collect();
+    let pushed: Vec<Value> = (1..=3).map(|number| json!({ "id": format!("s{number}"), "number": number, "state": "pushed", "commits": [] })).collect();
+    let steps = [
+        json!({ "id": "skeleton", "number": 4, "title": "Skeleton", "state": "ready", "commits": commits }),
+        json!({ "id": "later", "number": 5, "title": "Later", "state": "planned", "commits": [] }),
+    ];
+    fs::write(repo.root.join("steps.json"), json!({ "task": "billing@app", "listed": true, "pushed": 3, "pushed_subtasks": pushed, "subtasks": steps }).to_string()).unwrap();
+    shas
+}
+
+fn bar_rows(screen: &[String]) -> Vec<String> {
+    screen.iter().skip(2).take_while(|line| !line.contains('─') && !line.contains("FILES")).cloned().collect()
+}
+
+#[test]
+fn every_tab_on_the_bar_is_reached_by_the_arrows_and_the_commits_are_listed_by_subject_under_their_subtask() {
+    let repo = repo("bar-stops");
+    let shas = after_a_push(&repo);
+    let mut opened = open(repo);
+    let screen = opened.screen(80, 24);
+    let bar = bar_rows(&screen).join("\n");
+    assert!(bar.contains("▕ all ▏ subtasks 1–3 on main ▕ ● 4 ▏  ○ 5 "), "the pushed subtasks read as on main, the planned one as no tab: {}", screen.join("\n"));
+    assert!(!bar.contains("pushed") && shas.iter().all(|sha| !bar.contains(&sha[..7])), "no commit is a tab: {}", screen.join("\n"));
+    let tabs = bar.matches('▕').count();
+    opened.press(KeyCode::Left);
+    opened.press(KeyCode::Left);
+    let mut reached = vec![opened.view.selected.clone()];
+    loop {
+        opened.press(KeyCode::Right);
+        if reached.last() == Some(&opened.view.selected) {
+            break;
+        }
+        reached.push(opened.view.selected.clone());
+    }
+    assert_eq!(reached.len(), tabs, "→ from all walks every tab the bar draws, and only those: {reached:?}\n{bar}");
+    assert_eq!(opened.view.stops(), reached);
+    for (sha, subject) in shas.iter().zip(["Change a", "Add b", "Add c", "Add d", "Add e"]) {
+        assert!(row(&screen, &format!("{} {subject}", &sha[..7])).contains(&format!("▎     {} {subject}", &sha[..7])), "each commit by subject, under its subtask: {}", screen.join("\n"));
+    }
+    opened.shift(KeyCode::Right);
+    let screen = opened.screen(80, 24);
+    assert!(row(&screen, "Change a").contains(&format!("▎ ▸   {} Change a", &shas[0][..7])) && row(&screen, "Add e").contains("Add e"), "the picked commit is marked in the list, which stays: {}", screen.join("\n"));
+    let y = screen.iter().position(|line| line.contains("Add d")).unwrap() as u16;
+    opened.click(10, y);
+    assert_eq!(opened.view.selected, Some(Sel::Commit(4, shas[3].clone())), "a click on a commit's row picks it");
+    assert!(row(&opened.screen(80, 24), "Why d exists.").contains("▎ Why d exists."), "and its body follows the list");
 }

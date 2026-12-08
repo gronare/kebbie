@@ -26,8 +26,8 @@ The view, top to bottom:
 | Part | Shows |
 | --- | --- |
 | Header | `review <task> · since <default branch>`, then, with `task.steps` on, `N accepted` in green and `N to accept` in yellow for the task's subtasks. |
-| Tabs | `all`, `↑ N pushed`, then each subtask with `task.steps` on, or each unpushed commit without, numbered, with its mark. The selected subtask's commits follow it as tabs of their own, by short sha. A subtask of several commits is named `subtask 3 · 2 commits`, one of its commits `subtask 3 · commit 1/2`, in the files panel and above the diff, where the short shas follow: `abc1234..def5678` for the subtask, `abc1234` for the commit. |
-| Message | On a subtask, its title and its commits, each short sha and subject. On a commit, its message: subject and short sha, then the body. On `all`, which subtasks or commits the diff covers. `m` hides it. |
+| Tabs | `all`, then each subtask with `task.steps` on, or each unpushed commit without, numbered, with its mark. Every tab is one that `←` `→` reach; a subtask without a commit is drawn muted beside them, with no tab. Subtasks already pushed stand after `all` as plain text, by number and branch: `subtasks 1–3 on main`. A subtask of several commits is named `subtask 3 · 2 commits`, one of its commits `subtask 3 · commit 1/2`, in the files panel and above the diff, where the short shas follow: `abc1234..def5678` for the subtask, `abc1234` for the commit. |
+| Message | On a subtask of several commits, its title and its commits, one row each by short sha and subject; a click on a row, or `shift-→`, picks that commit, marked `▸`, and its body follows the list. On a subtask of one commit, or a commit without `task.steps`, its message: subject and short sha, then the body. On `all`, which subtasks or commits the diff covers. `m` hides it. |
 | Files | `+N -N path` for the selected subtask, from its first commit's parent to its last commit, for the selected commit alone, or for the whole branch on `all`. `✓ read` marks a read file. |
 | Keys | The keys for the panel in focus, or the result of the last action. |
 

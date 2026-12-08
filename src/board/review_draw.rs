@@ -4,13 +4,17 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph};
 
-use super::review::{Hit, Panel, Sel, View};
+use super::review::{Hit, Panel, View};
 use super::review_data::{Entry, File, Mark, short};
 use crate::board::widgets::{BLUE, FAINT, GREEN, LAVENDER, MAUVE, MUTED, PEACH, RED, SUBTEXT, SURFACE, TEAL, TEXT, YELLOW, bold, cut, fill, fit, modal, split_at_width, style, text_width, wrap};
 
 const MIN_FILE_ROWS: usize = 5;
 
-type Tab = (Vec<Span<'static>>, Option<Hit>);
+// A tab is drawn only with the hit that picks it, so nothing on the bar looks selectable without being so.
+enum Piece {
+    Tab(Vec<Span<'static>>, Hit),
+    Label(Vec<Span<'static>>),
+}
 
 type TabHit = (usize, usize, usize, Hit);
 
@@ -37,32 +41,48 @@ fn mark(entry: &Entry) -> (&'static str, ratatui::style::Color) {
     }
 }
 
-fn tabs(view: &View) -> Vec<Tab> {
+fn pushed_label(view: &View) -> Option<String> {
+    let numbers = &view.entries.pushed;
+    let (first, last) = (numbers.first()?, numbers.last()?);
+    let which = if numbers.len() == 1 {
+        format!("subtask {first}")
+    } else if numbers.windows(2).all(|pair| pair[1] == pair[0] + 1) {
+        format!("subtasks {first}–{last}")
+    } else {
+        format!("subtasks {}", numbers.iter().map(usize::to_string).collect::<Vec<_>>().join(", "))
+    };
+    Some(format!("{which} on {}", view.default_branch()))
+}
+
+fn tabs(view: &View) -> Vec<Piece> {
     let all = view.selected.is_none();
-    let mut out = vec![(tab(&[("all".to_string(), if all { TEXT } else { SUBTEXT })], all), Some(Hit::All))];
-    if view.entries.pushed > 0 {
-        out.push((tab(&[(format!("↑ {} pushed", view.entries.pushed), MUTED)], false), None));
+    let mut out = vec![Piece::Tab(tab(&[("all".to_string(), if all { TEXT } else { SUBTEXT })], all), Hit::All)];
+    if let Some(label) = pushed_label(view) {
+        out.push(Piece::Label(vec![Span::styled(label, style(MUTED))]));
     }
+    let stops = view.stops();
     for (index, entry) in view.entries.items.iter().enumerate() {
-        let selected = !entry.commits.is_empty() && view.selected == Some(view.sel_of(entry));
         let (symbol, color) = mark(entry);
-        let number = if selected { TEXT } else if entry.commits.is_empty() { MUTED } else { SUBTEXT };
-        out.push((tab(&[(symbol.to_string(), color), (entry.number.to_string(), number)], selected), (!entry.commits.is_empty()).then_some(Hit::Entry(index))));
-        if view.expanded(entry) {
-            for (at, commit) in entry.commits.iter().enumerate() {
-                let picked = view.selected == Some(Sel::Commit(entry.number, commit.sha.clone()));
-                let tick = if commit.accepted { ("✓".to_string(), GREEN) } else { ("·".to_string(), MUTED) };
-                out.push((tab(&[tick, (short(&commit.sha).to_string(), if picked { TEXT } else { SUBTEXT })], picked), Some(Hit::Commit(index, at))));
-            }
+        let sel = view.sel_of(entry);
+        if !stops.iter().flatten().any(|stop| *stop == sel) {
+            out.push(Piece::Label(vec![Span::styled(format!(" {symbol} {} ", entry.number), style(MUTED))]));
+            continue;
         }
+        let selected = view.selected.as_ref().is_some_and(|picked| picked.number() == entry.number);
+        let number = if selected { TEXT } else { SUBTEXT };
+        out.push(Piece::Tab(tab(&[(symbol.to_string(), color), (entry.number.to_string(), number)], selected), Hit::Entry(index)));
     }
     out
 }
 
-fn flow(items: Vec<Tab>, width: usize) -> (Vec<Line<'static>>, Vec<TabHit>) {
+fn flow(items: Vec<Piece>, width: usize) -> (Vec<Line<'static>>, Vec<TabHit>) {
     let (mut lines, mut hits) = (vec![Vec::new()], Vec::new());
     let mut used = 0;
-    for (spans, hit) in items {
+    for item in items {
+        let (spans, hit) = match item {
+            Piece::Tab(spans, hit) => (spans, Some(hit)),
+            Piece::Label(spans) => (spans, None),
+        };
         let cells: usize = spans.iter().map(Span::width).sum();
         if used > 0 && used + 1 + cells > width {
             lines.push(Vec::new());
@@ -85,17 +105,40 @@ fn bar() -> Span<'static> {
     Span::styled("▎ ", style(MAUVE))
 }
 
-// A step of several commits lists them, one line each; a commit, or a step of one, shows its message.
-fn message(view: &View, width: usize) -> Vec<Line<'static>> {
+fn body(lines: &[&str], room: usize) -> Vec<Line<'static>> {
+    reflow(lines).into_iter().flat_map(|line| match line {
+        Para::Blank => vec![String::new()],
+        Para::Text(text) => wrap(&text, room, usize::MAX),
+        Para::Kept(text) => split_at_width(&text, room.max(1)),
+    }).map(|row| Line::from(vec![bar(), Span::styled(row, style(SUBTEXT))])).collect()
+}
+
+// A subtask of several commits lists them by subject, one row each that a click picks, the picked one's body after the list; a commit alone, or a subtask of one, shows its message.
+fn message(view: &View, width: usize) -> (Vec<Line<'static>>, Vec<(usize, Hit)>) {
     let room = width.saturating_sub(2);
-    if let Some((_, entry)) = view.selected_entry().filter(|(_, entry)| entry.commits.len() > 1 && view.selected_commit().is_none()) {
+    if let Some((index, entry)) = view.selected_entry().filter(|(_, entry)| entry.commits.len() > 1) {
+        let picked = view.selected_commit().map(|commit| commit.sha.clone());
         let count = format!("  {} commits", entry.commits.len());
         let mut out = vec![Line::from(vec![bar(), Span::styled(cut(&entry.title, room.saturating_sub(count.len())), bold(LAVENDER)), Span::styled(count, style(MUTED))])];
-        out.extend(entry.commits.iter().map(|commit| {
+        let mut hits = Vec::new();
+        for (at, commit) in entry.commits.iter().enumerate() {
+            let here = picked.as_deref() == Some(commit.sha.as_str());
+            let pointer = Span::styled(if here { "▸ " } else { "  " }, style(MAUVE));
             let tick = if commit.accepted { Span::styled("✓ ", style(GREEN)) } else { Span::raw("  ") };
-            Line::from(vec![bar(), tick, Span::styled(short(&commit.sha).to_string(), style(PEACH)), Span::raw(" "), Span::styled(cut(&commit.subject, room.saturating_sub(10)), style(SUBTEXT))])
-        }));
-        return out;
+            let subject = Span::styled(cut(&commit.subject, room.saturating_sub(12)), if here { bold(TEXT) } else { style(SUBTEXT) });
+            hits.push((out.len(), Hit::Commit(index, at)));
+            out.push(Line::from(vec![bar(), pointer, tick, Span::styled(short(&commit.sha).to_string(), style(PEACH)), Span::raw(" "), subject]));
+        }
+        if let Some(sha) = picked {
+            let text = super::review_data::message(&view.root, &sha);
+            let rest: Vec<&str> = text.lines().skip(1).collect();
+            let rows = body(&rest, room);
+            if !rows.is_empty() {
+                out.push(Line::from(bar()));
+                out.extend(rows);
+            }
+        }
+        return (out, hits);
     }
     let Some((_, entry)) = view.selected_entry() else {
         let what = view.title();
@@ -104,24 +147,16 @@ fn message(view: &View, width: usize) -> Vec<Line<'static>> {
             (true, false) => format!("Every unpushed commit as one diff: {what}."),
             (true, true) => format!("Every unpushed commit as one diff: {what}, and the changes not committed yet."),
         };
-        return vec![Line::from(Span::styled(text, style(MUTED)))];
+        return (vec![Line::from(Span::styled(text, style(MUTED)))], Vec::new());
     };
     let sha = view.selected_commit().map(|commit| commit.sha.clone()).or_else(|| entry.head().map(str::to_string)).unwrap_or_default();
     let text = super::review_data::message(&view.root, &sha);
     let mut lines = text.lines();
     let subject = lines.next().unwrap_or(&entry.title).to_string();
-    let mut out = Vec::new();
     let shown = cut(&subject, room.saturating_sub(9));
-    out.push(Line::from(vec![bar(), Span::styled(shown, bold(LAVENDER)), Span::raw("  "), Span::styled(short(&sha).to_string(), style(PEACH))]));
-    for line in reflow(&lines.collect::<Vec<_>>()) {
-        let rows = match line {
-            Para::Blank => vec![String::new()],
-            Para::Text(text) => wrap(&text, room, usize::MAX),
-            Para::Kept(text) => split_at_width(&text, room.max(1)),
-        };
-        out.extend(rows.into_iter().map(|row| Line::from(vec![bar(), Span::styled(row, style(SUBTEXT))])));
-    }
-    out
+    let mut out = vec![Line::from(vec![bar(), Span::styled(shown, bold(LAVENDER)), Span::raw("  "), Span::styled(short(&sha).to_string(), style(PEACH))])];
+    out.extend(body(&lines.collect::<Vec<_>>(), room));
+    (out, Vec::new())
 }
 
 #[derive(Debug, PartialEq)]
@@ -253,7 +288,7 @@ fn help(steps: bool) -> Vec<Line<'static>> {
         key("m", "hide or show the commit message"),
         key("tab", if steps { "the next panel: subtasks, files, diff; shift-tab goes back" } else { "the next panel: commits, files, diff; shift-tab goes back" }),
         key("enter", "to the diff"),
-        key("mouse", if steps { "click a subtask or a file; the wheel scrolls the files" } else { "click a commit or a file; the wheel scrolls the files" }),
+        key("mouse", if steps { "click a subtask, one of its commits or a file; the wheel scrolls the files" } else { "click a commit or a file; the wheel scrolls the files" }),
         key("q", "close the review"),
         Line::default(),
         heading("Diff (nvim)"),
@@ -283,12 +318,14 @@ pub fn draw(frame: &mut Frame, view: &mut View) {
     let inner = width - 2;
     let (tab_lines, tab_hits) = flow(tabs(view), inner);
     let mut text = tab_lines.clone();
+    let mut row_hits: Vec<(usize, Hit)> = Vec::new();
     let files = view.visible().into_iter().cloned().collect::<Vec<File>>();
     let filtering = view.typing || !view.filter.is_empty();
     let file_floor = files.len().clamp(1, MIN_FILE_ROWS) + usize::from(filtering) + 2;
     if !view.collapsed {
         let room = (height - 2).saturating_sub(file_floor + 2 + tab_lines.len() + 1);
-        let mut lines = message(view, inner);
+        let (mut lines, hits) = message(view, inner);
+        let kept = if room == 0 { 0 } else if lines.len() > room { room - 1 } else { lines.len() };
         if lines.len() > room && room > 0 {
             let more = lines.len() - room + 1;
             lines.truncate(room - 1);
@@ -297,6 +334,8 @@ pub fn draw(frame: &mut Frame, view: &mut View) {
             lines.clear();
         }
         if !lines.is_empty() {
+            let first = text.len() + 1;
+            row_hits.extend(hits.into_iter().filter(|(row, _)| *row < kept).map(|(row, hit)| (first + row, hit)));
             text.push(Line::from(Span::styled("─".repeat(inner), style(FAINT))));
             text.extend(lines);
         }
@@ -306,6 +345,9 @@ pub fn draw(frame: &mut Frame, view: &mut View) {
     view.hits.push((steps, Hit::Panel(Panel::Steps)));
     for (row, x, cells, hit) in tab_hits {
         view.hits.push((Rect::new(steps.x + 1 + x as u16, steps.y + 1 + row as u16, cells as u16, 1), hit));
+    }
+    for (row, hit) in row_hits {
+        view.hits.push((Rect::new(steps.x + 1, steps.y + 1 + row as u16, inner as u16, 1), hit));
     }
     let top = steps.y + steps.height;
     let files_area = Rect::new(area.x, top, area.width, (area.y + area.height - 1).saturating_sub(top));

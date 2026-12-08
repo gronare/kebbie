@@ -315,18 +315,21 @@ impl View {
         }
     }
 
-    // A step of more than one commit, once picked, opens its commits as tabs after it.
-    pub fn expanded(&self, entry: &data::Entry) -> bool {
-        entry.commits.len() > 1 && self.selected.as_ref().is_some_and(|selected| selected.number() == entry.number)
+    // The bar draws a tab for each stop and nothing else, and ← → walk the same list, so every tab on the bar is reached by the arrows.
+    pub fn stops(&self) -> Vec<Option<Sel>> {
+        std::iter::once(None).chain(self.entries.committed().map(|(_, entry)| Some(self.sel_of(entry)))).collect()
+    }
+
+    pub fn default_branch(&self) -> &str {
+        self.upstream.as_deref().map_or("the default branch", |upstream| upstream.strip_prefix("origin/").unwrap_or(upstream))
     }
 
     pub fn step(&mut self, forward: bool) {
-        let mut tabs = vec![None];
-        tabs.extend(self.entries.committed().map(|(_, entry)| Some(self.sel_of(entry))));
+        let stops = self.stops();
         let number = self.selected.as_ref().map(Sel::number);
-        let at = tabs.iter().position(|tab| tab.as_ref().map(Sel::number) == number).unwrap_or(0);
-        let to = if forward { (at + 1).min(tabs.len() - 1) } else { at.saturating_sub(1) };
-        self.select(tabs[to].clone());
+        let at = stops.iter().position(|stop| stop.as_ref().map(Sel::number) == number).unwrap_or(0);
+        let to = if forward { (at + 1).min(stops.len() - 1) } else { at.saturating_sub(1) };
+        self.select(stops[to].clone());
     }
 
     // Every commit of the branch in order, crossing subtasks; a subtask picked whole stands just before its first commit.

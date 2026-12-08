@@ -66,7 +66,7 @@ impl Range {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entries {
-    pub pushed: usize,
+    pub pushed: Vec<usize>,
     pub items: Vec<Entry>,
     pub steps: bool,
     pub task: Option<String>,
@@ -165,6 +165,14 @@ fn commit_of(commit: &Value) -> Option<Commit> {
     Some(Commit { sha: commit["sha"].as_str()?.to_string(), subject: commit["subject"].as_str().unwrap_or_default().to_string(), accepted: commit["accepted"] == true })
 }
 
+// The pushed subtasks' numbers; a listing that gives only their count numbers them from 1, as pushed subtasks come first.
+fn pushed_numbers(json: &Value) -> Vec<usize> {
+    match json["pushed_subtasks"].as_array() {
+        Some(pushed) => pushed.iter().filter_map(|subtask| subtask["number"].as_u64()).map(|number| number as usize).collect(),
+        None => (1..=json["pushed"].as_u64().unwrap_or_default() as usize).collect(),
+    }
+}
+
 pub fn from_subtasks(json: &Value, task: &str) -> Option<Entries> {
     if json["listed"] != true {
         return None;
@@ -177,7 +185,7 @@ pub fn from_subtasks(json: &Value, task: &str) -> Option<Entries> {
         id: subtask["id"].as_str().unwrap_or_default().to_string(),
         contiguous: subtask["contiguous"] != false,
     }).collect();
-    Some(Entries { pushed: json["pushed"].as_u64().unwrap_or_default() as usize, items, steps: true, task: Some(task.to_string()) })
+    Some(Entries { pushed: pushed_numbers(json), items, steps: true, task: Some(task.to_string()) })
 }
 
 pub fn from_commits(json: &Value, task: &str) -> Option<Entries> {
@@ -189,7 +197,7 @@ pub fn from_commits(json: &Value, task: &str) -> Option<Entries> {
         contiguous: true,
         commits: vec![commit],
     }).collect();
-    Some(Entries { pushed: 0, items, steps: false, task: Some(task.to_string()) })
+    Some(Entries { pushed: Vec::new(), items, steps: false, task: Some(task.to_string()) })
 }
 
 pub type Marks = dyn FnMut(&Path) -> Option<Entries>;
@@ -560,7 +568,9 @@ pub mod tests {
             { "id": "release", "number": 4, "title": "Release", "state": "planned", "contiguous": true, "commits": [] },
         ] });
         let entries = from_subtasks(&subtasks, "billing").unwrap();
-        assert_eq!(entries.pushed, 1);
+        assert_eq!(entries.pushed, [1], "a listing with the count alone numbers the pushed subtasks from 1");
+        let named = json!({ "listed": true, "pushed": 2, "pushed_subtasks": [{ "number": 1 }, { "number": 3 }], "subtasks": [] });
+        assert_eq!(from_subtasks(&named, "billing").unwrap().pushed, [1, 3], "the pushed subtasks by their own numbers");
         assert_eq!(entries.items.iter().map(|entry| (entry.number, entry.id.as_str(), entry.mark, entry.commits.len())).collect::<Vec<_>>(), [(2, "change-a", Mark::Accepted, 2), (3, "docs", Mark::InProgress, 2), (4, "release", Mark::Planned, 0)]);
         assert_eq!((entries.items[0].holds("bbb"), entries.items[0].head(), entries.items[0].range()), (true, Some("bbb"), Some(Range { from: "aaa^".to_string(), to: "bbb".to_string() })), "a subtask's diff runs from under its first commit to its last");
         assert_eq!(entries.items[1].range(), None, "never across another subtask's commits");
