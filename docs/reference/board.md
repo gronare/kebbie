@@ -207,7 +207,7 @@ A listed test command inside a loop, a condition or `xargs` is not recorded eith
 | Ready to push | Reported ready with its commits, for you to push. A review is optional: `v` sends it to one, and it waits under In review while the reviewer reads. |
 | Going out | On its way out without you: in its repo's push line, or ready with the lead holding [push permission](../how-to/let-the-lead-push.md) for it. |
 | CI running | Pushed, with its worktree kept until every workflow run for the pushed commit is green and the task's check after the push holds; then it closes as done. A run cancelled for a newer run on the default branch follows that run, and one cancelled while the repo's [`ci.deploy_window`](configuration.md#ci-updates-and-the-keeper) was shut is re-run once it opens. |
-| On branch, waiting for main | Pushed to a branch in a repo with [`push.branch`](configuration.md#push), its own or one tasks share, kept open until its commits are on the default branch; then kebbie closes it as done. See [On branch, waiting for main](#on-branch-waiting-for-main). |
+| On branch, waiting for main | Pushed to a branch in a repo with [`push.branch`](configuration.md#push), its own or one tasks share, or found at rest with its commits on another branch of origin, kept open until its commits are on the default branch; then kebbie closes it as done. See [On branch, waiting for main](#on-branch-waiting-for-main). |
 | Waiting for work | Started without work, blocked on something outside you, or kept open with nothing left on top. |
 | Waiting on | Running, and waiting for other tasks to land. See [Waiting on](#waiting-on). |
 | Queued | Waiting to start after other tasks or at a time, with no worktree, Space or Claude. |
@@ -286,6 +286,8 @@ A push whose CI failed on a job the branch was already red on stays here, marked
 ### On branch, waiting for main
 
 A task of a repo whose [`push.branch`](configuration.md#push) names a branch, its own such as `feature/{task}` or a shared one such as `release/{next}`, lands here once it is pushed: `2 commits on feature/billing · kebbie closes it once they reach main`. Nothing merges the branch for you. The keeper looks each round, and once the task's commits are on the default branch, by a merge or a rebase, it closes the task as done and tells the lead. A closed Space or a stopped Claude does not hold it.
+
+A task pushed to a branch some other way, by hand or by a pull request's branch, lands here too: when its Claude rests with a clean worktree and its own commits sit on a branch of origin other than the default one, the keeper's next round moves it here, naming that branch, so finished work that waits only for a merge or a release never sits under Waiting for work.
 
 - A new commit and a ready report move it back to Ready to push; the next push adds to the same branch by fast-forward, on a shared branch rebased onto it first.
 - A prompt of yours moves it under Working.

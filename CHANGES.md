@@ -10,6 +10,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- A finished task whose commits were pushed by hand to another branch of origin moves under On branch, waiting for main, and closes by itself once they reach the default branch, instead of sitting under Waiting for work.
 - A test run whose shell line checks out another commit and then switches back is recorded as unknown, with how to test an earlier commit, instead of as a pass on the commit the line ends on; a run on a detached HEAD counts for that commit.
 - The reviewer counts kebbie's own run of each commit as that commit's test run, so it no longer asks a task to run again the tests kebbie already ran on it.
 - The review split's diff header keeps the file's path whole in a narrow pane, with a gap before its file counter, instead of cutting the path and gluing the counter onto the sha range.

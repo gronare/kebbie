@@ -443,7 +443,13 @@ pub(super) fn pass(state: &Path, world: &World, close: Close, tell: &mut dyn FnM
                         }
                     }
                 }
-                Ok(Verdict::Open | Verdict::Later) | Err(_) => drop_mark(state, &address),
+                Ok(Verdict::Open) => {
+                    drop_mark(state, &address);
+                    if on_branch.is_none() && resting(&seen) && !kept_open(state, &address) && !rebase_in_progress(&slot.path) && is_clean(&slot.path).unwrap_or(false) && !super::finish::stashed(&slot.path, task) && let Some((sha, branch)) = found_on_branch(&slot.path, &upstream) {
+                        crate::phase::record(state, &address, "landed", &crate::phase::Event::FoundOnBranch { sha: &sha, branch: &branch });
+                    }
+                }
+                Ok(Verdict::Later) | Err(_) => drop_mark(state, &address),
             }
         }
     }
@@ -483,6 +489,24 @@ fn red_over_on_main(state: &Path, red: &crate::ci::Watch, tell: &mut dyn FnMut(&
     }
     let waiting = super::red_ci::over(state, red);
     format!("landed: CI is green after {} on a later commit; {} waiting again", red.address, if waiting.is_empty() { "nothing".to_string() } else { waiting.join(", ") })
+}
+
+// A task its Claude has no turn in and asks nothing of; a Space gone with it counts too.
+fn resting(seen: &Seen) -> bool {
+    !seen.question && matches!(seen.status.as_deref(), None | Some("idle" | "done"))
+}
+
+// HEAD holds a commit of the task's own that main lacks, on a branch of origin other than main: pushed there by hand, it waits only for that branch to reach main.
+fn found_on_branch(path: &Path, upstream: &str) -> Option<(String, String)> {
+    let tracking = crate::repo::tracking(upstream);
+    let head = head(path)?;
+    let made = made(path, &tracking)?;
+    if !made.commits.iter().any(|sha| ancestor(path, sha, "HEAD") && !in_upstream(path, sha, upstream)) {
+        return None;
+    }
+    let listed = git(path, &["for-each-ref", "--contains", &head, "--format=%(refname)", "refs/remotes/origin/"]).ok()?;
+    let branch = listed.lines().filter(|name| *name != tracking).filter_map(|name| name.strip_prefix("refs/remotes/origin/")).find(|name| *name != "HEAD")?;
+    Some((head, branch.to_string()))
 }
 
 // A task pushed to its own branch may wait weeks for a release, its Space long closed, so no agent there counts as idle.
@@ -612,6 +636,63 @@ mod tests {
         let notes = pass(&state, &world(&repos, &gone, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |text| told.borrow_mut().push(text.to_string()));
         assert!(!branch_exists(&dir, "billing"), "closed as done with no agent left to ask: {notes:?}");
         assert_eq!(told.borrow().as_slice(), [format!("kebbie closed {address} as done: its commits on feature/billing reached {}.", upstream.trim_start_matches("origin/"))]);
+        cleanup(dir, origin, &slot);
+    }
+
+    fn by_hand_to(dir: &Path, slot: &Slot, branch: &str) {
+        git(&slot.path, &["push", "--quiet", "origin", &format!("HEAD:refs/heads/{branch}")]).unwrap();
+        git(dir, &["fetch", "--quiet", "origin"]).unwrap();
+    }
+
+    fn phase_of(state: &Path, address: &str) -> Option<crate::phase::Phase> {
+        crate::phase::load(state, address).map(|record| record.phase)
+    }
+
+    #[test]
+    fn a_finished_task_pushed_by_hand_to_another_branch_waits_on_branch_and_closes_once_it_reaches_main() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let address = peers::address("billing", &name_of(&dir));
+        let head = git(&slot.path, &["rev-parse", "HEAD"]).unwrap();
+        crate::phase::record(&state, &address, "report", &crate::phase::Event::Started { prompted: false });
+        by_hand_to(&dir, &slot, "release/3.5");
+        let told = RefCell::new(Vec::new());
+        let repos = [dir.clone()];
+        let seen = herdr(&slot, "idle");
+        pass(&state, &world(&repos, &seen, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |text| told.borrow_mut().push(text.to_string()));
+        assert_eq!(phase_of(&state, &address), Some(crate::phase::Phase::OnBranch { sha: head, branch: "release/3.5".to_string() }), "never under Waiting for work");
+        assert!(branch_exists(&dir, "billing") && told.borrow().is_empty(), "on another branch only, it stays open");
+        on_main(&dir, &slot, &upstream);
+        let gone = Seen2 { workspaces: Vec::new(), agents: Vec::new() };
+        pass(&state, &world(&repos, &gone, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |text| told.borrow_mut().push(text.to_string()));
+        assert!(!branch_exists(&dir, "billing"), "closed once its commits reached main");
+        assert_eq!(told.borrow().as_slice(), [format!("kebbie closed {address} as done: its commits on release/3.5 reached {}.", upstream.trim_start_matches("origin/"))]);
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_task_stays_where_it_is_while_it_works_holds_changes_or_has_nothing_of_its_own_on_the_other_branch() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let address = peers::address("billing", &name_of(&dir));
+        let repos = [dir.clone()];
+        let round = |seen: &Seen2, log: &[Message]| { pass(&state, &world(&repos, seen, log, "false"), &mut closing_by_finish(&state, &upstream), &mut |_| {}); };
+        by_hand_to(&dir, &slot, "release/3.5");
+        crate::phase::record(&state, &address, "report", &crate::phase::Event::Started { prompted: true });
+        round(&herdr(&slot, "working"), &[]);
+        assert_eq!(phase_of(&state, &address), Some(crate::phase::Phase::Starting), "a task at work keeps its phase");
+        crate::phase::forget(&state, &address);
+        std::fs::write(slot.path.join("e"), "e").unwrap();
+        round(&herdr(&slot, "idle"), &[]);
+        assert_eq!(phase_of(&state, &address), None, "uncommitted work is no finished work");
+        std::fs::remove_file(slot.path.join("e")).unwrap();
+        let fresh = fresh_slot(&dir, &upstream);
+        git(&fresh.path, &["switch", "--quiet", "--create", "fresh"]).unwrap();
+        by_hand_to(&dir, &fresh, "release/4.0");
+        round(&Seen2 { workspaces: Vec::new(), agents: Vec::new() }, &[]);
+        assert_eq!(phase_of(&state, &peers::address("fresh", &name_of(&dir))), None, "main's commits on a release branch are not a fresh task's own");
+        assert_eq!(phase_of(&state, &address), Some(crate::phase::Phase::OnBranch { sha: git(&slot.path, &["rev-parse", "HEAD"]).unwrap(), branch: "release/3.5".to_string() }), "with its Space gone and its tree clean, it waits on its branch");
+        git(&dir, &["worktree", "remove", "--force", &fresh.path.to_string_lossy()]).unwrap();
         cleanup(dir, origin, &slot);
     }
 

@@ -153,6 +153,7 @@ pub enum Event<'a> {
     PushHanded,
     PushOut { sha: &'a str },
     BranchOut { sha: &'a str, branch: &'a str },
+    FoundOnBranch { sha: &'a str, branch: &'a str },
     PushFailed,
     Staged { head: Option<&'a str> },
     Unstaged { head: Option<&'a str> },
@@ -244,6 +245,10 @@ pub fn next(current: Option<&Phase>, event: &Event) -> Option<Phase> {
         Event::PushHanded => Phase::Pushing { ahead: 0 },
         Event::PushOut { sha } => Phase::CiRunning { sha: sha.to_string() },
         Event::BranchOut { sha, branch } => Phase::OnBranch { sha: sha.to_string(), branch: branch.to_string() },
+        Event::FoundOnBranch { sha, branch } => match current {
+            None | Some(Phase::Idle | Phase::Ready { .. } | Phase::NeedsYou(Why::NothingToPush)) => Phase::OnBranch { sha: sha.to_string(), branch: branch.to_string() },
+            _ => return None,
+        },
         Event::PushFailed => Phase::NeedsYou(Why::Failed),
         Event::Staged { head } => Phase::Staged { head: head.map(str::to_string) },
         Event::StageGaveUp => Phase::NeedsYou(Why::NotStaged),
@@ -565,5 +570,17 @@ mod tests {
         assert_eq!(reported("needs-you", "abc"), Some(Phase::NeedsYou(Why::Report)));
         assert_eq!(next(Some(&on), &Event::TurnBegan { by_user: true }), Some(Phase::Working), "the user's new work takes it off the branch group");
         assert_eq!(next(Some(&on), &Event::TurnBegan { by_user: false }), None, "a notice it reads is no new work");
+    }
+
+    #[test]
+    fn a_task_found_on_another_branch_moves_there_only_from_rest() {
+        let found = Event::FoundOnBranch { sha: "abc", branch: "release/3.5" };
+        let on = Some(Phase::OnBranch { sha: "abc".to_string(), branch: "release/3.5".to_string() });
+        for resting in [None, Some(Phase::Idle), Some(Phase::Ready { head: Some("abc".to_string()) }), Some(Phase::NeedsYou(Why::NothingToPush))] {
+            assert_eq!(next(resting.as_ref(), &found), on, "{resting:?}");
+        }
+        for busy in [Phase::Starting, Phase::Working, Phase::Staged { head: None }, Phase::Pushing { ahead: 0 }, Phase::CiRunning { sha: "abc".to_string() }, Phase::CiRed { sha: "abc".to_string() }, Phase::Closing, Phase::NeedsYou(Why::Question), Phase::NeedsYou(Why::Report), Phase::NeedsYou(Why::Verify)] {
+            assert_eq!(next(Some(&busy), &found), None, "{busy:?} is no finished work at rest");
+        }
     }
 }
