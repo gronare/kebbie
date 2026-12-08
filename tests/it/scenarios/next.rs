@@ -47,7 +47,8 @@ fn kebbie_next_numbers_what_needs_you_in_the_boards_groups_with_what_others_wait
     assert_eq!(order, ["asking", "card", "copy-typo", "zeta"], "{next}");
     assert_eq!(shown.iter().map(|(icon, _, _)| icon.as_str()).collect::<Vec<_>>(), ["?", "↑", "↑", "↑"], "{next}");
     assert!(shown[0].2.starts_with("answer its question") && shown[1].2.starts_with("push · ") && shown[1].2.contains(" waits on it") && shown[2].2.starts_with("push"), "{next}");
-    assert!(next.lines().last().unwrap().starts_with("1 working · 1 queued · 1 parked"), "{next}");
+    let open: Vec<&str> = next.lines().skip_while(|line| *line != "Open, nothing needed from you:").skip(1).collect();
+    assert!(open.len() == 3 && open[0].starts_with("  busy · working · ") && open[1] == "  Search the cards · queued · waits for card" && open[2].starts_with("  later · parked until "), "every open task the list leaves out is named, so a status answer forgets none: {next}");
     let stopped: BTreeSet<String> = shown.iter().filter(|(icon, _, _)| icon != "↑").map(|(_, name, _)| name.clone()).collect();
     let pushes: BTreeSet<String> = shown.iter().filter(|(icon, _, _)| icon == "↑").map(|(_, name, _)| name.clone()).collect();
     assert_eq!((stopped, pushes), (group_of(&lab, "NEEDS YOU"), group_of(&lab, "READY TO PUSH")), "the list holds what the board's groups hold, nothing more");

@@ -1099,6 +1099,13 @@ mod tests {
     }
 
     #[test]
+    fn the_leads_status_answer_names_every_open_task_from_kebbie_next() {
+        let role = role_text(include_str!("../roles/lead.md"), "/opt/kebbie/kebbie", &[Source::Local], false, true, "English");
+        assert!(role.contains("When the user asks what the status is, run `kebbie next` and answer from all of it") && role.contains("then every task under `Open, nothing needed from you`, by title, one short line each with its state and what it waits for"), "{role}");
+        assert!(role.contains("A status question is the exception: its answer names every open task"), "{role}");
+    }
+
+    #[test]
     fn a_plan_says_who_its_change_reaches_and_the_lead_asks_before_a_push_that_reaches_further() {
         let role = role_text(include_str!("../roles/lead.md"), "/opt/kebbie/kebbie", &[Source::Local], false, true, "English");
         assert!(role.contains("every limit the user set on who the change is for (only this machine, only behind a setting) in their words"), "the prompt carries the user's limit on who the change is for");

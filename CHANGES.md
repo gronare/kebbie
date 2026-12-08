@@ -8,6 +8,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- kebbie next names every open task with its state and what it waits for, so the lead's answer to "status" leaves no running or queued task out.
 - A review that asked for test runs on the commits ending a part goes back to the reviewer once those runs pass, not only on a run at the branch's last commit.
 - kebbie writes the assessor's word, the recipe and obstacle decisions into a task's vault note itself, so no task is asked to record them.
 - A card's Also noticed line such as "Inget utanför tasken." files nothing under Found by tasks.

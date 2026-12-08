@@ -556,7 +556,8 @@ mod tests {
             assert!(printed[index].starts_with(&format!("{}  {} {}", index + 1, row.icon, row.name)), "{text}");
             assert!(!find(&rows, &format!("{}  {} {}", index + 1, row.icon, row.name)).is_empty(), "{}", rows.join("\n"));
         }
-        assert_eq!(printed.last(), Some(&"4 working · 3 queued · 1 parked"));
+        let open = printed.iter().position(|line| *line == "Open, nothing needed from you:").unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(printed.len() - open - 1, next.open.len(), "every task off the list has a line: {text}");
     }
 
     #[test]

@@ -70,9 +70,18 @@ impl Row {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Open {
+    pub name: String,
+    pub state: String,
+    pub waits: String,
+    pub until: Option<u64>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Next {
     pub rows: Vec<Row>,
+    pub open: Vec<Open>,
     pub working: usize,
     pub queued: usize,
     pub parked: usize,
@@ -270,12 +279,45 @@ fn coming(items: &[Item]) -> Option<String> {
 
 type Ranked<'a> = Vec<(Row, &'a Item)>;
 
+fn titles(items: &[Item], after: &[(String, String)]) -> Vec<String> {
+    after.iter().filter(|(_, state)| state != "done").map(|(dep, _)| items.iter().find(|other| address(other) == *dep).map_or_else(|| dep.clone(), Item::titled)).collect()
+}
+
+fn reported(item: &Item) -> Option<String> {
+    item.report.as_ref().map(|report| first_line(&report.text).trim().to_string()).filter(|text| !text.is_empty())
+}
+
+fn open(items: &[Item], item: &Item) -> Open {
+    let group = item.group();
+    let waits_for = |after: &[(String, String)]| Some(titles(items, after)).filter(|names| !names.is_empty()).map(|names| format!("waits for {}", crate::tasks::and_list(&names)));
+    let (state, waits) = match group {
+        Group::Queued => {
+            let queued = item.queued.as_ref();
+            let waits = queued.and_then(|queued| waits_for(&queued.after)).or_else(|| queued.and_then(|queued| queued.at.clone()).map(|at| format!("starts {at}"))).unwrap_or_else(|| before_dot(item.waiting().unwrap_or("waits to start")));
+            ("queued".to_string(), waits)
+        }
+        Group::WaitingOn => ("waiting on another task".to_string(), item.waits_on.as_ref().and_then(|waits| waits_for(&waits.after)).unwrap_or_else(|| item.summary_on(crate::status::Surface::User))),
+        Group::Parked => ("parked".to_string(), reported(item).unwrap_or_else(|| "nothing until it comes back".to_string())),
+        Group::NeedsYou => ("fixing red CI".to_string(), format!("its {} has the failing log", item.agent.as_ref().map_or("agent", |agent| agent.kind.name()))),
+        Group::Working | Group::Idle if item.agent.as_ref().is_some_and(|agent| agent.status == "blocked") => ("blocked".to_string(), reported(item).unwrap_or_else(|| item.summary_on(crate::status::Surface::User))),
+        Group::Working | Group::Idle => (group.title().to_lowercase(), reported(item).unwrap_or_else(|| item.summary_on(crate::status::Surface::User))),
+        Group::ReadyToPush => ("in the push line".to_string(), item.summary_on(crate::status::Surface::User)),
+        _ => (group.title().to_lowercase(), item.summary_on(crate::status::Surface::User)),
+    };
+    Open { name: item.titled(), state, waits: first_line(&waits).to_string(), until: item.parked.and_then(|parked| parked.until) }
+}
+
 // What needs the user, in the order to do it, from the board's own items; nothing is kept to work it out.
 pub fn of(items: &[Item]) -> Next {
     let mut next = Next::default();
     let mut parts: Ranked = Vec::new();
+    let mut open_ones: Vec<(usize, Open)> = Vec::new();
     for item in items.iter().filter(|item| item.is_task()) {
-        match (part(item), item.group()) {
+        let group = item.group();
+        if part(item).is_none() {
+            open_ones.push((Group::ALL.iter().position(|shown| *shown == group).unwrap_or(Group::ALL.len()), open(items, item)));
+        }
+        match (part(item), group) {
             (Some(part), _) => parts.push((row(items, item, part), item)),
             (None, Group::Queued) => next.queued += 1,
             (None, Group::Parked) => next.parked += 1,
@@ -283,6 +325,8 @@ pub fn of(items: &[Item]) -> Next {
             (None, _) => next.working += 1,
         }
     }
+    open_ones.sort_by(|(one, first), (other, second)| one.cmp(other).then_with(|| first.name.cmp(&second.name)));
+    next.open = open_ones.into_iter().map(|(_, open)| open).collect();
     parts.sort_by(|(one, _), (other, _)| {
         let key = |row: &Row| (Part::ALL.iter().position(|part| *part == row.part), Reverse(row.waits.len()), row.since.unwrap_or(u64::MAX));
         key(one).cmp(&key(other)).then_with(|| one.name.cmp(&other.name))
@@ -412,10 +456,22 @@ impl Next {
         lines
     }
 
+    pub fn open_lines(&self, now: u64, offset: &dyn Fn(i64) -> i64) -> Vec<String> {
+        if self.open.is_empty() {
+            return Vec::new();
+        }
+        let mut lines = vec!["Open, nothing needed from you:".to_string()];
+        lines.extend(self.open.iter().map(|open| {
+            let until = open.until.map(|at| format!(" until {}", crate::when::shown(at, now, offset))).unwrap_or_default();
+            format!("  {} · {}{until} · {}", open.name, open.state, cut(&open.waits, 100))
+        }));
+        lines
+    }
+
     pub fn text(&self, now: u64, offset: &dyn Fn(i64) -> i64) -> String {
         if self.rows.is_empty() {
             let mut lines = vec!["Nothing needs you.".to_string()];
-            lines.extend(self.on_its_way(now, offset));
+            lines.extend(self.open_lines(now, offset));
             return lines.join("\n");
         }
         let number = self.rows.len().to_string().len();
@@ -429,10 +485,7 @@ impl Next {
         let mut lines: Vec<String> = self.rows.iter().enumerate().map(|(index, row)| {
             format!("{:<number$}  {} {} {} {}", index + 1, row.icon, pad(&row.name, name), pad(&row.said, said), row.when(now)).trim_end().to_string()
         }).collect();
-        let footer = self.footer();
-        if !footer.is_empty() {
-            lines.push(footer);
-        }
+        lines.extend(self.open_lines(now, offset));
         lines.join("\n")
     }
 }
@@ -657,6 +710,23 @@ pub(crate) mod tests {
         assert!(next.rows.is_empty(), "{:?}", next.rows);
         assert_eq!(next.footer(), "3 working · 1 queued · 1 parked", "a push in the line is kebbie's work now");
         assert_eq!(next.text(now(), &|_| 0).lines().next(), Some("Nothing needs you."));
+    }
+
+    #[test]
+    fn kebbie_next_names_every_open_task_with_its_state_and_what_it_waits_for() {
+        let mut parked = working("parked");
+        parked.parked = Some(crate::tasks::Parked { until: Some(now() + 3600) });
+        let items = [asking("billing-vat", "web", 30), working("one"), working("two"), queued_after("waits", "web", &["one@web"]), parked];
+        let next = of(&items);
+        let text = next.text(now(), &|_| 0);
+        assert!(text.lines().next().is_some_and(|line| line.contains("billing-vat")), "what needs the user comes first: {text}");
+        for name in ["one", "two", "waits", "parked"] {
+            assert!(text.lines().any(|line| line.starts_with(&format!("  {name} · "))), "the lead's status answer reads every open task from kebbie next, so {name} has its own line: {text}");
+        }
+        assert!(text.contains("  waits · queued · waits for one"), "{text}");
+        assert!(text.contains("  one · working · "), "{text}");
+        let quiet = of(&items[1..]).text(now(), &|_| 0);
+        assert!(quiet.starts_with("Nothing needs you.\nOpen, nothing needed from you:\n  one · working"), "{quiet}");
     }
 
     #[test]
