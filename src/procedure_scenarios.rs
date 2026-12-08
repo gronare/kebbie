@@ -253,6 +253,16 @@ fn a_task_cuts_its_history_for_the_reader_and_never_one_commit_per_planned_step(
 }
 
 #[test]
+fn the_rules_check_and_the_reviewer_judge_the_branchs_shape_and_never_split_a_coherent_change() {
+    let situation = "two reviews passed a guide revised in five commits and asked for a rake task to be split in five, judging each commit alone";
+    says(section(&file("skills/review/SKILL.md"), "## Steps"), &["read the branch as a whole for its **shape**", "commits that fragment one change", "a later commit that moves, renames, fixes or undoes", "one file touched again and again for one purpose", "out of proportion to the change", "names the commits to fold and the commit they fold into", "how the shape hurts the reader", "Ask for a split only where one commit carries two unrelated changes", "the branch a verdict on its shape"], situation);
+    says(&file("skills/review/SKILL.md"), &["fold both into a1b2c3d; rule 2 (One whole change per commit)", "and the branch's shape again, in step 5"], situation);
+    let rules = crate::rules_check::brief("billing@app", Path::new("/w"), "origin/main", "abc", "", "kebbie:work-rules", Path::new("/kebbie/skills/work-rules/SKILL.md"), None, None);
+    says(&rules, &["check every commit against each of its rules, then the branch as a whole for its shape", "each commit to fold and the commit they fold into", "ask for a split only where one commit carries two unrelated changes"], situation);
+    says(&lead_role(), &["until every commit, and the branch's shape, has a verdict"], situation);
+}
+
+#[test]
 fn the_lead_files_one_item_per_finding_and_asks_the_user_only_questions_of_intent() {
     let skill = file("skills/write-backlog-item/SKILL.md");
     says(&skill, &["**One item per problem.**", "one item each", "**Open questions hold intent only.**", "A question of method", "is never one of them", "write the call with its reason into the item", "only what only the user can answer"], "the lead bundled a night's findings on one card with ten questions, half of them method");
