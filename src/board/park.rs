@@ -6,7 +6,7 @@ use ratatui::Frame;
 use crate::keys::{self, Act};
 use crate::notice::{Notice, Tone};
 use crate::peers;
-use crate::status::Item;
+use crate::status::{Group, Item};
 use crate::tasks;
 use super::widgets::{FAINT, MAUVE, MUTED, PEACH, RED, SURFACE, TEXT, bold, modal, plural, style, text_width};
 use super::clock::{now, offset};
@@ -91,8 +91,40 @@ pub(super) fn draw_park(frame: &mut Frame, name: &str, index: usize, date: Optio
     (0..CHOICES.len() as u16).map(|choice| (Rect::new(area.x, area.y + 1 + choice, area.width, 1), Hit::Choice(choice as usize))).filter(|(rect, _)| rect.y + 1 < area.bottom()).collect()
 }
 
-pub(super) fn waiting_counts(parked: &[&Item], questions: usize) -> Vec<String> {
-    let red = parked.iter().filter(|item| item.ci.as_ref().is_some_and(|ci| !ci.running())).count();
+// Parked tasks, and those waiting only for their branch to reach main, each fold into one line, as neither asks anything of the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shelf {
+    Parked,
+    OnBranch,
+}
+
+impl Shelf {
+    const ALL: [Shelf; 2] = [Shelf::Parked, Shelf::OnBranch];
+
+    pub(super) fn group(self) -> Group {
+        match self {
+            Shelf::Parked => Group::Parked,
+            Shelf::OnBranch => Group::OnBranch,
+        }
+    }
+
+    pub(super) fn subject(self) -> &'static str {
+        match self {
+            Shelf::Parked => "park",
+            Shelf::OnBranch => "on-branch",
+        }
+    }
+
+    fn counted(self) -> &'static str {
+        match self {
+            Shelf::Parked => "parked",
+            Shelf::OnBranch => "waiting for main",
+        }
+    }
+}
+
+pub(super) fn waiting_counts(shelved: &[&Item], questions: usize) -> Vec<String> {
+    let red = shelved.iter().filter(|item| item.ci.as_ref().is_some_and(|ci| !ci.running())).count();
     let mut counts = Vec::new();
     if questions > 0 {
         counts.push(plural(questions, "question"));
@@ -103,23 +135,23 @@ pub(super) fn waiting_counts(parked: &[&Item], questions: usize) -> Vec<String> 
     counts
 }
 
-pub(super) fn collapsed_text(parked: &[&Item], questions: usize) -> String {
-    let mut parts = vec![format!("{} parked", parked.len())];
-    parts.extend(waiting_counts(parked, questions));
+pub(super) fn collapsed_text(shelf: Shelf, shelved: &[&Item], questions: usize) -> String {
+    let mut parts = vec![format!("{} {}", shelved.len(), shelf.counted())];
+    parts.extend(waiting_counts(shelved, questions));
     parts.push(format!("{} shows them", keys::map().label(Act::Options)));
     parts.join(" · ")
 }
 
-pub(super) fn collapsed_line(parked: &[&Item], questions: usize, selected: bool, focused: bool) -> Line<'static> {
-    let waiting = !waiting_counts(parked, questions).is_empty();
+pub(super) fn collapsed_line(shelf: Shelf, shelved: &[&Item], questions: usize, selected: bool, focused: bool) -> Line<'static> {
+    let waiting = !waiting_counts(shelved, questions).is_empty();
     let marker = if selected && focused { Span::styled("▌", bold(super::widgets::MAUVE)) } else { Span::raw(" ") };
-    let line = Line::from(vec![marker, Span::styled("◌ ", style(MUTED)), Span::styled(collapsed_text(parked, questions), style(if waiting { PEACH } else { MUTED }))]);
+    let line = Line::from(vec![marker, Span::styled("◌ ", style(MUTED)), Span::styled(collapsed_text(shelf, shelved, questions), style(if waiting { PEACH } else { MUTED }))]);
     if selected { line.style(Style::new().bg(SURFACE)) } else { line }
 }
 
-pub(super) fn open_header(parked: &[&Item], questions: usize) -> Line<'static> {
-    let mut spans = vec![Span::styled("PARKED", bold(MUTED)), Span::styled(format!("  {}", parked.len()), style(FAINT))];
-    for count in waiting_counts(parked, questions) {
+pub(super) fn open_header(shelf: Shelf, shelved: &[&Item], questions: usize) -> Line<'static> {
+    let mut spans = vec![Span::styled(shelf.group().title(), bold(MUTED)), Span::styled(format!("  {}", shelved.len()), style(FAINT))];
+    for count in waiting_counts(shelved, questions) {
         spans.push(Span::styled(format!(" · {count}"), style(if count.contains("CI") { RED } else { PEACH })));
     }
     spans.push(Span::styled(format!("  {} hides them", keys::map().label(Act::Back)), style(FAINT)));
@@ -127,32 +159,55 @@ pub(super) fn open_header(parked: &[&Item], questions: usize) -> Line<'static> {
 }
 
 impl App {
-    pub(super) fn first_parked(&self) -> Option<usize> {
-        (0..self.tasks.len()).find(|index| self.tasks[*index].parked.is_some() && self.filtered(Column::Work, *index))
+    // A task folded into its project's line stays there.
+    pub(super) fn shelf_of(&self, item: &Item) -> Option<Shelf> {
+        if self.folded(item).is_some() {
+            return None;
+        }
+        Shelf::ALL.into_iter().find(|shelf| shelf.group() == item.group())
     }
 
-    pub(super) fn parked_hidden(&self, index: usize) -> bool {
-        !self.parked_open && self.tasks.get(index).is_some_and(|item| item.parked.is_some()) && self.first_parked() != Some(index)
+    pub(super) fn shelf_open(&self, shelf: Shelf) -> bool {
+        self.open_shelves.contains(&shelf)
     }
 
-    // The collapsed parked line stands where its first task is, and keys on it act on the line, never on that task.
-    pub(super) fn on_parked_line(&self) -> bool {
-        self.column == Column::Work && !self.parked_open && self.first_parked() == Some(self.work_selected)
+    fn first_on(&self, shelf: Shelf) -> Option<usize> {
+        (0..self.tasks.len()).find(|index| self.shelf_of(&self.tasks[*index]) == Some(shelf) && self.filtered(Column::Work, *index))
     }
 
-    pub(super) fn parked_items(&self) -> Vec<&Item> {
-        self.tasks.iter().enumerate().filter(|(index, item)| item.parked.is_some() && self.filtered(Column::Work, *index)).map(|(_, item)| item).collect()
+    pub(super) fn shelf_hidden(&self, index: usize) -> bool {
+        self.tasks.get(index).and_then(|item| self.shelf_of(item)).is_some_and(|shelf| !self.shelf_open(shelf) && self.first_on(shelf) != Some(index))
     }
 
-    pub(super) fn show_parked(&mut self, open: bool) {
-        self.parked_open = open;
-        if let Some(first) = self.first_parked().filter(|_| !open && self.tasks.get(self.work_selected).is_some_and(|item| item.parked.is_some())) {
+    // The collapsed line stands where its first task is, and keys on it act on the line, never on that task.
+    pub(super) fn on_shelf_line(&self) -> Option<Shelf> {
+        if self.column != Column::Work {
+            return None;
+        }
+        let shelf = self.tasks.get(self.work_selected).and_then(|item| self.shelf_of(item))?;
+        (!self.shelf_open(shelf) && self.first_on(shelf) == Some(self.work_selected)).then_some(shelf)
+    }
+
+    // The open shelf the selected task stands on, which esc folds back.
+    pub(super) fn open_shelf_here(&self) -> Option<Shelf> {
+        self.tasks.get(self.work_selected).and_then(|item| self.shelf_of(item)).filter(|shelf| self.shelf_open(*shelf))
+    }
+
+    pub(super) fn shelf_items(&self, shelf: Shelf) -> Vec<&Item> {
+        self.tasks.iter().enumerate().filter(|(index, item)| self.shelf_of(item) == Some(shelf) && self.filtered(Column::Work, *index)).map(|(_, item)| item).collect()
+    }
+
+    pub(super) fn show_shelf(&mut self, shelf: Shelf, open: bool) {
+        self.open_shelves.retain(|open| *open != shelf);
+        if open {
+            self.open_shelves.push(shelf);
+        } else if let Some(first) = self.first_on(shelf).filter(|_| self.tasks.get(self.work_selected).and_then(|item| self.shelf_of(item)) == Some(shelf)) {
             self.work_selected = first;
         }
     }
 
     pub(super) fn settle_selection(&mut self) {
-        if self.parked_hidden(self.work_selected) && let Some(first) = self.first_parked() {
+        if self.shelf_hidden(self.work_selected) && let Some(first) = self.tasks.get(self.work_selected).and_then(|item| self.shelf_of(item)).and_then(|shelf| self.first_on(shelf)) {
             self.work_selected = first;
         }
         if let Some(line) = self.project_line_of(self.work_selected) {
@@ -239,8 +294,12 @@ impl App {
     }
 }
 
-pub(super) fn not_on_the_line() -> crate::sh::Result<String> {
-    Notice::new(Tone::NotNow, "That is the parked line").next(format!("{} shows the parked tasks first.", keys::map().label(Act::Options))).ok()
+pub(super) fn not_on_the_line(shelf: Shelf) -> crate::sh::Result<String> {
+    let (line, tasks) = match shelf {
+        Shelf::Parked => ("the parked line", "the parked tasks"),
+        Shelf::OnBranch => ("the waiting for main line", "the tasks waiting for main"),
+    };
+    Notice::new(Tone::NotNow, format!("That is {line}")).next(format!("{} shows {tasks} first.", keys::map().label(Act::Options))).ok()
 }
 
 #[cfg(test)]
@@ -285,20 +344,20 @@ mod tests {
         assert_eq!(rows[line.1].trim_end(), "  ▌◌ 2 parked · 1 question · 1 red CI · ⏎ shows them".replace('▌', " "), "{screen}");
         assert!(find(&rows, "READY TO PUSH")[0].1 < line.1 && !screen.contains("NEEDS YOU") && !screen.contains("nightly-import") && !screen.contains("refund-mails"), "{screen}");
         press(&mut app, key(KeyCode::Down));
-        assert!(app.on_parked_line(), "the line is the last row");
+        assert!((app.on_shelf_line() == Some(Shelf::Parked)), "the line is the last row");
         press(&mut app, key(KeyCode::Down));
-        assert!(app.on_parked_line(), "nothing hides below it");
+        assert!((app.on_shelf_line() == Some(Shelf::Parked)), "nothing hides below it");
         let (rows, _) = render(&mut app, 110, 30);
         assert_eq!(rows[find(&rows, "2 parked")[0].1].trim_end(), "  ▌◌ 2 parked · 1 question · 1 red CI · ⏎ shows them", "selected, it is a row like any other");
         for task_key in ['g', 'Z'] {
             press(&mut app, key(KeyCode::Char(task_key)));
             let (rows, _) = render(&mut app, 110, 30);
-            assert!(rows.join("\n").contains("That is the parked line") && !app.parked_open, "{task_key} on the line never reaches a hidden task, and Z only parks or brings back");
+            assert!(rows.join("\n").contains("That is the parked line") && !app.shelf_open(Shelf::Parked), "{task_key} on the line never reaches a hidden task, and Z only parks or brings back");
             app.mode = Mode::Normal;
         }
         assert_eq!(tasks::park_of(&crate::lead::state_dir().unwrap(), "nightly-import@web", now()), None, "Z on the line brought no task back");
         press(&mut app, key(KeyCode::Enter));
-        assert!(app.parked_open && matches!(app.mode, Mode::Normal) && app.selected_task().is_some_and(|item| item.name == "nightly-import"), "⏎ on the line shows them");
+        assert!(app.shelf_open(Shelf::Parked) && matches!(app.mode, Mode::Normal) && app.selected_task().is_some_and(|item| item.name == "nightly-import"), "⏎ on the line shows them");
         let (rows, _) = render(&mut app, 110, 30);
         let screen = rows.join("\n");
         assert!(screen.contains("PARKED  2 · 1 question · 1 red CI  esc hides them"), "{screen}");
@@ -308,14 +367,45 @@ mod tests {
         assert!(!screen.contains("answer a question"), "outside Needs you it asks nothing of you: {screen}");
         press(&mut app, key(KeyCode::Down));
         press(&mut app, key(KeyCode::Esc));
-        assert!(!app.parked_open && app.on_parked_line(), "esc folds them back into the line, with the selection on it");
+        assert!(!app.shelf_open(Shelf::Parked) && (app.on_shelf_line() == Some(Shelf::Parked)), "esc folds them back into the line, with the selection on it");
         let (rows, _) = render(&mut app, 110, 30);
         let (x, y) = find(&rows, "2 parked")[0];
         app.work_selected = 0;
         click(&mut app, x as u16, y as u16);
-        assert!(!app.parked_open && app.on_parked_line(), "a click selects the line");
+        assert!(!app.shelf_open(Shelf::Parked) && (app.on_shelf_line() == Some(Shelf::Parked)), "a click selects the line");
         click(&mut app, x as u16, y as u16);
-        assert!(app.parked_open && matches!(app.mode, Mode::Normal), "a click on the selected line shows them, as ⏎ does");
+        assert!(app.shelf_open(Shelf::Parked) && matches!(app.mode, Mode::Normal), "a click on the selected line shows them, as ⏎ does");
+    }
+
+    #[test]
+    fn tasks_waiting_for_main_fold_into_one_line_as_parked_ones_do() {
+        crate::board::clock::pin(NOON, 0);
+        let mut waiting: Vec<Item> = ["native-menu", "invoice-export"].into_iter().map(|name| {
+            let mut item = served(name);
+            crate::status::tests::in_phase(&mut item, crate::phase::Phase::OnBranch { sha: "abc".to_string(), branch: "release/3.5".to_string() });
+            item
+        }).collect();
+        let mut app = test_app(Vec::new());
+        waiting.insert(0, served("search-filters"));
+        app.set_tasks(waiting);
+        let (rows, _) = render(&mut app, 110, 30);
+        let screen = rows.join("\n");
+        assert_eq!(rows[find(&rows, "2 waiting for main")[0].1].trim_end(), "   ◌ 2 waiting for main · ⏎ shows them", "{screen}");
+        assert!(!screen.contains("native-menu") && !screen.contains("invoice-export") && !screen.contains("WAITING FOR WORK") && !screen.contains("ON BRANCH"), "out of sight: {screen}");
+        press(&mut app, key(KeyCode::Down));
+        assert_eq!(app.on_shelf_line(), Some(Shelf::OnBranch));
+        press(&mut app, key(KeyCode::Char('g')));
+        let (rows, _) = render(&mut app, 110, 30);
+        assert!(rows.join("\n").contains("That is the waiting for main line"), "a task key on the line reaches no hidden task");
+        app.mode = Mode::Normal;
+        press(&mut app, key(KeyCode::Enter));
+        assert!(app.shelf_open(Shelf::OnBranch) && !app.shelf_open(Shelf::Parked) && app.selected_task().is_some_and(|item| item.name == "native-menu"), "⏎ shows them");
+        let (rows, _) = render(&mut app, 110, 30);
+        let screen = rows.join("\n");
+        assert!(screen.contains("ON BRANCH, WAITING FOR MAIN  2  esc hides them") && screen.contains("invoice-export"), "{screen}");
+        press(&mut app, key(KeyCode::Down));
+        press(&mut app, key(KeyCode::Esc));
+        assert!(!app.shelf_open(Shelf::OnBranch) && app.on_shelf_line() == Some(Shelf::OnBranch), "esc folds them back, the selection on the line");
     }
 
     #[test]
@@ -327,7 +417,7 @@ mod tests {
         }
         app.set_tasks(tasks);
         press(&mut app, key(KeyCode::Down));
-        assert!(app.on_parked_line());
+        assert!((app.on_shelf_line() == Some(Shelf::Parked)));
         let (rows, _) = render(&mut app, 110, 30);
         assert!(!rows.join("\n").contains("space subtasks"), "{}", rows.join("\n"));
         press(&mut app, key(KeyCode::Char(' ')));
@@ -367,7 +457,7 @@ mod tests {
         assert_eq!(app.selected_task().map(|item| item.name).as_deref(), Some("parkwin-next"), "the selection stays on the work in front of you");
         assert!(app.tasks.iter().any(|item| item.name == "search-filters" && item.group() == Group::Parked));
         app.mode = Mode::Normal;
-        app.show_parked(true);
+        app.show_shelf(Shelf::Parked, true);
         app.work_selected = app.tasks.iter().position(|item| item.name == "search-filters").unwrap();
         press(&mut app, key(KeyCode::Char('Z')));
         assert_eq!(tasks::park_of(&state, "search-filters@web", now()), None, "Z on a parked task brings it back now");

@@ -81,8 +81,8 @@ impl App {
                         let again = self.column == Column::Work && self.work_selected == index && !self.in_messages && !self.offer_panel.focused && !self.comment_panel.focused && self.ask_focus.is_none() && !self.beside.focused;
                         self.beside.focused = false;
                         (self.column, self.work_selected, self.in_messages, self.offer_panel.focused, self.comment_panel.focused, self.ask_focus) = (Column::Work, index, false, false, false, None);
-                        if again && self.on_parked_line() {
-                            self.show_parked(true);
+                        if let Some(shelf) = self.on_shelf_line().filter(|_| again) {
+                            self.show_shelf(shelf, true);
                         } else if let Some(project) = self.on_project_line().filter(|_| again) {
                             self.open_project_line(project);
                         } else if again {

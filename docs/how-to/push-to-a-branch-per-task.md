@@ -50,7 +50,7 @@ In the push window, `t` moves under `TO` to the next branch the repo offers: tho
 
 ## After the push
 
-1. The task moves under **On branch, waiting for main**, its row naming the branch.
+1. The task moves under **On branch, waiting for main**, folded into the `◌ N waiting for main` line; `⏎` on the line shows its row, and `kebbie status` names the branch: `1 commit on release/3.5 · kebbie closes it once they reach main`.
 2. You, or your release flow, merge the branch into the default branch when it is time.
 3. kebbie closes the task as done once its commits are on the default branch, and tells the lead.
 

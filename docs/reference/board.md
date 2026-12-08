@@ -68,9 +68,10 @@ Work:
 - A task's halves in other repos sit next to each other.
 - Under READY TO PUSH: [COMMENTS](#comments), the comments colleagues left on commits kebbie pushed, while any waits for you.
 - Under the groups: the [parked line](#parked) while you have parked tasks.
+- In place of the On branch group: the [waiting for main line](#on-branch-waiting-for-main) while tasks wait for their branch to reach main.
 - Last: [PROJECTS](#projects), a line per project whose tasks need nothing from you.
 - Under the tasks: the [bugs and wishes to send](#bugs-and-wishes-to-send), folded into one row until you open them, and the main checkouts with files changed outside any task.
-- A folded row, the parked line, the comments, the bugs and wishes to send or the fixed block, is selected like a task: `⏎` or a click on it once selected opens it, and `esc` on a row inside folds it back with the selection on the row.
+- A folded row, the parked line, the waiting for main line, the comments, the bugs and wishes to send or the fixed block, is selected like a task: `⏎` or a click on it once selected opens it, and `esc` on a row inside folds it back with the selection on the row.
 - After an update's recheck fixed some bugs, `✓ Fixed in kebbie <version>: N bugs you ran into` with their titles, below the bugs and wishes to send. `i` shows the list and clears the block. `↓` selects it like a row, and `⏎` on it offers **Show the list** or **Hide this**, which clears it without the list; it does not come back.
 
 The backlog has its own [page](#backlog-page).
@@ -207,7 +208,7 @@ A listed test command inside a loop, a condition or `xargs` is not recorded eith
 | Ready to push | Reported ready with its commits, for you to push. A review is optional: `v` sends it to one, and it waits under In review while the reviewer reads. |
 | Going out | On its way out without you: in its repo's push line, or ready with the lead holding [push permission](../how-to/let-the-lead-push.md) for it. |
 | CI running | Pushed, with its worktree kept until every workflow run for the pushed commit is green and the task's check after the push holds; then it closes as done. A run cancelled for a newer run on the default branch follows that run, and one cancelled while the repo's [`ci.deploy_window`](configuration.md#ci-updates-and-the-keeper) was shut is re-run once it opens. |
-| On branch, waiting for main | Pushed to a branch in a repo with [`push.branch`](configuration.md#push), its own or one tasks share, or found at rest with its commits on another branch of origin, kept open until its commits are on the default branch; then kebbie closes it as done. See [On branch, waiting for main](#on-branch-waiting-for-main). |
+| On branch, waiting for main | Pushed to a branch in a repo with [`push.branch`](configuration.md#push), its own or one tasks share, or found at rest with its commits on another branch of origin, kept open until its commits are on the default branch; then kebbie closes it as done. Folded into one line, as Parked is. See [On branch, waiting for main](#on-branch-waiting-for-main). |
 | Waiting for work | Started without work, blocked on something outside you, or kept open with nothing left on top. |
 | Waiting on | Running, and waiting for other tasks to land. See [Waiting on](#waiting-on). |
 | Queued | Waiting to start after other tasks or at a time, with no worktree, Space or Claude. |
@@ -288,6 +289,8 @@ A push whose CI failed on a job the branch was already red on stays here, marked
 A task of a repo whose [`push.branch`](configuration.md#push) names a branch, its own such as `feature/{task}` or a shared one such as `release/{next}`, lands here once it is pushed: `2 commits on feature/billing · kebbie closes it once they reach main`. Nothing merges the branch for you. The keeper looks each round, and once the task's commits are on the default branch, by a merge or a rebase, it closes the task as done and tells the lead. A closed Space or a stopped Claude does not hold it.
 
 A task pushed to a branch some other way, by hand or by a pull request's branch, lands here too: when its Claude rests with a clean worktree and its own commits sit on a branch of origin other than the default one, the keeper's next round moves it here, naming that branch, so finished work that waits only for a merge or a release never sits under Waiting for work.
+
+The group folds into one line, as [Parked](#parked) does: `◌ 2 waiting for main · ⏎ shows them`. Select it and press `⏎`, or click it twice, to show the tasks under `ON BRANCH, WAITING FOR MAIN  2  esc hides them`; `esc` folds them back. Task keys on the line act on the line only. A task that needs you leaves the line for Needs you, and one folded into its project's line stays there.
 
 - A new commit and a ready report move it back to Ready to push; the next push adds to the same branch by fast-forward, on a shared branch rebased onto it first.
 - A prompt of yours moves it under Working.
@@ -1077,7 +1080,7 @@ The actions are `work_page`, `backlog_page`, `areas_page`, `routines_page`, `set
 | Click a row | Select it. Click again for its options. |
 | Click an option, a commit or a key in the status line | Use it. |
 | Click the messages line | Open it. |
-| Click a folded row, the parked line or the bugs and wishes to send | Select it. Click again to open it. |
+| Click a folded row, the parked line, the waiting for main line or the bugs and wishes to send | Select it. Click again to open it. |
 | Click a bug to send | Select it. Click again to show its report. |
 | Click a comment | Select it. Click again to open its window. |
 | Click the card beside the tasks | Focus it, so the scroll keys scroll it. |

@@ -339,22 +339,22 @@ pub(super) fn work_lines(app: &mut App, width: usize, unfold: bool, height: usiz
             lines.push(super::fold::project_line(project, &app.folded_items(project), app.questions_of_project(project), selected, focused));
             continue;
         }
-        if item.parked.is_some() && current != Some(Group::Parked) {
+        if let Some(shelf) = app.shelf_of(item).filter(|shelf| current != Some(shelf.group())) {
             if current.is_some() {
                 lines.push(Line::default());
             }
-            current = Some(Group::Parked);
-            let parked = app.parked_items();
-            if !app.parked_open {
+            current = Some(shelf.group());
+            let shelved = app.shelf_items(shelf);
+            if !app.shelf_open(shelf) {
                 let selected = index == app.work_selected && !off_tasks;
                 if selected {
                     selected_line = lines.len();
                 }
                 rows.push((lines.len(), lines.len() + 1, Hit::Task(index)));
-                lines.push(super::park::collapsed_line(&parked, app.questions_waiting(&parked), selected, focused));
+                lines.push(super::park::collapsed_line(shelf, &shelved, app.questions_waiting(&shelved), selected, focused));
                 continue;
             }
-            lines.push(super::park::open_header(&parked, app.questions_waiting(&parked)));
+            lines.push(super::park::open_header(shelf, &shelved, app.questions_waiting(&shelved)));
         }
         if current != Some(item.group()) {
             if current.is_some() {
