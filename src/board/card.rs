@@ -336,9 +336,8 @@ fn card_keys(switch: bool, fullscreen: bool, open: bool, closing: bool) -> Strin
 }
 
 pub(super) fn draw_fullscreen(frame: &mut Frame, app: &mut App) {
-    let Mode::Fullscreen { path, index, .. } = &app.mode else { return };
-    let files = app.card_images(path);
-    let index = *index;
+    let Mode::Fullscreen { files, index, .. } = &app.mode else { return };
+    let (files, index) = (files.clone(), *index);
     let Some(file) = files.get(index).cloned() else { return };
     let full = frame.area();
     frame.render_widget(Clear, full);
@@ -456,7 +455,7 @@ impl App {
             Some(Act::Done) => return self.act(Act::Done),
             Some(Act::Back | Act::Close) => return,
             Some(Act::Fullscreen) if count > 0 && self.protocol().is_some() => {
-                self.mode = Mode::Fullscreen { path, name, scroll, index: image };
+                self.mode = Mode::Fullscreen { files, index: image, back: Box::new(Mode::Card { path, name, scroll, image }) };
                 return;
             }
             Some(Act::OpenImage) => open = files.get(image).cloned(),
@@ -472,22 +471,33 @@ impl App {
         }
     }
 
-    pub(super) fn handle_fullscreen(&mut self, path: PathBuf, name: String, scroll: u16, index: usize, key: KeyEvent) {
+    pub(super) fn handle_fullscreen(&mut self, files: Vec<PathBuf>, index: usize, back: Box<Mode>, key: KeyEvent) {
         let map = keys::map();
-        let count = self.card_images(&path).len().max(1);
-        match map.act(Ctx::Card, &key) {
-            Some(Act::Back | Act::Close | Act::Fullscreen) => self.mode = Mode::Card { path, name, scroll, image: index },
-            Some(Act::Switch) if key.code == KeyCode::Left => self.mode = Mode::Fullscreen { path, name, scroll, index: (index + count - 1) % count },
-            Some(Act::Switch) => self.mode = Mode::Fullscreen { path, name, scroll, index: (index + 1) % count },
+        let count = files.len().max(1);
+        let index = match map.act(Ctx::Card, &key) {
+            Some(Act::Back | Act::Close | Act::Fullscreen) => {
+                self.mode = shown_at(*back, index);
+                return;
+            }
+            Some(Act::Switch) if key.code == KeyCode::Left => (index + count - 1) % count,
+            Some(Act::Switch) => (index + 1) % count,
             Some(Act::OpenImage) => {
-                let file = self.card_images(&path).get(index).cloned();
-                self.mode = Mode::Fullscreen { path, name, scroll, index };
-                if let Some(file) = file {
+                if let Some(file) = files.get(index).cloned() {
                     self.open_image(&file);
                 }
+                index
             }
-            _ => self.mode = Mode::Fullscreen { path, name, scroll, index },
-        }
+            _ => index,
+        };
+        self.mode = Mode::Fullscreen { files, index, back };
+    }
+}
+
+// The window a fullscreen image returns to keeps the image the user last looked at selected.
+fn shown_at(back: Mode, index: usize) -> Mode {
+    match back {
+        Mode::Card { path, name, scroll, .. } => Mode::Card { path, name, scroll, image: index },
+        other => other,
     }
 }
 
