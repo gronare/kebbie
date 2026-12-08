@@ -11,6 +11,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- A task the lead hands work, such as a second opinion's points, or whose obstacle is decided, moves under Working until it reports again, also from Needs you and Ready to push.
 - After review findings, a task in a repo that can run no test, one of skills or notes with no test command and no Cargo.toml, package.json or the like, reports ready without a test run, and the reviewer asks for none.
 - A finished task whose commits were pushed by hand to another branch of origin moves under On branch, waiting for main, and closes by itself once they reach the default branch, instead of sitting under Waiting for work.
 - A test run whose shell line checks out another commit and then switches back is recorded as unknown, with how to test an earlier commit, instead of as a pass on the commit the line ends on; a run on a detached HEAD counts for that commit.

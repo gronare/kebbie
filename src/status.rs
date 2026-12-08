@@ -1691,6 +1691,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_task_the_lead_hands_work_shows_under_working_until_it_reports_again() {
+        let looped = crate::review::Looped { rounds: 1, line: "review stopped after 1 rounds: all 1 finding fixed".to_string(), ..Default::default() };
+        for report in ["ready", "needs-you"] {
+            let mut item = task(Some("idle"), Some(report), 2);
+            item.verdict = Some(crate::review::Shown { looped: Some(looped.clone()), ..in_review(false, 1, true, false) });
+            moved(&mut item, &Event::Reported { state: report, head: Some("abc"), committed: true, pushing: false });
+            assert_eq!(item.group(), Group::NeedsYou, "{report}: the stopped review waits on you");
+            moved(&mut item, &Event::TurnBegan { by_user: false });
+            moved(&mut item, &Event::Resumed);
+            assert_eq!(at(&mut item, Some("working")), Group::Working, "{report}: the lead passed it a second opinion's points, and it works on them");
+            moved(&mut item, &Event::Reported { state: report, head: Some("abc"), committed: true, pushing: false });
+            assert_eq!(item.group(), Group::NeedsYou, "{report}: its next report puts it back");
+        }
+    }
+
+    #[test]
     fn in_review_holds_a_task_only_while_its_reviewer_reads_and_review_is_optional_for_ready_to_push() {
         let reviewed = |shown: crate::review::Shown| { let mut item = task(Some("idle"), Some("ready"), 2); item.verdict = Some(shown); item };
         let running = reviewed(crate::review::Shown { verdict: None, stale: false, running: true, held: true, file: PathBuf::new(), looped: None, at: 0 });

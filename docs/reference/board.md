@@ -216,8 +216,8 @@ A listed test command inside a loop, a condition or `xargs` is not recorded eith
 
 kebbie keeps one phase per task, and only what changes it writes it: its start, the first prompt it takes up, its report, its question and your answer, a push and its hand-over, a CI verdict, an API error it will not resume. The group follows that phase.
 
-- Whether its Claude is mid-turn shows as the row's `◐`, never as a move. A task reading kebbie's update notice, or one the lead tells to fix a commit, stays in its group until it reports.
-- Only a prompt of your own, typed into its Space or sent as your answer, moves a task that waits for you or for work under Working. A message from the lead, another task or kebbie does not.
+- Whether its Claude is mid-turn shows as the row's `◐`, never as a move. A task reading kebbie's update notice or another task's message stays in its group until it reports.
+- A prompt of your own, typed into its Space or sent as your answer, moves a task that waits for you or for work under Working. So does the lead's word, or the decision on its obstacle, to a task that waits for work, that reported needs-you or that waits under Ready to push, such as the lead passing it a second opinion's points: it stays under Working until it reports again.
 - Five things put a task under Needs you whatever its phase, for as long as they last: Claude's own prompt on its screen, an open question, messages held behind your draft, a start prompt typed but not sent, and landed work kebbie leaves to you.
 
 ### Needs you

@@ -220,9 +220,13 @@ mod tests {
         assert_eq!(phase(), Some(Phase::Working));
         stop(true);
         assert_eq!(phase(), Some(Phase::NeedsYou(Why::Unreported)), "and the stop after it, still without one, waits for the user");
-        prompt(&crate::messages::delivered("lead", "fix the second commit"));
         prompt(&crate::messages::delivered("kebbie", "kebbie was updated"));
-        assert_eq!(phase(), Some(Phase::NeedsYou(Why::Unreported)), "the inbox's raw content from the lead or kebbie moves nothing");
+        assert_eq!(phase(), Some(Phase::NeedsYou(Why::Unreported)), "kebbie's notice moves nothing");
+        prompt(&crate::messages::delivered("lead", "fix the second commit"));
+        assert_eq!(phase(), Some(Phase::Working), "the lead's word hands it work");
+        stop(false);
+        stop(true);
+        assert_eq!(phase(), Some(Phase::NeedsYou(Why::Unreported)));
         prompt("go on");
         assert_eq!(phase(), Some(Phase::Working), "the user's own prompt does");
         let refused = crate::report::report(&slot.path, Some("ready"), Some("push and close"), None, &[], None, None, None, "refunds done").unwrap_err();

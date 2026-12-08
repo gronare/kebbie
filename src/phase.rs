@@ -214,7 +214,7 @@ pub fn next(current: Option<&Phase>, event: &Event) -> Option<Phase> {
             _ => return None,
         },
         Event::Resumed => match current {
-            Some(Phase::Idle) => Phase::Working,
+            Some(Phase::Idle | Phase::NeedsYou(Why::Report | Why::Unreported) | Phase::Ready { .. }) => Phase::Working,
             _ => return None,
         },
         Event::TurnEndedUnreported => match current {
@@ -483,8 +483,10 @@ mod tests {
         for phase in [Phase::Working, Phase::Staged { head: None }, Phase::Pushing { ahead: 1 }, Phase::CiRunning { sha: "abc".to_string() }, Phase::NeedsYou(Why::Question)] {
             assert_eq!(next(Some(&phase), &Event::SubtaskAdded), None, "{phase:?}");
         }
-        assert_eq!(next(Some(&Phase::Idle), &Event::Resumed), Some(Phase::Working), "an obstacle's decision or the lead's word hands a waiting task its work");
-        for current in [Phase::Ready { head: None }, Phase::NeedsYou(Why::Stopped), Phase::CiRunning { sha: "abc".to_string() }] {
+        for current in [Phase::Idle, Phase::NeedsYou(Why::Report), Phase::NeedsYou(Why::Unreported), Phase::Ready { head: None }] {
+            assert_eq!(next(Some(&current), &Event::Resumed), Some(Phase::Working), "an obstacle's decision or the lead's word hands a task its work: {current:?}");
+        }
+        for current in [Phase::NeedsYou(Why::Stopped), Phase::NeedsYou(Why::Question), Phase::NeedsYou(Why::Verify), Phase::Staged { head: None }, Phase::Pushing { ahead: 0 }, Phase::CiRunning { sha: "abc".to_string() }, Phase::CiRed { sha: "abc".to_string() }] {
             assert_eq!(next(Some(&current), &Event::Resumed), None, "{current:?}");
         }
         let staged = Phase::Staged { head: Some("abc".to_string()) };
