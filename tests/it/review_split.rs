@@ -271,3 +271,35 @@ end, 100)
     let seen = fs::read_to_string(&seen).unwrap();
     assert!(seen.contains("fast-diff") && !seen.contains("slow-diff"), "the newer file's diff stays: {seen}");
 }
+
+#[test]
+#[ignore = "needs nvim 0.10 or newer on PATH, which CI does not install: cargo test --test it review_split:: -- --ignored"]
+fn a_narrow_diff_bar_keeps_the_path_and_a_gap_before_the_file_counter() {
+    let split = Split::new("winbar");
+    let dir = split.dir();
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("agent"), "p_claude\n").unwrap();
+    fs::write(dir.join("pane"), "p_view\n").unwrap();
+    split.view_running();
+    fs::write(dir.join("shown.json"), r#"{"path":"app/models/similar_items.rb","title":"subtask 4 · 5 commits","sha":"3e7cc8f","short":"f299485..3e7cc8f","index":2,"count":14,"diff":["echo","x"]}"#).unwrap();
+    let seen = split.root.join("seen.txt");
+    let drive = split.root.join("drive.lua");
+    fs::write(&drive, format!(r#"
+vim.o.columns = 52
+KebbieReview.load()
+vim.defer_fn(function()
+  local win = vim.api.nvim_get_current_win()
+  local bar = vim.api.nvim_eval_statusline(vim.wo[win].winbar, {{ winid = win, use_winbar = true }}).str
+  local out = io.open("{0}", "w")
+  out:write(bar)
+  out:close()
+  vim.cmd("qa!")
+end, 300)
+"#, seen.display())).unwrap();
+    let lua = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/review.lua");
+    let output = Command::new("nvim").args(["--clean", "--headless", "-S", lua, "-S"]).arg(&drive).current_dir(&split.slot)
+        .env("REVIEW_DIR", &dir).env("HERDR_BIN_PATH", split.root.join("herdr")).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let bar = fs::read_to_string(&seen).unwrap();
+    assert!(bar.starts_with(" app/models/similar_items.rb") && bar.trim_end().ends_with("  2/14"), "the path stays whole and the counter apart: {bar:?}");
+}

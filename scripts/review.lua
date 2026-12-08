@@ -123,10 +123,11 @@ local function is_real_file(buf)
 end
 
 local function update_bars()
-  local where = shown.path == "" and "nothing to show" or (shown.path .. "  %#Comment#· " .. shown.title .. (shown.sha ~= "" and (" · " .. shown.short) or "") .. "%*")
+  -- %< cuts a narrow bar after the path, never the path, and the counter keeps a gap of its own.
+  local where = shown.path == "" and "nothing to show" or (shown.path .. "%<  %#Comment#· " .. shown.title .. (shown.sha ~= "" and (" · " .. shown.short) or "") .. "%*")
   local right = stale and "%#DiagnosticWarn#changed on disk · u reloads%*  " or ""
   local count = shown.count > 0 and (shown.index .. "/" .. shown.count) or ""
-  vim.wo[diff_win].winbar = " " .. where .. "%=" .. right .. "%#Comment#" .. count .. "%* "
+  vim.wo[diff_win].winbar = " " .. where .. "%=  " .. right .. "%#Comment#" .. count .. "%* "
   local note = sent > 0 and ("  ·  " .. sent .. " sent to Claude") or ""
   vim.wo[diff_win].statusline = " %#Comment#drag selects · c comments · y copies · o edits the file" .. note .. "%*%=%#Comment#" .. (vim.wo[diff_win].wrap and "wrap" or "nowrap") .. "%* "
 end
