@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use kebbie_hub_protocol::{CommitTests, TestsState};
 use serde_json::{Value, json};
 
 use crate::lead::state_dir;
@@ -900,6 +902,7 @@ const RAN_NONE: &str = "it ran no tests";
 const QUEUED: &str = "it waited for a build slot and never ran";
 const LOW_DISK: &str = "the disk under the worktree was too full for a build, so it never ran";
 const NEVER_ENDED: &str = "kebbie never saw it end";
+const PER_COMMIT: &str = "kebbie's own run of each commit";
 const MOVED: &str = "a git command after it in the same line changed the code checked out, so kebbie cannot tell which commit it ran on";
 const BACKGROUND_GIVE_UP: u64 = 24 * 60 * 60;
 const UNVERIFIED: &str = " · unverified: recorded without a sandbox";
@@ -1290,18 +1293,19 @@ pub fn brief_for(state: &Path, address: &str, worktree: &Path, sha: &str, commit
     let mut text = brief(&runs, |run| current(&run.code), judge, hook_in(state, address, &seen), &unrecorded);
     if commits.len() > 1 {
         text.push('\n');
-        text.push_str(&each_commit(&runs, commits, |run| covered(run)));
+        text.push_str(&each_commit(&runs, commits, |run| covered(run), &crate::commit_tests::results(state, address)));
     }
     text
 }
 
 // One line per commit under review with the newest result of each command that ran on its code, so per-commit runs read as covering their own commit.
-pub fn each_commit(runs: &[Run], commits: &[Reviewed], covered: impl Fn(&Run) -> Vec<String>) -> String {
+pub fn each_commit(runs: &[Run], commits: &[Reviewed], covered: impl Fn(&Run) -> Vec<String>, kebbies: &BTreeMap<String, CommitTests>) -> String {
     let owners: Vec<Vec<String>> = runs.iter().map(&covered).collect();
-    let mut lines = vec!["Each commit under review, oldest first, with the newest result of each test command kebbie recorded on its own code (✓ passed, ✗ failed, ? result unknown). A passing run is needed on each commit that ends a part, the last of its subtask's commits and the branch's last; a commit inside a part needs none, and commits in one order group go out together, so a push never stops inside a group:".to_string()];
+    let mut lines = vec![format!("Each commit under review, oldest first, with the newest result of each test command kebbie recorded on its own code and of {PER_COMMIT}, which tests each commit apart from the task (✓ passed, ✗ failed, ? result unknown). A passing run is needed on each commit that ends a part, the last of its subtask's commits and the branch's last; a commit inside a part needs none, and commits in one order group go out together, so a push never stops inside a group:")];
     for commit in commits {
         let mut seen: Vec<(&str, &str)> = Vec::new();
-        let mut results = Vec::new();
+        let own = kebbies.get(&commit.sha).map(|tests| tests.state);
+        let mut results: Vec<String> = match own { Some(TestsState::Passed) => vec![format!("✓ {PER_COMMIT}")], Some(TestsState::Failed) => vec![format!("✗ {PER_COMMIT}")], Some(TestsState::Running) => vec![format!("? {PER_COMMIT}, still running")], _ => Vec::new() };
         for (run, owner) in runs.iter().zip(&owners).rev() {
             if !owner.contains(&commit.sha) || seen.contains(&(run.command.as_str(), run.runner.as_str())) {
                 continue;
@@ -1312,7 +1316,7 @@ pub fn each_commit(runs: &[Run], commits: &[Reviewed], covered: impl Fn(&Run) ->
         }
         let group = commit.group.as_ref().map(|group| format!(" · order group {group}")).unwrap_or_default();
         let part = if commit.ends_part { " · ends a part" } else { "" };
-        let passed = runs.iter().zip(&owners).any(|(run, owner)| owner.contains(&commit.sha) && run.result == Outcome::Passed);
+        let passed = own == Some(TestsState::Passed) || runs.iter().zip(&owners).any(|(run, owner)| owner.contains(&commit.sha) && run.result == Outcome::Passed);
         let results = if results.is_empty() { "no run on its code".to_string() } else if passed { results.join(", ") } else { format!("{}, none passed", results.join(", ")) };
         lines.push(format!("- {} {}{group}{part}: {results}", &commit.sha[..7.min(commit.sha.len())], commit.subject));
     }
@@ -2160,6 +2164,27 @@ test result: ok. 3 passed; 0 failed; 0 ignored
 
     fn reviewed(sha: &str, subject: &str, ends_part: bool) -> Reviewed {
         Reviewed { sha: sha.to_string(), subject: subject.to_string(), ends_part, group: None }
+    }
+
+    #[test]
+    fn kebbies_own_run_of_each_commit_covers_that_commit_in_the_reviewers_brief() {
+        let dir = repo();
+        let state = crate::sh::test_dir("evidence-kebbies-run");
+        fs::write(dir.join("a"), "two\n").unwrap();
+        commit_all(&dir, "the model");
+        let first = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        fs::write(dir.join("a"), "three\n").unwrap();
+        commit_all(&dir, "the view");
+        let second = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        crate::state::write(&state.join("commit-tests").join("billing@app.json"), json!({ first.clone(): { "state": "passed", "at": 1, "noted": 1 }, second.clone(): { "state": "failed", "at": 2, "noted": 2 } }).to_string()).unwrap();
+        let text = brief_for(&state, "billing@app", &dir, &second, &[reviewed(&first, "the model", true), reviewed(&second, "the view", true)]);
+        assert!(text.contains(&format!("- {} the model · ends a part: ✓ kebbie's own run of each commit\n", &first[..7])), "a commit kebbie's own run passed needs no run of the task's: {text}");
+        assert!(text.contains(&format!("- {} the view · ends a part: ✗ kebbie's own run of each commit, none passed", &second[..7])), "{text}");
+        crate::state::write(&state.join("commit-tests").join("billing@app.json"), json!({ second.clone(): { "state": "running", "at": 3, "noted": 3 } }).to_string()).unwrap();
+        let running = brief_for(&state, "billing@app", &dir, &second, &[reviewed(&first, "the model", true), reviewed(&second, "the view", true)]);
+        assert!(running.contains(&format!("- {} the view · ends a part: ? kebbie's own run of each commit, still running, none passed", &second[..7])), "{running}");
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(state).unwrap();
     }
 
     #[test]

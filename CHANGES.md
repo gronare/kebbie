@@ -11,6 +11,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### Fixed
 
 - A test run whose shell line checks out another commit and then switches back is recorded as unknown, with how to test an earlier commit, instead of as a pass on the commit the line ends on; a run on a detached HEAD counts for that commit.
+- The reviewer counts kebbie's own run of each commit as that commit's test run, so it no longer asks a task to run again the tests kebbie already ran on it.
 - The review split's diff header keeps the file's path whole in a narrow pane, with a gap before its file counter, instead of cutting the path and gluing the counter onto the sha range.
 - The review split's bar holds only what ← and → reach: subtasks already pushed read "subtasks 1–3 on main" instead of "↑ 3 pushed", a subtask's commits are listed by subject under it, where a click or shift-→ picks one, instead of as tabs of bare shas.
 - A task whose Claude runs without its role, as after herdr resumed it on its own, is told when kebbie refuses it a command such as kebbie subtasks that kebbie restart gives it its role back, instead of being sent to a terminal.
