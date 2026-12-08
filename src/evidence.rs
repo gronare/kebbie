@@ -1255,12 +1255,13 @@ fn hook_in(state: &Path, address: &str, seen: &Seen) -> Hook {
     }
 }
 
-// A commit under review, with whether it ends a part: the last of its subtask's commits in branch order, or the branch's last.
+// A commit under review, with its order group and whether it ends a part: the last of its subtask's commits in branch order that no later commit of its group follows, or the branch's last.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reviewed {
     pub sha: String,
     pub subject: String,
     pub ends_part: bool,
+    pub group: Option<String>,
 }
 
 // A run counts for the review when it ran on the reviewed commit's tree, so a reworded commit keeps it; uncommitted work since does not make it stale, as the reviewer reads commits.
@@ -1289,7 +1290,7 @@ pub fn brief_for(state: &Path, address: &str, worktree: &Path, sha: &str, commit
 // One line per commit under review with the newest result of each command that ran on its code, so per-commit runs read as covering their own commit.
 pub fn each_commit(runs: &[Run], commits: &[Reviewed], covered: impl Fn(&Run) -> Vec<String>) -> String {
     let owners: Vec<Vec<String>> = runs.iter().map(&covered).collect();
-    let mut lines = vec!["Each commit under review, oldest first, with the newest result of each test command kebbie recorded on its own code (✓ passed, ✗ failed, ? result unknown). A passing run is needed on each commit that ends a part, the last of its subtask's commits and the branch's last; a commit inside a part needs none:".to_string()];
+    let mut lines = vec!["Each commit under review, oldest first, with the newest result of each test command kebbie recorded on its own code (✓ passed, ✗ failed, ? result unknown). A passing run is needed on each commit that ends a part, the last of its subtask's commits and the branch's last; a commit inside a part needs none, and commits in one order group go out together, so a push never stops inside a group:".to_string()];
     for commit in commits {
         let mut seen: Vec<(&str, &str)> = Vec::new();
         let mut results = Vec::new();
@@ -1301,10 +1302,11 @@ pub fn each_commit(runs: &[Run], commits: &[Reviewed], covered: impl Fn(&Run) ->
             let symbol = match run.result { Outcome::Passed => "✓", Outcome::Failed => "✗", Outcome::Unknown => "?" };
             results.push(format!("{symbol} `{}`{}", run.command, with_changes(run)));
         }
+        let group = commit.group.as_ref().map(|group| format!(" · order group {group}")).unwrap_or_default();
         let part = if commit.ends_part { " · ends a part" } else { "" };
         let passed = runs.iter().zip(&owners).any(|(run, owner)| owner.contains(&commit.sha) && run.result == Outcome::Passed);
         let results = if results.is_empty() { "no run on its code".to_string() } else if passed { results.join(", ") } else { format!("{}, none passed", results.join(", ")) };
-        lines.push(format!("- {} {}{part}: {results}", &commit.sha[..7.min(commit.sha.len())], commit.subject));
+        lines.push(format!("- {} {}{group}{part}: {results}", &commit.sha[..7.min(commit.sha.len())], commit.subject));
     }
     lines.join("\n")
 }
@@ -2124,7 +2126,7 @@ test result: ok. 3 passed; 0 failed; 0 ignored
     }
 
     fn reviewed(sha: &str, subject: &str, ends_part: bool) -> Reviewed {
-        Reviewed { sha: sha.to_string(), subject: subject.to_string(), ends_part }
+        Reviewed { sha: sha.to_string(), subject: subject.to_string(), ends_part, group: None }
     }
 
     #[test]
@@ -2150,6 +2152,9 @@ test result: ok. 3 passed; 0 failed; 0 ignored
         assert!(text.contains(&format!("- {} the view · ends a part: ✓ `cargo test`", &second[..7])), "{text}");
         let inside = brief_for(&state, "billing@app", &dir, &second, &[reviewed(&first, "the model", false), reviewed(&second, "the view", true)]);
         assert!(inside.contains(&format!("- {} the model: ✓", &first[..7])), "a commit inside a part is not marked as ending one: {inside}");
+        let bound = |sha: &str, subject: &str, ends_part: bool| Reviewed { group: Some("g1".to_string()), ..reviewed(sha, subject, ends_part) };
+        let grouped = brief_for(&state, "billing@app", &dir, &second, &[bound(&first, "the model", false), bound(&second, "the view", true)]);
+        assert!(grouped.contains(&format!("- {} the model · order group g1: ✓", &first[..7])) && grouped.contains(&format!("- {} the view · order group g1 · ends a part: ✓", &second[..7])) && grouped.contains("a push never stops inside a group"), "the brief names each commit's order group: {grouped}");
         git(&dir, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "--allow-empty", "-m", "the same tree"]).unwrap();
         let same = git(&dir, &["rev-parse", "HEAD"]).unwrap();
         git(&dir, &["reset", "--quiet", "--keep", &first]).unwrap();

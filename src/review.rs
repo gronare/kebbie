@@ -753,7 +753,7 @@ fn review(repo: &Path, slot: &Slot, address: &str, state: &Path, which: Which, s
     let rules = &settings.rules_skill.value;
     let rules_file = self::rules_file(rules, &slot.path, &kebbie);
     let quoted = quoted_rules(rules);
-    let reviewed = reviewed_commits(&slot.path, &crate::repo::tracking(&upstream), &sha, &tasks::subtasks_for(&slot.path, true).items);
+    let reviewed = reviewed_commits(&slot.path, &crate::repo::tracking(&upstream), &sha, &tasks::subtasks_for(&slot.path, true));
     let tests = with_test_commands(&crate::evidence::brief_for(state, address, &slot.path, &sha, &reviewed), &settings.test_commands.value, settings.tests_lint_command.value.as_deref());
     let docs = if settings.docs_required.value { Some(docs_brief(&slot.path, &upstream, &sha, &kebbie.join(KEEP_DOCS))?) } else { None };
     let card = crate::report::card_in(state, address).map(|card| card.text);
@@ -1346,13 +1346,16 @@ fn with_test_commands(tests: &str, commands: &[String], lint: Option<&str>) -> S
     [Some(tests.to_string()).filter(|tests| !tests.is_empty()), own, lint].into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
-// The commits under review, oldest first, each marked when it ends a part: the last of its subtask's commits in branch order, or the branch's last.
-fn reviewed_commits(worktree: &Path, base: &str, sha: &str, subtasks: &[tasks::Subtask]) -> Vec<crate::evidence::Reviewed> {
+// The commits under review, oldest first, each with its order group and marked when it ends a part: the last of its subtask's commits in branch order that no later commit of its group follows, since a push never splits a group, or the branch's last.
+fn reviewed_commits(worktree: &Path, base: &str, sha: &str, subtasks: &tasks::Subtasks) -> Vec<crate::evidence::Reviewed> {
     let log = git(worktree, &["log", "--reverse", "--format=%H %s", &format!("{base}..{sha}")]).unwrap_or_default();
     let shas: Vec<(String, String)> = log.lines().filter_map(|line| line.split_once(' ').map(|(sha, subject)| (sha.to_string(), subject.to_string())).or_else(|| (!line.is_empty()).then(|| (line.to_string(), String::new())))).collect();
-    let ends: Vec<usize> = subtasks.iter().filter_map(|subtask| subtask.head().filter(|head| !head.is_empty()).and_then(|head| shas.iter().position(|(sha, _)| sha.starts_with(head)))).collect();
+    let ends: Vec<usize> = subtasks.items.iter().filter_map(|subtask| subtask.head().filter(|head| !head.is_empty()).and_then(|head| shas.iter().position(|(sha, _)| sha.starts_with(head)))).collect();
+    let groups: Vec<Option<String>> = shas.iter().map(|(sha, _)| subtasks.order.iter().find(|placed| !placed.sha.is_empty() && (sha.starts_with(&placed.sha) || placed.sha.starts_with(sha.as_str()))).and_then(|placed| placed.group.clone())).collect();
     let last = shas.len().saturating_sub(1);
-    shas.into_iter().enumerate().map(|(at, (sha, subject))| crate::evidence::Reviewed { sha, subject, ends_part: at == last || ends.contains(&at) }).collect()
+    let bound_on = |at: usize| groups[at].as_ref().is_some_and(|group| groups[at + 1..].iter().any(|later| later.as_ref() == Some(group)));
+    let ends_part: Vec<bool> = (0..shas.len()).map(|at| at == last || (ends.contains(&at) && !bound_on(at))).collect();
+    shas.into_iter().zip(groups).zip(ends_part).map(|(((sha, subject), group), ends_part)| crate::evidence::Reviewed { sha, subject, ends_part, group }).collect()
 }
 
 // The user sent one subtask to review from the phone: its commits are the ones to review, the rest of the branch the context they sit in.
@@ -1660,10 +1663,16 @@ mod tests {
         }
         let part = |id: &str, commits: &[&String]| tasks::Subtask { id: id.to_string(), number: 1, title: id.to_string(), state: tasks::SubtaskState::InProgress, commits: commits.iter().map(|sha| tasks::SubtaskCommit { sha: sha[..7].to_string(), subject: String::new(), accepted: false }).collect(), pushed: Vec::new(), extra: false, added: None, contiguous: true, waits_for: None };
         let parts = [part("model", &[&shas[0], &shas[1]]), part("view", &[&shas[2]])];
-        let reviewed = reviewed_commits(&dir, "main~4", &shas[3], &parts);
+        let subtasks = tasks::Subtasks { items: parts.to_vec(), ..Default::default() };
+        let reviewed = reviewed_commits(&dir, "main~4", &shas[3], &subtasks);
         let ends: Vec<(&str, bool)> = reviewed.iter().map(|commit| (commit.subject.as_str(), commit.ends_part)).collect();
         assert_eq!(ends, [("Add the model", false), ("Name the model", true), ("Add the view", true), ("Tidy the view", true)], "the last commit of each subtask ends a part, and so does the branch's last");
         assert_eq!(reviewed[0].sha, shas[0], "the full sha, so the brief can match runs by it");
+        let placed = |sha: &String, group: Option<&str>| tasks::Placed { sha: sha[..7].to_string(), group: group.map(str::to_string), ..Default::default() };
+        let grouped = tasks::Subtasks { items: parts.to_vec(), order: vec![placed(&shas[0], None), placed(&shas[1], Some("g1")), placed(&shas[2], Some("g1")), placed(&shas[3], None)], ..Default::default() };
+        let reviewed = reviewed_commits(&dir, "main~4", &shas[3], &grouped);
+        let ends: Vec<(&str, bool, Option<&str>)> = reviewed.iter().map(|commit| (commit.subject.as_str(), commit.ends_part, commit.group.as_deref())).collect();
+        assert_eq!(ends, [("Add the model", false, None), ("Name the model", false, Some("g1")), ("Add the view", true, Some("g1")), ("Tidy the view", true, None)], "a push cannot stop inside an order group, so a subtask's last commit that a later commit of its group follows ends no part");
         fs::remove_dir_all(dir).unwrap();
     }
 
