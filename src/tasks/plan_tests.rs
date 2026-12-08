@@ -6,7 +6,7 @@ fn titles(words: &[&str]) -> Vec<String> {
 }
 
 fn commit_of(sha: &str, subject: &str, accepted: bool) -> Unpushed {
-    Unpushed { sha: sha.to_string(), subject: subject.to_string(), code: format!("code of {sha}"), accepted }
+    Unpushed { sha: sha.to_string(), subject: subject.to_string(), code: format!("code of {sha}"), accepted, tree: String::new() }
 }
 
 fn part(id: &str, title: &str, done: bool) -> Part {
@@ -98,8 +98,8 @@ fn unmarked_subtasks_with_commits_are_ready_once_a_later_one_holds_commits_and_t
     let listed = plan(parts, noted);
     let expected: Vec<State> = std::iter::repeat_n(State::Ready, 14).chain([State::InProgress]).collect();
     assert_eq!(states(&derive(Some(&listed), &[], &commits, true).0), expected, "work moved past each of the first fourteen, so only the last is in progress");
-    assert_eq!(states(&derive_reported(Some(&listed), &[], &commits, &PastHead::default(), false, true).0), vec![State::Ready; 15], "the task reported ready, so the last is ready too");
-    assert_eq!(states(&derive_reported(Some(&listed), &[], &commits, &PastHead::default(), true, true).0)[14], State::InProgress, "a task at work again has its last subtask in progress");
+    assert_eq!(states(&derive_reported(Some(&listed), &[], &commits, &PastHead::default(), &[], false, true).0), vec![State::Ready; 15], "the task reported ready, so the last is ready too");
+    assert_eq!(states(&derive_reported(Some(&listed), &[], &commits, &PastHead::default(), &[], true, true).0)[14], State::InProgress, "a task at work again has its last subtask in progress");
     let on = Plan { on: Some("s3".to_string()), ..listed.clone() };
     assert_eq!(states(&derive(Some(&on), &[], &commits, true).0)[2], State::InProgress, "the subtask kebbie subtasks on named stays in progress");
 }
@@ -182,7 +182,7 @@ fn a_commit_counts_as_pushed_once_the_default_branch_gained_its_change_and_a_sub
 
 #[test]
 fn an_open_commit_with_the_same_change_as_a_pushed_one_stays_in_sight() {
-    let same = |sha: &str| Unpushed { sha: sha.to_string(), subject: format!("subject {sha}"), code: "same".to_string(), accepted: false };
+    let same = |sha: &str| Unpushed { sha: sha.to_string(), subject: format!("subject {sha}"), code: "same".to_string(), accepted: false, tree: String::new() };
     let listed = plan(vec![part("model", "Model", true), part("again", "Again", true)], [seen("model", &["same"]), seen("again", &["same"])].concat());
     let (subtasks, _) = derive(Some(&listed), &["same".to_string()], &[same("aaa"), same("bbb")], false);
     assert_eq!((subtasks.pushed.len(), shas(&subtasks)), (1, vec![("again".to_string(), vec!["bbb"])]), "one landed copy pushes one commit and hides one");
@@ -508,16 +508,16 @@ fn a_commit_past_head_keeps_its_noted_subtask_and_an_amend_there_takes_the_subta
     let noted = plan(vec![part("model", "Model", true), part("command", "Command", true), part("docs", "Docs", false)], [seen("model", &["a"]), seen("command", &["b"]), seen("docs", &["c"])].concat());
     let past = |codes: &[&str], diverged: bool| PastHead { codes: titles(codes), diverged };
     let open = |pairs: &[(&str, &str)]| pairs.iter().map(|(code, subject)| Unpushed { code: code.to_string(), ..commit_of(&format!("{code}1"), subject, false) }).collect::<Vec<_>>();
-    let (_, behind) = derive_reported(Some(&noted), &[], &open(&[("a", "subject of a")]), &past(&["b", "c"], false), false, false);
+    let (_, behind) = derive_reported(Some(&noted), &[], &open(&[("a", "subject of a")]), &past(&["b", "c"], false), &[], false, false);
     assert_eq!(behind.commits.iter().map(|seen| (seen.code.as_str(), seen.subtask.as_str())).collect::<Vec<_>>(), [("a", "model"), ("b", "command"), ("c", "docs")], "a HEAD behind the tip keeps the records of the commits past it");
     assert!(behind.parts.iter().all(|part| part.id == "docs" || part.done), "and the subtasks holding them stay done");
-    let (made, _) = derive_reported(Some(&noted), &[], &open(&[("a", "subject of a"), ("n", "new")]), &past(&["b", "c"], false), false, false);
+    let (made, _) = derive_reported(Some(&noted), &[], &open(&[("a", "subject of a"), ("n", "new")]), &past(&["b", "c"], false), &[], false, false);
     assert_eq!(shas(&made)[2], ("docs".to_string(), vec!["n1"]), "a commit made on an earlier HEAD takes no subtask whose commit is only past HEAD, but the one commits go to now");
-    let amended = derive_reported(Some(&noted), &[], &open(&[("a2", "subject of a")]), &past(&["a", "b", "c"], true), false, false).0;
-    let reworded = derive_reported(Some(&noted), &[], &open(&[("a3", "a new subject")]), &past(&["a", "b", "c"], true), false, false).0;
+    let amended = derive_reported(Some(&noted), &[], &open(&[("a2", "subject of a")]), &past(&["a", "b", "c"], true), &[], false, false).0;
+    let reworded = derive_reported(Some(&noted), &[], &open(&[("a3", "a new subject")]), &past(&["a", "b", "c"], true), &[], false, false).0;
     assert_eq!((shas(&amended)[0].clone(), shas(&reworded)[0].clone()), (("model".to_string(), vec!["a21"]), ("model".to_string(), vec!["a31"])), "an amend there, with its subject or a new one, takes the subtask of the commit it replaced");
     let at_tip = open(&[("a", "subject of a"), ("b", "subject of b"), ("c", "subject of c")]);
-    assert_eq!(shas(&derive_reported(Some(&behind), &[], &at_tip, &PastHead::default(), false, false).0), [("model".to_string(), vec!["a1"]), ("command".to_string(), vec!["b1"]), ("docs".to_string(), vec!["c1"])]);
+    assert_eq!(shas(&derive_reported(Some(&behind), &[], &at_tip, &PastHead::default(), &[], false, false).0), [("model".to_string(), vec!["a1"]), ("command".to_string(), vec!["b1"]), ("docs".to_string(), vec!["c1"])]);
 }
 
 #[test]
@@ -546,3 +546,50 @@ fn a_detached_checkout_of_an_earlier_commit_and_an_amend_there_keep_each_later_c
     assert_eq!(held(&state), expected("fourth, amended"), "an amend with a new subject on the detached commit, replayed under the rest, keeps every commit in its subtask");
     cleanup(dir, origin, &slot);
 }
+
+#[test]
+fn a_squash_to_one_commit_per_subtask_keeps_each_commit_under_the_subtask_whose_last_commit_left_its_tree() {
+    let noted = plan(vec![part("one", "Guide one", true), part("two", "Guide two", true), part("three", "Guide three", false)], [seen("one", &["a1", "a2"]), seen("two", &["b1", "b2"]), seen("three", &["c1", "c2"])].concat());
+    let noted = Plan { commits: noted.commits.iter().map(|seen| Seen { sha: format!("sha {}", seen.code), ..seen.clone() }).collect(), ..noted };
+    let trees: Vec<(String, String)> = ["a1", "a2", "b1", "b2", "c1", "c2"].iter().map(|code| (format!("sha {code}"), format!("tree {code}"))).collect();
+    let squashed: Vec<Unpushed> = ["a2", "b2", "c2"].iter().enumerate().map(|(at, last)| Unpushed { tree: format!("tree {last}"), ..rewritten_code(&format!("x{at}"), &format!("guide {at}")) }).collect();
+    assert_eq!(shas(&derive_reported(Some(&noted), &[], &squashed, &PastHead::default(), &trees, false, false).0), [("one".to_string(), vec!["x0"]), ("two".to_string(), vec!["x1"]), ("three".to_string(), vec!["x2"])], "each squashed commit takes the subtask of the commit whose tree it carries");
+    assert_eq!(shas(&derive(Some(&noted), &[], &squashed, false).0)[2], ("three".to_string(), vec![]), "without the trees the squash piles onto the first subtasks, as the fault did");
+}
+
+#[test]
+fn a_squash_of_a_tasks_branch_through_git_keeps_each_commit_under_its_own_subtask() {
+    let (dir, origin, slot, upstream, state, address) = hooked_task();
+    commit(&slot.path, "model-b", "model part b");
+    assert!(noted_after(&state, &address, &bash_in(&slot.path, "git commit -m 'model part b'")));
+    let model = git(&slot.path, &["rev-parse", "HEAD"]).unwrap();
+    done_at(&state, &slot.path, &upstream, &address).unwrap();
+    commit(&slot.path, "command-a", "command part a");
+    assert!(noted_after(&state, &address, &bash_in(&slot.path, "git commit -m 'command part a'")));
+    commit(&slot.path, "command-b", "command part b");
+    assert!(noted_after(&state, &address, &bash_in(&slot.path, "git commit -m 'command part b'")));
+    let command = git(&slot.path, &["rev-parse", "HEAD"]).unwrap();
+    let ada = ["-c", "user.name=Ada", "-c", "user.email=ada@example.com"];
+    git(&slot.path, &["reset", "--quiet", "--soft", &upstream]).unwrap();
+    for (tree, subject) in [(&model, "Write the model"), (&command, "Write the command")] {
+        git(&slot.path, &["read-tree", tree]).unwrap();
+        git(&slot.path, &[&ada[..], &["commit", "--quiet", "-m", subject]].concat()).unwrap();
+    }
+    let subtasks = read_now(&state, &slot.path, &upstream, &address);
+    let held: Vec<(&str, Vec<&str>)> = subtasks.items.iter().map(|item| (item.id.as_str(), item.commits.iter().map(|commit| commit.subject.as_str()).collect())).collect();
+    cleanup(dir, origin, &slot);
+    assert_eq!(held, [("model", vec!["Write the model"]), ("command", vec!["Write the command"])], "a squash in order leaves each subtask its own commit");
+}
+
+#[test]
+fn a_fold_at_the_tip_stays_in_the_subtask_of_the_commit_it_went_into_though_it_leaves_the_folded_commits_tree() {
+    let mut noted = plan(vec![part("model", "Model", true), part("command", "Command", false)], [seen("model", &["a1"]), seen("command", &["fix"])].concat());
+    noted.commits[1].subject = "squash! subject of a1".to_string();
+    noted.commits = noted.commits.iter().map(|seen| Seen { sha: format!("sha {}", seen.code), ..seen.clone() }).collect();
+    let trees = vec![("sha a1".to_string(), "tree a1".to_string()), ("sha fix".to_string(), "tree fix".to_string())];
+    let kept = [Unpushed { subject: "subject of a1".to_string(), tree: "tree fix".to_string(), ..rewritten_code("x1", "a1+fix") }];
+    let renamed = [Unpushed { subject: "The model".to_string(), tree: "tree fix".to_string(), ..rewritten_code("x1", "a1+fix") }];
+    let held = |open: &[Unpushed]| derive_reported(Some(&noted), &[], open, &PastHead::default(), &trees, false, false).1.commits.iter().map(|seen| seen.subtask.clone()).collect::<Vec<_>>();
+    assert_eq!((held(&kept), held(&renamed)), (vec!["model".to_string()], vec!["model".to_string()]), "the folded commit's tree names no subtask of its own");
+}
+

@@ -8,6 +8,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- A task that squashes its branch to one commit per subtask keeps each commit under its own subtask, instead of the board piling them onto the first ones.
 - A push to a repo without GitHub Actions workflows closes as No CI ran instead of waiting under CI running for hours: a commit with no workflow file is not waited on, an empty workflow list means none, and a workflow list gh cannot read moves to Needs you after 15 minutes.
 - Tasks cut their history for its reader: each commit one whole change, never one commit per planned subtask, and the rules check and the reviewer judge the branch's shape, folding commits that cut one change into pieces instead of asking to split a coherent one.
 - kebbie next names every open task with its state and what it waits for, so the lead's answer to "status" leaves no running or queued task out.

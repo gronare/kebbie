@@ -169,6 +169,7 @@ pub struct Unpushed {
     pub subject: String,
     pub code: String,
     pub accepted: bool,
+    pub tree: String,
 }
 
 fn file(state: &Path, address: &str) -> PathBuf {
@@ -326,8 +327,8 @@ fn folded(subject: &str, subjects: &[&str]) -> bool {
     subject.split_once("! ").is_some_and(|(word, into)| !word.contains(' ') && subjects.contains(&into))
 }
 
-// Each open commit's subtask: the one that held its change, else the one that held a commit of its subject, as an amend or a fold leaves it; another rewritten change goes to the subtask beside it that lost one, and a commit still on the branch past a HEAD that is its ancestor is lost by none; any other to the subtask commits go to now, or to a new one titled by it once every subtask is done. Also the noted commits no open commit took.
-fn placed(plan: &mut Plan, kept: &[bool], open: &[&Unpushed], past: &PastHead) -> (Vec<String>, Vec<usize>) {
+// Each open commit's subtask: the one that held its change, else the one that held a commit of its subject, as an amend or a fold leaves it, else the one whose commit left the same tree, as a squash in order leaves its last commit's, a folded commit's tree naming none; another rewritten change goes to the subtask beside it that lost one, and a commit still on the branch past a HEAD that is its ancestor is lost by none; any other to the subtask commits go to now, or to a new one titled by it once every subtask is done. Also the noted commits no open commit took.
+fn placed(plan: &mut Plan, kept: &[bool], open: &[&Unpushed], past: &PastHead, trees: &[(String, String)]) -> (Vec<String>, Vec<usize>) {
     let subjects: Vec<String> = plan.commits.iter().map(|seen| seen.subject.clone()).collect();
     let subjects: Vec<&str> = subjects.iter().map(String::as_str).collect();
     let mut wanted: Vec<Option<(String, String, String)>> = plan.commits.iter().zip(kept).map(|(seen, pushed)| (!pushed).then(|| (seen.code.clone(), seen.subject.clone(), seen.subtask.clone()))).collect();
@@ -337,6 +338,12 @@ fn placed(plan: &mut Plan, kept: &[bool], open: &[&Unpushed], past: &PastHead) -
     }).collect();
     for (commit, found) in open.iter().zip(matched.iter_mut()).filter(|(commit, found)| found.is_none() && !commit.subject.is_empty()) {
         if let Some(at) = wanted.iter().position(|want| want.as_ref().is_some_and(|(_, subject, _)| *subject == commit.subject)) {
+            *found = wanted[at].take().map(|(_, _, subtask)| subtask);
+        }
+    }
+    let noted_tree: Vec<Option<&str>> = plan.commits.iter().map(|seen| trees.iter().find(|(sha, _)| !seen.sha.is_empty() && *sha == seen.sha).map(|(_, tree)| tree.as_str())).collect();
+    for (commit, found) in open.iter().zip(matched.iter_mut()).filter(|(commit, found)| found.is_none() && !commit.tree.is_empty()) {
+        if let Some(at) = (0..wanted.len()).find(|at| wanted[*at].is_some() && noted_tree[*at] == Some(commit.tree.as_str()) && !folded(&plan.commits[*at].subject, &subjects)) {
             *found = wanted[at].take().map(|(_, _, subtask)| subtask);
         }
     }
@@ -386,18 +393,18 @@ fn placed(plan: &mut Plan, kept: &[bool], open: &[&Unpushed], past: &PastHead) -
 // The subtasks as the branch has them: a commit whose change the default branch gained since base is pushed, however it got there, and a subtask with commits and none left open is pushed; the plan comes back with what each subtask holds now, to be noted.
 #[cfg(test)]
 pub fn derive(plan: Option<&Plan>, landed: &[String], commits: &[Unpushed], working: bool) -> (Subtasks, Plan) {
-    derive_reported(plan, landed, commits, &PastHead::default(), working, false)
+    derive_reported(plan, landed, commits, &PastHead::default(), &[], working, false)
 }
 
 // A subtask with commits is done once a later subtask holds commits too, marked or not, so only the last with commits is in progress, and that one is done too once the task reported ready; the subtask `kebbie subtasks on` named stays open. The branch's commits past HEAD keep their noted subtasks while HEAD stands behind the branch's tip.
-pub fn derive_reported(plan: Option<&Plan>, landed: &[String], commits: &[Unpushed], past: &PastHead, working: bool, reported: bool) -> (Subtasks, Plan) {
+pub fn derive_reported(plan: Option<&Plan>, landed: &[String], commits: &[Unpushed], past: &PastHead, trees: &[(String, String)], working: bool, reported: bool) -> (Subtasks, Plan) {
     let Some(plan) = plan.filter(|plan| !plan.parts.is_empty()) else { return (Subtasks::default(), Plan::default()) };
     let mut plan = plan.clone();
     let mut landed: Vec<&str> = landed.iter().map(String::as_str).collect();
     let kept: Vec<bool> = plan.commits.iter().map(|seen| !seen.code.is_empty() && taken(&mut landed, &seen.code)).collect();
     let mut gone: Vec<&str> = plan.commits.iter().zip(&kept).filter(|(_, pushed)| **pushed).map(|(seen, _)| seen.code.as_str()).collect();
     let open: Vec<&Unpushed> = commits.iter().filter(|commit| !taken(&mut gone, &commit.code)).collect();
-    let (owners, untaken) = placed(&mut plan, &kept, &open, past);
+    let (owners, untaken) = placed(&mut plan, &kept, &open, past, trees);
     let pushed_seen: Vec<Seen> = plan.commits.iter().zip(&kept).filter(|(_, pushed)| **pushed).map(|(seen, _)| seen.clone()).collect();
     let mut past_head: Vec<&str> = past.codes.iter().map(String::as_str).collect();
     let ahead: Vec<Seen> = untaken.iter().map(|at| &plan.commits[*at]).filter(|seen| taken(&mut past_head, &seen.code)).cloned().collect();
@@ -478,7 +485,7 @@ pub(super) struct Task<'a> {
     pub address: &'a str,
 }
 
-static OPEN: super::accept::Cached<Vec<(String, String, String)>> = std::sync::Mutex::new(None);
+static OPEN: super::accept::Cached<Vec<(String, String, String, String)>> = std::sync::Mutex::new(None);
 
 // The tips a reading stands on: the default branch's and HEAD's shas.
 #[derive(Clone, Debug)]
@@ -497,13 +504,30 @@ fn unpushed(state: &Path, path: &Path, address: &str, tips: &Tips) -> Result<Vec
     let range = format!("{}..{}", tips.upstream, tips.head);
     let commits = super::accept::cached(&OPEN, (&tips.upstream, &tips.head), || {
         let codes = super::accept::commit_codes(path, &["--reverse", &range])?;
-        let subjects = git(path, &["log", "--reverse", "--format=%s", &range])?;
-        Ok(codes.into_iter().zip(subjects.lines()).map(|((sha, code), subject)| (sha, subject.to_string(), code)).collect())
+        let lines = git(path, &["log", "--reverse", "--format=%T %s", &range])?;
+        Ok(codes.into_iter().zip(lines.lines()).map(|((sha, code), line)| {
+            let (tree, subject) = line.split_once(' ').unwrap_or((line, ""));
+            (sha, subject.to_string(), code, tree.to_string())
+        }).collect())
     })?;
     let accepted = super::accept::codes_in(state, address);
-    let codes: Vec<(String, String)> = commits.iter().map(|(sha, _, code)| (sha.clone(), code.clone())).collect();
+    let codes: Vec<(String, String)> = commits.iter().map(|(sha, _, code, _)| (sha.clone(), code.clone())).collect();
     let keys = super::accept::keys(&codes);
-    Ok(commits.into_iter().zip(keys).map(|((sha, subject, code), key)| Unpushed { accepted: accepted.contains(&key), sha, subject, code }).collect())
+    Ok(commits.into_iter().zip(keys).map(|((sha, subject, code, tree), key)| Unpushed { accepted: accepted.contains(&key), sha, subject, code, tree }).collect())
+}
+
+// The trees of the noted commits no open commit carries the change of, read only once an open commit's change is new to the plan; a commit git no longer has is left out.
+fn noted_trees(path: &Path, plan: &Plan, open: &[Unpushed]) -> Vec<(String, String)> {
+    let carried = |code: &str| open.iter().any(|commit| commit.code == code);
+    if open.iter().all(|commit| plan.commits.iter().any(|seen| seen.code == commit.code)) {
+        return Vec::new();
+    }
+    let shas: Vec<&str> = plan.commits.iter().filter(|seen| !seen.sha.is_empty() && !carried(&seen.code)).map(|seen| seen.sha.as_str()).collect();
+    if shas.is_empty() {
+        return Vec::new();
+    }
+    let listed = git(path, &[&["log", "--no-walk=unsorted", "--ignore-missing", "--format=%H %T"], shas.as_slice()].concat()).unwrap_or_default();
+    listed.lines().filter_map(|line| line.split_once(' ')).map(|(sha, tree)| (sha.to_string(), tree.to_string())).collect()
 }
 
 // The changes the default branch gained since base; a base it no longer holds gains nothing.
@@ -515,7 +539,9 @@ fn landed(path: &Path, base: &str, tips: &Tips) -> Vec<String> {
 }
 
 fn current_at(state: &Path, path: &Path, address: &str, plan: &Plan, tips: &Tips, past: &PastHead, working: bool) -> Result<(Subtasks, Plan)> {
-    let (mut subtasks, plan) = derive_reported(Some(plan), &landed(path, &plan.base, tips), &unpushed(state, path, address, tips)?, past, working, reported_ready(state, address));
+    let open = unpushed(state, path, address, tips)?;
+    let trees = noted_trees(path, plan, &open);
+    let (mut subtasks, plan) = derive_reported(Some(plan), &landed(path, &plan.base, tips), &open, past, &trees, working, reported_ready(state, address));
     crate::commit_tests::mark(state, address, &mut subtasks.order);
     Ok((subtasks, plan))
 }

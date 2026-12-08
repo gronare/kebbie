@@ -12,7 +12,7 @@ fn stage(id: &str, kind: RequirementKind, subtasks: &[&str]) -> StagePlan {
 }
 
 fn accepted(sha: &str) -> Unpushed {
-    Unpushed { sha: sha.repeat(40), subject: format!("commit {sha}"), code: format!("code {sha}"), accepted: true }
+    Unpushed { sha: sha.repeat(40), subject: format!("commit {sha}"), code: format!("code {sha}"), accepted: true, tree: String::new() }
 }
 
 fn seen(sha: &str, subtask: &str) -> Seen {
