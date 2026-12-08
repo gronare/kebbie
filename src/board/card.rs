@@ -286,18 +286,18 @@ pub(super) fn draw_card(frame: &mut Frame, app: &mut App) -> Vec<(Rect, Hit)> {
     }
     frame.render_widget(Paragraph::new(fill(lines, width)).scroll((scroll, 0)), text_area);
     if let (Some(pane), Some(shown)) = (image_area, images.get(image)) {
-        draw_card_image(frame, app, &path.join(&shown.path), shown, (image, images.len()), pane, wide);
+        draw_image_pane(frame, app, &path.join(&shown.path), (&shown.name(), &shown.alt), (image, images.len()), pane, wide);
     }
     let keys = card_keys(images.len() > 1, !images.is_empty() && app.protocol().is_some(), !images.is_empty() && app.viewer.is_some(), closing);
     frame.render_widget(Paragraph::new(fit(vec![Span::styled(keys, style(MUTED))], foot.width as usize)), foot);
     hits
 }
 
-fn draw_card_image(frame: &mut Frame, app: &mut App, file: &Path, shown: &CardImage, (index, count): (usize, usize), pane: Rect, wide: bool) {
-    let name = shown.name();
+pub(super) fn draw_image_pane(frame: &mut Frame, app: &mut App, file: &Path, (name, alt): (&str, &str), (index, count): (usize, usize), pane: Rect, wide: bool) {
+    let name = name.to_string();
     let place = Span::styled(format!("{}/{count}", index + 1), style(MUTED));
     let header = if wide {
-        fit(vec![place, Span::raw(" "), Span::styled(name.clone(), style(TEXT)), Span::styled(format!("  {}", shown.alt), style(MUTED))], pane.width as usize)
+        fit(vec![place, Span::raw(" "), Span::styled(name.clone(), style(TEXT)), Span::styled(format!("  {alt}"), style(MUTED))], pane.width as usize)
     } else {
         section_header("IMAGE", vec![place, Span::styled(name.clone(), style(TEXT))], pane.width as usize)
     };

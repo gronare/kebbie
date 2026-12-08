@@ -78,6 +78,7 @@ mod push_guard;
 mod push_target;
 mod push_then;
 mod kube_guard;
+mod question_images;
 mod questions;
 mod project_lead;
 mod projects;
@@ -255,6 +256,8 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
                                   'start at 18:00' when you queue a task; this task takes longer to reach you\" --option
                                   \"Not now: a queued task starts once the tasks it waits for are done\"
                                   An option ending in \" +comment\" opens a comment field and sends only with your text.
+                                  --image <n>:<path> gives option n a picture, --image <path> the question one; the
+                                  questions window shows the picked option's picture beside the options, f larger
                                   --plan vault:<note> or --plan <file> asks you to approve a plan instead; its text, or
                                   stdin after -, is one line on what you approve, with no commit ids, file paths or
                                   backticks, and for a plan file a blank line and a brief under it (the skill
@@ -594,14 +597,17 @@ struct Arguments {
 
 impl Arguments {
     fn parse() -> Self {
+        Self::from(std::env::args().skip(1))
+    }
+
+    fn from(mut input: impl Iterator<Item = String>) -> Self {
         let mut arguments = Self { positionals: Vec::new(), flags: Vec::new(), values: Vec::new() };
-        let mut input = std::env::args().skip(1);
         while let Some(argument) = input.next() {
             if argument == "--" {
                 arguments.positionals.extend(input.by_ref());
                 break;
             }
-            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--mock", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note", "--project"].contains(&argument.as_str()) {
+            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--mock", "--image", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note", "--project"].contains(&argument.as_str()) {
                 arguments.values.push((argument, input.next().unwrap_or_default()));
             } else if argument.starts_with('-') {
                 arguments.flags.push(argument);
@@ -828,13 +834,14 @@ fn run(arguments: &Arguments) -> Result<String> {
         Some("found") => found::command(arguments.rest(1), arguments.flag("--json")),
         Some("ask") if arguments.value("--verify").is_some() => arguments.only("ask", &["--verify"]).and_then(|_| kebbie_questions::ask_from_task(&cwd, arguments.value("--verify").unwrap_or_default())),
         Some("ask") => {
+            arguments.only("ask", &["--option", "--recommend", "--plan", "--mock", question_images::FLAG, "-"])?;
             let mut text = String::new();
             if arguments.flag("-") {
                 std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map_err(|error| format!("kebbie ask: stdin: {error}"))?;
             } else {
                 text = arguments.rest(1).join(" ");
             }
-            questions::ask(&cwd, &arguments.values_of("--option"), arguments.value("--recommend"), typed_file(&typed, arguments.value("--plan")).as_deref(), arguments.value("--mock"), &text)
+            questions::ask(&cwd, &arguments.values_of("--option"), arguments.value("--recommend"), typed_file(&typed, arguments.value("--plan")).as_deref(), arguments.value("--mock"), (&arguments.values_of(question_images::FLAG), &typed), &text)
         }
         Some("notify") => {
             let text: Vec<String> = std::env::args().skip_while(|argument| argument != "notify").skip(1).collect();
@@ -1181,6 +1188,16 @@ mod tests {
         let parsed = |flags: &[&str]| super::Arguments { positionals: vec!["run".to_string(), "ls".to_string()], flags: flags.iter().map(|flag| flag.to_string()).collect(), values: vec![("--on".to_string(), "studio".to_string())] };
         assert!(parsed(&["-la"]).only("run", &["--on"]).unwrap_err().contains("goes after --"));
         assert!(parsed(&[]).only("run", &["--on"]).is_ok(), "--on and -C are the run's own");
+    }
+
+    #[test]
+    fn an_asks_image_is_a_value_of_its_flag_and_a_flag_ask_does_not_know_is_refused() {
+        let arguments = |words: &[&str]| super::Arguments::from(words.iter().map(|word| word.to_string()));
+        let asked = arguments(&["ask", "--option", "Strip: a green strip", "--image", "1:strip.png", "--recommend", "1", "Which look?"]);
+        assert_eq!((asked.values_of("--image"), asked.rest(1)), (vec!["1:strip.png"], &["Which look?".to_string()][..]), "the path never joins the question's text");
+        assert!(asked.only("ask", &["--option", "--recommend", "--image"]).is_ok());
+        let refused = arguments(&["ask", "--picture", "strip.png", "Which look?"]).only("ask", &["--option", "--recommend", "--image"]).unwrap_err();
+        assert!(refused.contains("does not know --picture"), "{refused}");
     }
 
     #[test]

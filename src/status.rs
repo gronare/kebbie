@@ -2468,7 +2468,7 @@ pub(crate) mod tests {
         assert_eq!(item.to_json()["push_permission"], "task");
         item.question = Some(Message {
             id: "q".to_string(), at: 0, from: "billing@web".to_string(), to: "you".to_string(), text: "Which?".to_string(), held: false, report: None, ended: false,
-            question: Some(crate::messages::Question { options: vec![("A".to_string(), "a".to_string())], recommend: 1, plan: None, plan_at: None, comment: Vec::new(), answered: false, waits: true, relayed: None, mock: None }), about: None, kind: None, landed: None, why: None, forced: false, fyi: false,
+            question: Some(crate::messages::Question { options: vec![("A".to_string(), "a".to_string())], recommend: 1, plan: None, plan_at: None, comment: Vec::new(), answered: false, waits: true, relayed: None, images: Vec::new(), mock: None }), about: None, kind: None, landed: None, why: None, forced: false, fyi: false,
         });
         let shown = item.to_json();
         assert_eq!(shown["question"]["kept_for_user"], true);

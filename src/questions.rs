@@ -11,7 +11,7 @@ use crate::report;
 use crate::sh::Result;
 use crate::status::LEAD_LABEL;
 
-const USAGE: &str = "kebbie ask --option \"<label>: <what it means>\" --option \"<label>: <what it means>\" [--option …] --recommend <n> \"<question>\", where an option ending in \" +comment\" takes the user's written comment, or kebbie ask --plan <vault:<note path> | file> \"<one line on what the user approves>\" (or - with it and a brief on stdin), or kebbie ask --mock <url> \"<what the mock shows>\"";
+const USAGE: &str = "kebbie ask --option \"<label>: <what it means>\" --option \"<label>: <what it means>\" [--option …] --recommend <n> \"<question>\", where an option ending in \" +comment\" takes the user's written comment, or kebbie ask --plan <vault:<note path> | file> \"<one line on what the user approves>\" (or - with it and a brief on stdin), where --image <path> shows a picture with the question and --image <n>:<path> one with option n, beside the options on the board, or kebbie ask --mock <url> \"<what the mock shows>\"";
 
 pub const COMMENT_MARK: &str = "+comment";
 
@@ -244,7 +244,7 @@ fn takes(comment: &[usize], index: usize) -> &'static str {
 
 fn options_line(question: &Question) -> String {
     question.options.iter().enumerate()
-        .map(|(index, (label, meaning))| format!("{label}{}: {meaning}{}", if index + 1 == question.recommend { " (recommended)" } else { "" }, takes(&question.comment, index)))
+        .map(|(index, (label, meaning))| format!("{label}{}: {meaning}{}{}", if index + 1 == question.recommend { " (recommended)" } else { "" }, takes(&question.comment, index), if question.images.iter().any(|(option, _)| *option == Some(index)) { " (with a picture)" } else { "" }))
         .collect::<Vec<_>>().join("; ")
 }
 
@@ -486,12 +486,16 @@ fn answer_late(messages: &[Message], id: &str, choice: Option<usize>, comment: &
     Ok((notice.detail("task", &message.from).to_string(), Some(message.clone())))
 }
 
-pub fn ask(cwd: &Path, options: &[&str], recommend: Option<&str>, plan: Option<&str>, mock: Option<&str>, text: &str) -> Result<String> {
+pub fn ask(cwd: &Path, options: &[&str], recommend: Option<&str>, plan: Option<&str>, mock: Option<&str>, (images, base): (&[&str], &Path), text: &str) -> Result<String> {
+    if !images.is_empty() && (plan.is_some() || mock.is_some()) {
+        return Err(format!("kebbie ask {} takes no {}: a plan shows its pictures in its note, a mock in itself", if plan.is_some() { "--plan" } else { "--mock" }, crate::question_images::FLAG));
+    }
     let asked = match mock {
         Some(_) if !options.is_empty() || recommend.is_some() || plan.is_some() => return Err("kebbie ask --mock takes no --option, --recommend or --plan: its one answer is Done, and the user comments in the mock itself".to_string()),
         Some(url) => crate::mock::asked(url, text)?,
         None => parse(options, recommend, plan.is_some(), text)?,
     };
+    let images = crate::question_images::parse(images, asked.options.len(), base)?;
     let me = peers::me(cwd).filter(|me| me != LEAD_LABEL).ok_or_else(|| peers::not_its_session(cwd).unwrap_or_else(|| "kebbie ask runs in a task's worktree".to_string()))?;
     let sessions = peers::sessions().unwrap_or_default();
     let _lock = Lock::take(true)?;
@@ -500,6 +504,8 @@ pub fn ask(cwd: &Path, options: &[&str], recommend: Option<&str>, plan: Option<&
     }
     let at = messages::now();
     let plan = plan.map(|plan| plan_reference(plan, cwd, &state_dir()?, &me, &messages::new_id("plan"))).transpose()?;
+    let id = messages::new_id("question");
+    let kept = if images.is_empty() { Vec::new() } else { crate::question_images::keep(&state_dir()?, &id, &images)? };
     let next = match (&plan, mock) {
         (Some(_), _) => format!("read and approve the plan: {}", asked.title()),
         (None, Some(_)) => format!("review the mock, comment in it, and call it done: {}", asked.text),
@@ -509,11 +515,13 @@ pub fn ask(cwd: &Path, options: &[&str], recommend: Option<&str>, plan: Option<&
     messages::log_report(&me, &report, &format!("asked the user: {}", asked.title()))?;
     crate::phase::record(&state_dir()?, &me, "ask", &crate::phase::Event::Asked);
     report::show_in_sidebar(&report);
-    let id = messages::new_id("question");
     let plan_at = plan.as_deref().and_then(|plan| plan.strip_prefix(VAULT_PLAN)).and_then(|key| crate::vault::Index::open().ok()?.changed_at(key)).map(millis);
     let mut record = record(&id, at, &me, &asked, plan.as_deref(), plan_at);
     if let Some(url) = mock {
         record["question"]["mock"] = json!(url.trim());
+    }
+    if !kept.is_empty() {
+        record["question"]["images"] = json!(kept.iter().map(|(option, path)| json!({ "option": option, "path": path })).collect::<Vec<_>>());
     }
     messages::append(&record)?;
     let message = messages::fold(&record.to_string()).remove(0);
@@ -524,8 +532,13 @@ pub fn ask(cwd: &Path, options: &[&str], recommend: Option<&str>, plan: Option<&
     if mock.is_some() {
         return Ok(format!("The mock waits for the user on the board as {}: they comment in it, and kebbie's keeper sends you each new or changed thread as a message from kebbie; read it with read_comments, revise and republish the mock, reply in the thread and resolve it. Their Done arrives as a message from the user, [from {USER_LABEL}]. Stop your turn now.", crate::mock::TITLE));
     }
+    let pictures = match images.len() {
+        0 => String::new(),
+        1 => "\nIts picture shows beside the options on the board.".to_string(),
+        count => format!("\nIts {count} pictures show beside the options on the board."),
+    };
     Ok(format!(
-        "Asked the user; the question waits for them on the board:\n{}\n{}\nStop your turn now, with this question in one line as your last words; the answer arrives as a message from the user, [from {USER_LABEL}].",
+        "Asked the user; the question waits for them on the board:\n{}\n{}{pictures}\nStop your turn now, with this question in one line as your last words; the answer arrives as a message from the user, [from {USER_LABEL}].",
         asked.text, options_text(&asked),
     ))
 }
@@ -993,7 +1006,7 @@ mod tests {
         assert_eq!(copy, base.join("state/plans/billing@web-10.md"));
         assert_eq!(fs::read_to_string(&copy).unwrap(), "# Plan\n1. rename");
         assert!(keep_plan(&base.join("missing.md"), &base.join("state"), "billing@web", "11").is_err());
-        let question = Question { options: Vec::new(), recommend: 1, plan: Some(copy.display().to_string()), plan_at: None, comment: Vec::new(), answered: false, waits: false, relayed: None, mock: None };
+        let question = Question { options: Vec::new(), recommend: 1, plan: Some(copy.display().to_string()), plan_at: None, comment: Vec::new(), answered: false, waits: false, relayed: None, images: Vec::new(), mock: None };
         assert_eq!(plan_text(&question).as_deref(), Some("# Plan\n1. rename"));
         let own = base.join("state/plans/billing@web.md");
         fs::write(&own, "# Own plan").unwrap();
@@ -1019,7 +1032,7 @@ mod tests {
 
     #[test]
     fn a_vault_plan_reads_as_changed_once_its_note_changed_after_it_was_asked() {
-        let question = |plan: &str, plan_at: Option<i64>| Question { options: Vec::new(), recommend: 1, plan: Some(plan.to_string()), plan_at, comment: Vec::new(), answered: false, waits: false, relayed: None, mock: None };
+        let question = |plan: &str, plan_at: Option<i64>| Question { options: Vec::new(), recommend: 1, plan: Some(plan.to_string()), plan_at, comment: Vec::new(), answered: false, waits: false, relayed: None, images: Vec::new(), mock: None };
         let note = |at: f64| move |key: &str| (key == "Projects/billing.md").then_some(at);
         assert!(!plan_changed_in(&question("vault:Projects/billing.md", Some(5000)), note(5.0)));
         assert!(plan_changed_in(&question("vault:Projects/billing.md", Some(5000)), note(9.0)));

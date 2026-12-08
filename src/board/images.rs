@@ -124,7 +124,7 @@ pub(super) fn preview_note(viewer: bool) -> String {
 const IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 
 // A card names whatever file its task chose, so it is decoded here, capped in size, and a decoder that panics costs the image only.
-fn decode_image(path: &Path) -> Option<image::DynamicImage> {
+pub(crate) fn decode_image(path: &Path) -> Option<image::DynamicImage> {
     if std::fs::metadata(path).ok()?.len() > IMAGE_BYTES {
         return None;
     }

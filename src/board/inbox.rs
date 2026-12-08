@@ -20,8 +20,8 @@ use crate::status::Item;
 use crate::questions;
 use crate::notice::{Notice, Tone};
 use super::{App, Hit, Mode};
-use super::card::{WIDE, rich_wrap};
-use super::widgets::{BLUE, FAINT, GREEN, MANTLE, MAUVE, MUTED, PEACH, RED, SUBTEXT, SURFACE, TEXT, YELLOW, bold, centered, faint_behind, fill, fit, rule, section_header, style};
+use super::card::{WIDE, draw_image_pane, rich_wrap};
+use super::widgets::{BLUE, FAINT, GREEN, MANTLE, MAUVE, MUTED, PEACH, RED, SUBTEXT, SURFACE, TEAL, TEXT, YELLOW, bold, centered, faint_behind, fill, fit, rule, section_header, style};
 
 pub(super) struct QuestionWindow {
     id: String,
@@ -179,6 +179,24 @@ fn plan_target(message: &Message) -> Option<OsString> {
     file.is_file().then(|| file.into_os_string())
 }
 
+// A question's pictures in the order the board steps through them: the question's own first, then by option.
+fn pictures(message: &Message) -> Vec<(Option<usize>, PathBuf)> {
+    message.question.as_ref().map(|question| question.images.iter().map(|(option, path)| (*option, PathBuf::from(path))).collect()).unwrap_or_default()
+}
+
+// The picture beside the options: the picked option's own, else the question's, else the first.
+fn shown_picture(pictures: &[(Option<usize>, PathBuf)], option: usize) -> Option<usize> {
+    pictures.iter().position(|(at, _)| *at == Some(option)).or_else(|| pictures.iter().position(|(at, _)| at.is_none())).or((!pictures.is_empty()).then_some(0))
+}
+
+fn picture_name(file: &std::path::Path) -> String {
+    file.file_name().map_or_else(|| file.display().to_string(), |name| name.to_string_lossy().into_owned())
+}
+
+fn picture_line(file: &std::path::Path, indent: usize) -> Line<'static> {
+    Line::from(vec![Span::raw(" ".repeat(indent)), Span::styled("▣ ", style(TEAL)), Span::styled(picture_name(file), style(MUTED))])
+}
+
 impl App {
     pub(super) fn question_of(&self, item: &Item) -> Option<usize> {
         self.questions_on(item).first().copied()
@@ -262,6 +280,9 @@ impl App {
             _ => None,
         };
         let open = map.codes(Act::OpenImage).contains(&key.code);
+        let larger = map.codes(Act::Fullscreen).contains(&key.code);
+        let shown = self.questions.get(window.selected).filter(|_| !planned).map(pictures).unwrap_or_default();
+        let picture = shown_picture(&shown, window.option);
         match key.code {
             _ if pressed.is_some() => {
                 window.pick(pressed.unwrap_or_default());
@@ -287,6 +308,16 @@ impl App {
                         return;
                     }
                     None => window.notice = Some((false, "Its task has no Space open.".to_string())),
+                }
+            }
+            _ if larger && self.protocol().is_some() && picture.is_some() => {
+                let files = shown.into_iter().map(|(_, file)| file).collect();
+                self.mode = Mode::Fullscreen { files, index: picture.unwrap_or_default(), back: Box::new(Mode::Questions(window)) };
+                return;
+            }
+            _ if open && picture.is_some() => {
+                if let Some((_, file)) = picture.and_then(|at| shown.get(at)) {
+                    self.open_image(&file.clone());
                 }
             }
             _ if open => {
@@ -605,6 +636,7 @@ pub(super) fn draw_questions(frame: &mut Frame, app: &mut App) -> Vec<(Rect, Hit
     let questions = app.questions.clone();
     let links = questions.get(selected).map(|message| app.plan_links.get(&message.id).cloned().unwrap_or_else(|| question_urls(message))).unwrap_or_default();
     let viewer = app.viewer.is_some();
+    let protocol = app.protocol().is_some();
     let tab = app.tab_questions;
     let Mode::Questions(window) = &mut app.mode else { return hits };
     let Some(message) = questions.get(window.selected) else { return hits };
@@ -612,7 +644,13 @@ pub(super) fn draw_questions(frame: &mut Frame, app: &mut App) -> Vec<(Rect, Hit
     let planned = question.is_some_and(|question| question.plan.is_some());
     let (name, _) = split_address(&message.from);
     if !planned {
-        draw_ask(frame, window, message, questions.len(), tab, &mut hits);
+        let shown = pictures(message);
+        let pane = draw_ask(frame, window, message, questions.len(), tab, (!shown.is_empty(), protocol, viewer), &mut hits);
+        if let (Some(pane), Some(at)) = (pane, shown_picture(&shown, window.option)) {
+            let (option, file) = &shown[at];
+            let about = option.and_then(|option| message.question.as_ref()?.options.get(option)).map_or_else(|| "the question".to_string(), |(label, _)| label.clone());
+            draw_image_pane(frame, app, file, (&picture_name(file), &about), (at, shown.len()), pane, true);
+        }
         return hits;
     }
     let full = frame.area();
@@ -686,6 +724,8 @@ pub(super) fn draw_questions(frame: &mut Frame, app: &mut App) -> Vec<(Rect, Hit
 }
 
 const ASK_WIDTH: u16 = 80;
+const PICTURE_WIDTH: u16 = 64;
+const PICTURE_HEIGHT: u16 = 26;
 const PAGE: i32 = 10;
 const SETTLE: Duration = Duration::from_millis(500);
 const INDENT: usize = 5;
@@ -694,13 +734,19 @@ fn pick_hints(pick: String) -> Vec<String> {
     vec![pick, format!("{} send", keys::map().label(Act::Options)), "pgup pgdn scroll".to_string()]
 }
 
-fn ask_keys(typing: bool, options: usize, several: bool, wide: bool) -> String {
+fn ask_keys(typing: bool, options: usize, several: bool, wide: bool, (larger, open): (bool, bool)) -> String {
     let map = keys::map();
     if typing {
         return format!("{} send · pgup pgdn scroll · {} back to the answers", map.label(Act::Options), map.label(Act::Back));
     }
     let range = if options > 1 { format!("1–{options}") } else { "1".to_string() };
     let mut keys = vec![format!("{range} answer"), "w own words".to_string()];
+    if larger {
+        keys.push(format!("{} picture larger", map.label(Act::Fullscreen)));
+    }
+    if open {
+        keys.push(format!("{} open picture", map.label(Act::OpenImage)));
+    }
     if wide {
         keys.extend(pick_hints("↑ ↓ pick".to_string()));
     }
@@ -728,6 +774,11 @@ fn ask_body(message: &Message, answers: &[Answer], option: usize, typing: bool, 
     if !links.is_empty() {
         lines.push(Line::default());
         lines.extend(links);
+    }
+    let shown = pictures(message);
+    let own = shown.iter().find(|(option, _)| option.is_none());
+    if let Some((_, file)) = own {
+        lines.push(picture_line(file, 0));
     }
     lines.push(Line::default());
     let mut blocks = Vec::new();
@@ -763,6 +814,9 @@ fn ask_body(message: &Message, answers: &[Answer], option: usize, typing: bool, 
                 spans.extend(line.spans);
                 lines.push(Line::from(spans));
             }
+            if let Some((_, file)) = shown.iter().find(|(option, _)| answer.choice.is_some() && *option == answer.choice) {
+                lines.push(picture_line(file, INDENT));
+            }
         }
         if active {
             for line in &mut lines[start..] {
@@ -786,16 +840,19 @@ fn ask_offset(block: (usize, usize), rows: usize, view: usize) -> usize {
     (end - view).min(start)
 }
 
-fn draw_ask(frame: &mut Frame, window: &mut QuestionWindow, message: &Message, count: usize, tab: bool, hits: &mut Vec<(Rect, Hit)>) {
+// With pictures and room beside the options the window widens by a pane that shows the picked option's picture; returns that pane.
+fn draw_ask(frame: &mut Frame, window: &mut QuestionWindow, message: &Message, count: usize, tab: bool, (pictured, protocol, viewer): (bool, bool, bool), hits: &mut Vec<(Rect, Hit)>) -> Option<Rect> {
     let full = frame.area();
     faint_behind(frame);
-    let width = ASK_WIDTH.min(full.width.saturating_sub(4));
-    let inner_width = width.saturating_sub(4) as usize;
+    let beside = pictured && full.width >= ASK_WIDTH + PICTURE_WIDTH / 2 + 4;
+    let width = if beside { (ASK_WIDTH + PICTURE_WIDTH).min(full.width.saturating_sub(4)) } else { ASK_WIDTH.min(full.width.saturating_sub(4)) };
+    let inner_width = ASK_WIDTH.min(width).saturating_sub(4) as usize;
     let answers = answers(message);
     window.option = window.option.min(answers.len().saturating_sub(1));
     let comment_rows = comment_rows(&window.comment, inner_width.saturating_sub(INDENT));
     let body = ask_body(message, &answers, window.option, window.typing, comment_rows, inner_width);
-    let area = centered(full, width, body.lines.len() as u16 + 4);
+    let height = if beside { (body.lines.len() as u16 + 4).max(PICTURE_HEIGHT) } else { body.lines.len() as u16 + 4 };
+    let area = centered(full, width, height);
     frame.render_widget(Clear, area);
     let (name, _) = split_address(&message.from);
     let title = if width >= 70 { format!(" question {}/{count} · ask · {name}{} ", window.selected + 1, relay_mark(message)) } else { format!(" {}/{count} · {name} ", window.selected + 1) };
@@ -805,7 +862,13 @@ fn draw_ask(frame: &mut Frame, window: &mut QuestionWindow, message: &Message, c
         .title(Span::styled(title, bold(MAUVE))).title_top(Line::from(Span::styled(age, style(MUTED))).right_aligned()).style(Style::new().bg(MANTLE));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let [text, line, foot] = Layout::vertical([Constraint::Min(1), Constraint::Length(1), Constraint::Length(1)]).areas(inner);
+    let [upper, line, foot] = Layout::vertical([Constraint::Min(1), Constraint::Length(1), Constraint::Length(1)]).areas(inner);
+    let (text, pane) = if beside {
+        let [text, _, pane] = Layout::horizontal([Constraint::Length(inner_width as u16), Constraint::Length(2), Constraint::Min(1)]).areas(upper);
+        (text, Some(pane))
+    } else {
+        (upper, None)
+    };
     let view = text.height as usize;
     let follow = ask_offset(body.blocks.get(window.option).copied().unwrap_or_default(), body.lines.len(), view) as i32;
     let offset = (follow + window.shift).clamp(0, body.lines.len().saturating_sub(view) as i32);
@@ -834,8 +897,9 @@ fn draw_ask(frame: &mut Frame, window: &mut QuestionWindow, message: &Message, c
         keys.push(Span::styled(format!("{} {} · ", if *ok { "✓" } else { "!" }, notice.split_whitespace().collect::<Vec<_>>().join(" ")), style(if *ok { GREEN } else { RED })));
     }
     let options = answers.iter().filter(|answer| answer.choice.is_some()).count();
-    keys.push(Span::styled(ask_keys(window.typing, options, tab && count > 1, inner_width >= 70), style(MUTED)));
+    keys.push(Span::styled(ask_keys(window.typing, options, tab && count > 1, inner_width >= 70, (pictured && protocol, pictured && viewer)), style(MUTED)));
     frame.render_widget(Paragraph::new(fit(keys, foot.width as usize)), foot);
+    pane
 }
 
 #[cfg(test)]
@@ -862,6 +926,62 @@ mod tests {
         app.questions = messages::fold(&[QUESTION, PLAN].join("\n"));
         let steps: String = (1..=40).map(|step| format!("- plan step {step}\n")).collect();
         app.plans.insert("q2".to_string(), markdown(&format!("## Problem\n\nThe payload says *amount*.\n\n{steps}")));
+    }
+
+    fn pictured(dir: &std::path::Path) -> (App, PathBuf, PathBuf) {
+        let (mut app, wide, tall) = imaged(dir);
+        app.mode = Mode::Normal;
+        let line = serde_json::json!({"id":"qi","at":1,"from":"bids@web","to":"you","text":"Which look marks the leading bid?","state":"asked","question":{"options":[{"label":"Strip","meaning":"a green strip on the card"},{"label":"Row","meaning":"a Leading row under the price"}],"recommend":1,"images":[{"option":0,"path":wide.display().to_string()},{"option":1,"path":tall.display().to_string()}]}});
+        app.questions = messages::fold(&line.to_string());
+        app.open_questions(None);
+        (app, wide, tall)
+    }
+
+    #[test]
+    fn a_question_shows_the_picked_options_picture_beside_the_options_and_f_shows_it_larger() {
+        let dir = PathBuf::from(format!("/tmp/kq{}", std::process::id()));
+        let (mut app, _, tall) = pictured(&dir);
+        let (rows, buffer) = render(&mut app, 160, 48);
+        let screen = rows.join("\n");
+        let (strip, row) = (row_of(&rows, "Strip"), row_of(&rows, "Row"));
+        assert!(strip < row_of(&rows, "▣ wide.png") && row_of(&rows, "▣ wide.png") < row && row < row_of(&rows, "▣ tall.png"), "each option names its picture under it: {screen}");
+        let red: Vec<u16> = (0..48).flat_map(|y| (0..160).map(move |x| (x, y))).filter(|at| coloured(&buffer[*at], (200, 30, 30))).map(|(x, _)| x).collect();
+        assert!(!red.is_empty() && red.iter().all(|x| *x > 80), "the recommended option's picture is drawn beside the options: {screen}");
+        assert!(screen.contains("1/2 wide.png  Strip") && screen.contains("f picture larger"), "the pane names the picture and its option: {screen}");
+        press(&mut app, KeyCode::Down);
+        let (rows, buffer) = render(&mut app, 160, 48);
+        assert!((0..48).any(|y| (0..160).any(|x| coloured(&buffer[(x, y)], (30, 30, 200)))) && rows.join("\n").contains("2/2 tall.png"), "the picked option's picture: {}", rows.join("\n"));
+        press(&mut app, KeyCode::Char('f'));
+        let Mode::Fullscreen { files, index, .. } = &app.mode else { panic!("f shows the picture alone") };
+        assert_eq!((files.len(), *index, &files[1]), (2, 1, &tall));
+        let (rows, _) = render(&mut app, 160, 48);
+        assert!(!rows.join("\n").contains("Which look"), "the picture is alone over the board");
+        crate::board::test_support::press(&mut app, key(KeyCode::Esc));
+        let Mode::Questions(window) = &app.mode else { panic!("esc goes back to the question") };
+        assert_eq!(window.option, 1, "with the option the user picked");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_question_with_pictures_has_the_board_ask_the_terminal_how_it_draws_images() {
+        let dir = PathBuf::from(format!("/tmp/kqp{}", std::process::id()));
+        let (mut app, _, _) = pictured(&dir);
+        app.graphics = crate::board::images::Graphics::Pending { wanted: false };
+        let (rows, _) = render(&mut app, 160, 48);
+        assert!(matches!(app.graphics, crate::board::images::Graphics::Pending { wanted: true }), "the pane wants its picture before any image protocol is known: {}", rows.join("\n"));
+        assert!(rows.join("\n").contains("1/2 wide.png  Strip") && !rows.join("\n").contains("f picture larger"), "the pane shows the picture's name meanwhile, and f waits for a protocol");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn in_a_narrow_window_a_question_names_its_pictures_under_the_options() {
+        let dir = PathBuf::from(format!("/tmp/kqn{}", std::process::id()));
+        let (mut app, _, _) = pictured(&dir);
+        let (rows, buffer) = render(&mut app, 80, 40);
+        let screen = rows.join("\n");
+        assert!(screen.contains("▣ wide.png") && screen.contains("▣ tall.png") && !screen.contains("1/2 wide.png"), "{screen}");
+        assert!(!(0..40).any(|y| (0..80).any(|x| coloured(&buffer[(x, y)], (200, 30, 30)))), "no pane beside the options: {screen}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

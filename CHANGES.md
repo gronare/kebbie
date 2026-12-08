@@ -6,6 +6,8 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### What's new
 
+- A task's question can show a screenshot per option, beside the options in the questions window.
+
 ### Fixed
 
 - The review split's diff header keeps the file's path whole in a narrow pane, with a gap before its file counter, instead of cutting the path and gluing the counter onto the sha range.

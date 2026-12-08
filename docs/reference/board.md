@@ -745,6 +745,7 @@ Opened by `i` at the first question, or by `s` on a task at that task's question
 - The title reads `question 2/3 · plan · <task>`, with `plan` for a plan to approve and `ask` for a plain question.
 - In a window 120 columns wide or more, the questions also list on the left under `QUESTIONS`, set off by a bar, with the open one highlighted. A click on one opens it.
 - The question's text comes first, in bold.
+- A question with pictures names each under its option, `▣ <file>`, and one for the whole question under its text. With room beside the options, a window 116 columns wide or more, the picked option's picture shows in a pane to the right, else the question's; the pane shows only its name in a terminal that draws no images. `f` shows it alone over the whole board, where `←` `→` step through the question's pictures and `esc`, `q` or `f` go back to the question.
 - A plan question then shows its plan under a `PLAN` header, which gives how far down the plan you have scrolled, as a percentage, and `changed since asked` when the vault note changed after the question was asked. The plan fills the height that is left, with the question's brief above it. A plan kebbie cannot read yet shows its brief and its links, then `not readable yet: <where it is>`.
 
 The answers sit on one row at the bottom under an `ANSWER` header, each as its key and a short name, the selected one highlighted. The line under the row says what the selected answer means, with `recommended` on the one the task recommends. A click on an answer selects it.
@@ -760,7 +761,8 @@ The answers sit on one row at the bottom under an `ANSWER` header, each as its k
 | `⏎` | Send the selected answer, the recommended one until you move, or open the comment box when it takes a comment. In the first half second after the window opens it does nothing, so the Enters that opened the window cannot also answer. In the comment box, send the answer with the comment. |
 | an answer's letter or number | Send that answer at once (a plan's approve asks for `y` first), or open the comment box when it takes a comment. |
 | `y` | After a plan's approve, send it; any other key goes back to the answers. |
-| `o` | Open the plan file in the system viewer, as `o` opens a card's image. Offered for a plan kept as a file, not for a vault note. |
+| `o` | Open the plan file in the system viewer, as `o` opens a card's image. Offered for a plan kept as a file, not for a vault note. In a question with pictures, open the picture shown. |
+| `f` | In a question with pictures, show the picture alone over the whole board. |
 | `g` | Go to the asking task's Space. |
 | `esc` | In the comment box, back to the answers. Otherwise, close. |
 | `q` | Close, outside the comment box. |

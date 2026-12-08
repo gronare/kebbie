@@ -222,7 +222,7 @@ fn an_end_marker_is_not_told_to_the_lead_but_shows_in_messages() {
 fn a_question_folds_with_its_options_and_its_answer() {
     let question = r#"{"id":"q1","at":10,"from":"billing@web","to":"you","text":"Which queue?","state":"asked","question":{"options":[{"label":"A","meaning":"one"},{"label":"B","meaning":"two"}],"recommend":1,"plan":"vault:Projects/billing.md"}}"#;
     let asked = fold(question);
-    assert_eq!(asked[0].question, Some(Question { options: vec![("A".to_string(), "one".to_string()), ("B".to_string(), "two".to_string())], recommend: 1, plan: Some("vault:Projects/billing.md".to_string()), plan_at: None, comment: questions::PLAN_COMMENT.to_vec(), answered: false, waits: false, relayed: None, mock: None }));
+    assert_eq!(asked[0].question, Some(Question { options: vec![("A".to_string(), "one".to_string()), ("B".to_string(), "two".to_string())], recommend: 1, plan: Some("vault:Projects/billing.md".to_string()), plan_at: None, comment: questions::PLAN_COMMENT.to_vec(), answered: false, waits: false, relayed: None, images: Vec::new(), mock: None }));
     assert_eq!(addressee(&asked[0]), "you · asks");
     let kept = fold(&format!("{question}\n{{\"id\":\"q1\",\"at\":11,\"state\":\"waits\"}}"));
     assert!(kept[0].question.as_ref().unwrap().waits && !kept[0].held);

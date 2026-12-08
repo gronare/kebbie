@@ -17,6 +17,8 @@ kebbie keeps a question's text as one line and shows it whole as the question's 
 
 Keep the text under 300 characters where you can; the phone then shows it whole at the top.
 
+**Pictures**, whenever the options differ in what he sees (a look, a layout, a colour): one screenshot per option, `--image <n>:<path>` for option n, or `--image <path>` for one picture of the question. The board's question window shows the picked option's picture beside the options. A screenshot costs a minute; a look described in words makes him imagine it. The phone shows no pictures yet, so each option still says in words what he sees.
+
 **Options**, two to four, each `<label>: <what he gets>`:
 
 - The label is one to three words in the vault's language, a choice he would say ("Separate task", "In this task").
