@@ -187,6 +187,10 @@ fn a_column_rename_goes_out_in_three_stages_through_ci_a_not_yet_something_wrong
     use super::super::intent::Through;
     use super::super::push::{Out, deliver};
     let (dir, origin, slot, upstream) = task_with_a_commit("email");
+    std::fs::create_dir_all(slot.path.join(".github/workflows")).unwrap();
+    std::fs::write(slot.path.join(".github/workflows/ci.yml"), "on: push\n").unwrap();
+    git(&slot.path, &["add", ".github/workflows/ci.yml"]).unwrap();
+    git(&slot.path, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "--amend", "--no-edit"]).unwrap();
     let state = state_of(&dir);
     let address = peers::address("email", &name_of(&dir));
     let task = Task { path: &slot.path, upstream: &upstream, address: &address };
