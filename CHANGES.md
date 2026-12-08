@@ -11,6 +11,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- A second opinion stays in the task's panel once it finishes: under the reviewer's verdict it reads "second  codex-review: no points" or "codex-review: 2 points", marked stale once the code moves on, where it vanished the moment it was done.
 - The push window heads each subtask's commits with its whole title and how many commits it brings, says none of the listed commits is on the default branch yet and which subtasks are pushed already, and each key names the subtasks it pushes, such as "p push the first 1 (1 of subtask 4's 5 commits)", so you see what goes out before you press it.
 - A task the lead hands work, such as a second opinion's points, or whose obstacle is decided, moves under Working until it reports again, also from Needs you and Ready to push.
 - After review findings, a task in a repo that can run no test, one of skills or notes with no test command and no Cargo.toml, package.json or the like, reports ready without a test run, and the reviewer asks for none.

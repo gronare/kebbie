@@ -290,7 +290,6 @@ fn state_spans(app: &App, item: &Item) -> Vec<Span<'static>> {
         facts.push((format!("same task in {}", halves.join(", ")), TEAL));
     }
     facts.extend(rules_fact(item).map(|note| (note, MUTED)));
-    facts.extend(super::send_review::second_part(item).map(|second| (second, MUTED)));
     facts.extend(permit_chip(item.permit));
     facts.extend(follow_chip(item));
     facts.extend(bypass_chip(item));
@@ -436,6 +435,9 @@ pub(super) fn panel_lines(app: &mut App, item: &Item, width: usize) -> (Vec<Line
     if item.git.as_ref().is_some_and(|git| git.ahead > 0) || item.verdict.is_some() || item.review.is_some() {
         let (text, color) = review_text(item);
         lines.push(field("review", vec![Span::styled(text, style(color))]));
+    }
+    if let Some((text, color)) = super::send_review::second_part(item) {
+        lines.extend(wrapped_field("second", &text, color, width, 2));
     }
     if let Some(tests) = &detail.tests {
         lines.push(tests_line(tests, width));
@@ -585,14 +587,35 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_names_the_rules_check_and_a_second_opinion_reading() {
+    fn the_panel_names_a_second_opinion_reading_and_what_it_found_once_done_under_the_review_line() {
+        let panel = |item: &Item| {
+            let mut app = test_app(vec![item.clone()]);
+            let (lines, _, _) = panel_lines(&mut app, item, 46);
+            lines.iter().map(|line| line.spans.iter().map(|span| span.content.to_string()).collect::<String>()).collect::<Vec<_>>()
+        };
+        let mut item = crate::status::tests::task(Some("idle"), Some("ready"), 2);
+        let second = |points, running, stale| Some(crate::review::SecondShown { by: "codex-review".to_string(), points, running, stale, file: PathBuf::new() });
+        for (points, running, stale, said) in [(None, true, false, "second  codex-review reading…"), (Some(0), false, false, "second  codex-review: no points"), (Some(2), false, false, "second  codex-review: 2 points"), (Some(1), false, true, "second  codex-review: 1 point (stale)")] {
+            item.second = second(points, running, stale);
+            for verdict in [None, Some(crate::status::tests::in_review(false, 3, true, false))] {
+                item.verdict = verdict;
+                let lines = panel(&item);
+                let at = lines.iter().position(|line| line == said).unwrap_or_else(|| panic!("{said} whole on its own line, in a panel 46 wide: {lines:#?}"));
+                assert!(at > 0 && lines[at - 1].starts_with("review  "), "right under the review line: {lines:#?}");
+            }
+        }
+        item.second = None;
+        assert!(!panel(&item).iter().any(|line| line.starts_with("second")), "{:#?}", panel(&item));
+    }
+
+    #[test]
+    fn the_panel_names_the_rules_check() {
         let mut item = crate::status::tests::task(Some("idle"), Some("ready"), 2);
         item.git.as_mut().unwrap().approved = false;
         item.rules = Some(crate::rules_check::Shown::Checking);
-        item.second = Some(crate::review::SecondShown { by: "codex-review".to_string(), points: None, running: true, stale: false, file: PathBuf::new() });
         let app = test_app(vec![item.clone()]);
         let shown: String = state_spans(&app, &item).iter().map(|span| span.content.to_string()).collect();
-        assert!(shown.contains("checking project rules") && shown.contains("second opinion: codex-review reading…"), "{shown}");
+        assert!(shown.contains("checking project rules"), "{shown}");
         item.rules = Some(crate::rules_check::Shown::Broken(2, Vec::new()));
         let shown: String = state_spans(&app, &item).iter().map(|span| span.content.to_string()).collect();
         assert!(!shown.contains("breaks") && !shown.contains("rules"), "breaks are the lead's, which hears them: {shown}");

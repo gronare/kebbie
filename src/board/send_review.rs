@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
+use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 use ratatui::{DefaultTerminal, Frame};
 
@@ -11,7 +12,7 @@ use crate::notice::{Notice, Tone};
 use crate::profiles::{self, Profile};
 use crate::review::{self, Request};
 use crate::status::Item;
-use super::widgets::{Choice, MUTED, modal, options_lines, style};
+use super::widgets::{BLUE, Choice, GREEN, MUTED, PEACH, modal, options_lines, style};
 use super::{App, Hit, Mode};
 
 const WIDTH: usize = 66;
@@ -173,11 +174,20 @@ impl App {
     }
 }
 
-// The task's panel names a second opinion while it reads; its points reach the lead as messages.
-pub(super) fn second_part(item: &Item) -> Option<String> {
+// Every state a second opinion can be in has its words here, so the panel never drops one that finished.
+pub(super) fn second_part(item: &Item) -> Option<(String, Color)> {
     let shown = item.second.as_ref()?;
-    let by = if shown.by.is_empty() { "second opinion".to_string() } else { shown.by.clone() };
-    shown.running.then(|| format!("second opinion: {by} reading…"))
+    let by = if shown.by.is_empty() { "another reviewer".to_string() } else { shown.by.clone() };
+    if shown.running {
+        return Some((format!("{by} reading…"), BLUE));
+    }
+    let points = shown.points?;
+    let said = if points == 0 { "no points".to_string() } else { review::points_text(points) };
+    Some(match (shown.stale, points) {
+        (true, _) => (format!("{by}: {said} (stale)"), MUTED),
+        (false, 0) => (format!("{by}: {said}"), GREEN),
+        (false, _) => (format!("{by}: {said}"), PEACH),
+    })
 }
 
 #[cfg(test)]
@@ -250,21 +260,23 @@ mod tests {
     }
 
     #[test]
-    fn a_second_opinion_shows_on_the_tasks_row_while_it_reads_and_its_points_are_the_leads() {
+    fn a_second_opinion_stays_off_the_tasks_row_and_its_panel_names_it_reading_and_done() {
         let mut item = billing();
         item.assessment = None;
         item.recipe = Some(crate::recipe::Recipe { name: "small-fix".to_string(), why: "one function".to_string(), by: "lead".to_string() });
         item.verdict = Some(crate::status::tests::in_review(true, 0, false, false));
         item.second = Some(SecondShown { by: "codex-review".to_string(), points: Some(2), running: false, stale: false, file: PathBuf::from("/state/second-opinions/billing@web.md") });
         assert!(!item.awaiting_review(), "its reviewer passed it; the second opinion holds nothing");
-        assert_eq!(second_part(&item), None, "its points reach the lead");
+        assert_eq!(second_part(&item), Some(("codex-review: 2 points".to_string(), PEACH)), "the panel names its points once done");
         let mut app = test_app(vec![item.clone()]);
         let (rows, _) = render(&mut app, 240, 20);
-        assert!(!rows.join("\n").contains("second opinion"), "{}", rows.join("\n"));
+        let work: String = rows.iter().map(|row| row.split('│').next().unwrap_or_default().to_string()).collect::<Vec<_>>().join("\n");
+        assert!(!work.contains("codex-review"), "the row stays the user's: {work}");
+        assert!(rows.join("\n").contains("second  codex-review: 2 points"), "{}", rows.join("\n"));
         let menu = review_menu(&item, &reviewer(), Some((&codex_review(), false)));
         assert_eq!((keys(&menu), menu.choices[3].about.as_str()), ("vsoi".to_string(), "codex-review's 2 points, in the pager"));
         item.second = Some(SecondShown { points: None, running: true, ..item.second.clone().unwrap() });
-        assert_eq!(second_part(&item).as_deref(), Some("second opinion: codex-review reading…"));
+        assert_eq!(second_part(&item), Some(("codex-review reading…".to_string(), BLUE)));
         assert!(!review_menu(&item, &reviewer(), None).choices.iter().any(|choice| choice.key == 'i'), "nothing to read while it reads");
     }
 }
