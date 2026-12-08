@@ -54,7 +54,7 @@ The push order is the branch's commits, oldest at the top. The **pushable run** 
 2. Push the accepted run. In the push window, `◂ through here` marks the run's last commit, and `p` pushes the run and keeps the task open:
 
    ```
-   Push?  y push all and close · p push the accepted run, 2 commits and keep it open · …
+   Push?  y push all 3 (subtasks 2 and 3) and close · p push the accepted run, 2 commits (subtask 2) and keep it open · …
    ```
 
    The task keeps building: kebbie pushes the run without touching its worktree, rebased onto the default branch in a worktree of its own when the default branch moved, and tells its agent to rebase once its work in progress is committed. The pushed subtasks drop out of the list and show as a count. See [Push part of a task](push-part-of-a-task.md).

@@ -20,7 +20,7 @@ use super::{App, Hit, Mode};
 use super::steps::mark_color;
 use super::widgets::{GREEN, MAUVE, MUTED, SURFACE, TEXT, YELLOW, bold, centered, cut, fit, modal_block, rule, section_header, style, text_width, wrap};
 
-// What the push window marks on its commits: which the user accepted, their subtasks by number and title, the subtasks with no commit yet, and the last of the pushable run.
+// What the push window marks on its commits: which the user accepted, their subtasks by number and title, the subtasks pushed already and those with no commit yet, and the last of the pushable run.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Marks {
     accepted: Vec<bool>,
@@ -36,11 +36,13 @@ pub(crate) struct Marks {
     before: Option<Box<Before>>,
 }
 
-// What the window says above the commits: what the task waits for, and where the push goes.
+// What the window says above the commits: what the task waits for, where the push goes, the default branch none of its commits is on, and the subtasks pushed already.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Before {
+    pushed: Vec<usize>,
     waits: Option<String>,
     to: Option<To>,
+    base: Option<String>,
 }
 
 // The branches a repo with push.branch offers, and the one picked.
@@ -63,7 +65,7 @@ impl Marks {
             run: subtasks.listed(),
             accepted,
             working: false,
-            before: None,
+            before: (!subtasks.pushed.is_empty()).then(|| Box::new(Before { pushed: subtasks.pushed.iter().map(|subtask| subtask.number).collect(), ..Before::default() })),
             bound: commits.iter().position(|commit| subtasks.order.iter().find(|row| row.sha == commit.sha).and_then(|row| row.stage.as_deref()).is_some_and(|stage| tasks::rollout::held_by(&subtasks.stages, stage).is_some()) || subtasks.out_of_stage.as_deref() == Some(commit.sha.as_str())),
         }
     }
@@ -78,6 +80,16 @@ impl Marks {
     pub(super) fn to(self, offers: Vec<crate::push_target::Offer>) -> Self {
         let before = Before { to: (!offers.is_empty()).then_some(To { offers, at: 0 }), ..self.before.map(|before| *before).unwrap_or_default() };
         Self { before: Some(Box::new(before)), ..self }
+    }
+
+    // The default branch, so the window says the commits it lists are none of them on it.
+    pub(super) fn based(self, base: Option<String>) -> Self {
+        let before = Before { base, ..self.before.map(|before| *before).unwrap_or_default() };
+        Self { before: Some(Box::new(before)), ..self }
+    }
+
+    fn base(&self) -> &str {
+        self.before.as_ref().and_then(|before| before.base.as_deref()).map_or("the default branch", |base| base.strip_prefix("origin/").unwrap_or(base))
     }
 
     fn offered(&self) -> Option<&To> {
@@ -155,13 +167,63 @@ impl Marks {
         self.through.unwrap_or(0)
     }
 
-    // A subtask's mark where its commits start in the push order; the commits after it in a row carry their own tick.
-    fn mark(&self, index: usize) -> Span<'static> {
-        match self.steps.get(index).cloned().flatten().filter(|_| self.opens_step(index)) {
-            Some(state) => Span::styled(format!("{} ", tasks::subtask_mark(&state)), style(mark_color(&state))),
-            None if self.accepted.get(index) == Some(&true) => Span::styled("✓ ", style(GREEN)),
-            None => Span::raw("  "),
+    fn tick(&self, index: usize) -> Span<'static> {
+        if self.accepted.get(index) == Some(&true) { Span::styled("✓ ", style(GREEN)) } else { Span::raw("  ") }
+    }
+
+    // How many of the listed commits a subtask holds; None counts those outside every subtask.
+    fn held_by(&self, number: Option<usize>) -> usize {
+        self.numbers.iter().filter(|held| **held == number).count()
+    }
+
+    // The heading over a run of commits: the subtask's mark, number and whole title, and how many commits it brings; commits outside every subtask get one too, so none reads as part of the subtask above it.
+    fn heading(&self, index: usize, width: usize) -> Vec<Line<'static>> {
+        let number = self.step_of(index);
+        let run = self.numbers[index..].iter().take_while(|held| **held == number).count();
+        let again = self.numbers[..index].contains(&number);
+        let total = self.held_by(number);
+        let count = if again { format!("{run} more of its {total} commits") } else if run == 1 { "1 commit".to_string() } else { format!("{run} commits") };
+        let (mark, title) = match (self.steps.get(index).cloned().flatten(), self.titles.get(index).cloned().flatten()) {
+            (Some(state), Some(title)) => (Span::styled(format!("{} ", tasks::subtask_mark(&state)), style(mark_color(&state))), title),
+            _ => (Span::styled("! ", style(YELLOW)), "In no subtask".to_string()),
+        };
+        let lead = vec![Span::raw("  "), mark, self.number(number)];
+        let room = width.saturating_sub(lead.iter().map(Span::width).sum::<usize>());
+        let said = format!("{title}{} · {count}", if again { ", continued" } else { "" });
+        wrap(&said, room.max(12), 6).into_iter().enumerate().map(|(row, part)| {
+            let mut spans = if row == 0 { lead.clone() } else { vec![Span::raw(" ".repeat(width.saturating_sub(room)))] };
+            spans.push(Span::styled(part, bold(TEXT)));
+            Line::from(spans)
+        }).collect()
+    }
+
+    // What a push through the commit at end takes, by subtask: "subtask 4", "1 of subtask 4's 5 commits"; None without subtasks.
+    fn takes(&self, end: usize) -> Option<String> {
+        if !self.stepped() {
+            return None;
         }
+        let mut whole: Vec<usize> = Vec::new();
+        let mut parts: Vec<String> = Vec::new();
+        let taken = &self.numbers[..=end.min(self.numbers.len().saturating_sub(1))];
+        let mut seen: Vec<Option<usize>> = Vec::new();
+        for number in taken {
+            if seen.contains(number) {
+                continue;
+            }
+            seen.push(*number);
+            let (count, total) = (taken.iter().filter(|held| *held == number).count(), self.held_by(*number));
+            match number {
+                Some(number) if count == total => whole.push(*number),
+                Some(number) => parts.push(format!("{count} of subtask {number}'s {total} commits")),
+                None => parts.push(format!("{count} in no subtask")),
+            }
+        }
+        let mut said = Vec::new();
+        if !whole.is_empty() {
+            said.push(format!("{} {}", if whole.len() == 1 { "subtask" } else { "subtasks" }, numbers_said(&whole)));
+        }
+        said.extend(parts);
+        Some(and_said(&said))
     }
 
     fn number_width(&self) -> usize {
@@ -212,9 +274,22 @@ impl Marks {
         }
         spans
     }
+}
 
-    fn title(&self, index: usize) -> Option<&str> {
-        self.titles.get(index).and_then(Option::as_deref).filter(|_| self.opens_step(index))
+// 1–3 for a run of three or more, else 1 and 3.
+fn numbers_said(numbers: &[usize]) -> String {
+    let run = numbers.windows(2).all(|pair| pair[1] == pair[0] + 1);
+    if run && numbers.len() > 2 {
+        return format!("{}–{}", numbers[0], numbers[numbers.len() - 1]);
+    }
+    and_said(&numbers.iter().map(usize::to_string).collect::<Vec<_>>())
+}
+
+fn and_said(parts: &[String]) -> String {
+    match parts {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -224,25 +299,21 @@ fn commit_line(commit: &tasks::Commit, index: usize, active: bool, marks: &Marks
     let subject = commit.message.lines().next().unwrap_or_default().to_string();
     let mut spans = vec![Span::raw(if active { "▸ " } else { "  " })];
     if marks.any_accepted() || marks.stepped() {
-        spans.push(marks.mark(index));
+        spans.push(marks.tick(index));
     }
     if marks.stepped() {
-        spans.push(marks.number(marks.step_of(index).filter(|_| marks.opens_step(index))));
+        spans.push(marks.number(None));
     }
     if marks.grouped() {
         spans.push(Span::styled(format!("{} ", marks.bracket(index).unwrap_or(" ")), style(MAUVE)));
     }
     spans.extend([Span::styled(commit.sha.chars().take(7).collect::<String>(), style(MUTED)), Span::raw(" ")]);
     let through = marks.through == Some(index);
-    let owner = marks.title(index).map(|title| format!("  · {title}"));
     let extra = marks.tail(index);
-    let tail = if through { text_width(THROUGH) } else { 0 } + owner.as_deref().map_or(0, |owner| text_width(owner).min(24)) + extra.iter().map(Span::width).sum::<usize>();
+    let tail = if through { text_width(THROUGH) } else { 0 } + extra.iter().map(Span::width).sum::<usize>();
     let used: usize = spans.iter().map(Span::width).sum::<usize>() + tail;
     let subject = if tail > 0 { cut(&subject, width.saturating_sub(used)) } else { subject };
     spans.push(Span::styled(subject, if active { bold(MAUVE) } else { style(TEXT) }));
-    if let Some(owner) = owner {
-        spans.push(Span::styled(cut(&owner, 24), style(MUTED)));
-    }
     spans.extend(extra);
     if through {
         spans.push(Span::styled(THROUGH, style(GREEN)));
@@ -259,8 +330,15 @@ fn stays_line(step: &tasks::Subtask, marks: &Marks, width: usize) -> Line<'stati
     ], width)
 }
 
-// The push window's body at a width, and the line its first commit is on; the keys are drawn under it by `push_keys`.
-pub(super) fn push_lines(card: Option<&(report::Card, bool)>, tests: Option<&evidence::Shown>, commits: &[tasks::Commit], marks: &Marks, selected: usize, width: usize) -> (Vec<Line<'static>>, usize) {
+// Where in the push window's body the COMMITS header and each commit are, since subtask headings sit between the commits.
+#[derive(Debug, PartialEq)]
+pub(super) struct Rows {
+    pub header: usize,
+    pub commits: Vec<usize>,
+}
+
+// The push window's body at a width, and where its commits are; the keys are drawn under it by `push_keys`.
+pub(super) fn push_lines(card: Option<&(report::Card, bool)>, tests: Option<&evidence::Shown>, commits: &[tasks::Commit], marks: &Marks, selected: usize, width: usize) -> (Vec<Line<'static>>, Rows) {
     let mut lines: Vec<Line> = Vec::new();
     if let Some((card, current)) = card {
         lines.extend(push_card_lines(card, *current, width));
@@ -290,9 +368,19 @@ pub(super) fn push_lines(card: Option<&(report::Card, bool)>, tests: Option<&evi
         }
         lines.push(Line::default());
     }
-    lines.push(section_header("COMMITS", vec![Span::styled(commits.len().to_string(), style(MUTED))], width));
-    let first_commit = lines.len();
+    let none_out = format!("{}, none on {} yet", commits.len(), marks.base());
+    let header = lines.len();
+    lines.push(section_header("COMMITS", vec![Span::styled(none_out, style(MUTED))], width));
+    if let Some(pushed) = marks.before.as_ref().map(|before| &before.pushed).filter(|pushed| !pushed.is_empty()) {
+        let (word, verb) = if pushed.len() == 1 { ("Subtask", "is") } else { ("Subtasks", "are") };
+        lines.push(Line::from(vec![Span::raw("  "), Span::styled(format!("{word} {} {verb} pushed already; only what is listed here goes out.", numbers_said(pushed)), style(MUTED))]));
+    }
+    let mut at = Vec::with_capacity(commits.len());
     for (index, commit) in commits.iter().enumerate() {
+        if marks.stepped() && marks.opens_step(index) {
+            lines.extend(marks.heading(index, width));
+        }
+        at.push(lines.len());
         lines.push(commit_line(commit, index, index == selected, marks, width));
     }
     lines.extend(marks.stays.iter().map(|step| stays_line(step, marks, width)));
@@ -305,14 +393,16 @@ pub(super) fn push_lines(card: Option<&(report::Card, bool)>, tests: Option<&evi
             lines.extend(wrapped.into_iter().map(|part| Line::from(vec![Span::raw("  "), bar(), Span::styled(part, style(TEXT))])));
         }
     }
-    (lines, first_commit)
+    (lines, Rows { header, commits: at })
 }
 
-// With subtasks and a pushable run, selected is the run's last commit and run is true.
-pub(super) fn push_keys(commits: usize, selected: usize, through: Option<usize>, scrolls: bool, working: bool, run: bool) -> Line<'static> {
-    let the_run = || if selected == 0 { "p push the accepted run, 1 commit".to_string() } else { format!("p push the accepted run, {} commits", selected + 1) };
+// With subtasks and a pushable run, selected is the run's last commit; with subtasks each push says which of them it takes.
+pub(super) fn push_keys(commits: usize, selected: usize, marks: &Marks, scrolls: bool) -> Line<'static> {
+    let (through, working, run) = (marks.through, marks.working, marks.pushes_run());
+    let takes = |end: usize| marks.takes(end).map(|takes| format!(" ({takes})")).unwrap_or_default();
+    let the_run = || if selected == 0 { format!("p push the accepted run, 1 commit{}", takes(selected)) } else { format!("p push the accepted run, {} commits{}", selected + 1, takes(selected)) };
     if working {
-        let mut keys = if run { format!("{}, the task keeps working", the_run()) } else { format!("p push {} accepted, the task keeps working", selected + 1) };
+        let mut keys = if run { format!("{}, the task keeps working", the_run()) } else { format!("p push {} accepted{}, the task keeps working", selected + 1, takes(selected)) };
         if through.is_some_and(|through| through > 0) {
             keys.push_str(" · ↑ ↓ commit");
         }
@@ -325,14 +415,15 @@ pub(super) fn push_keys(commits: usize, selected: usize, through: Option<usize>,
     let keep = if run {
         format!("{} and keep it open", the_run())
     } else if through == Some(selected) {
-        format!("p push {} accepted, the task keeps working", selected + 1)
+        format!("p push {} accepted{}, the task keeps working", selected + 1, takes(selected))
     } else if commits > 1 {
-        format!("p push the first {} and keep it open", selected + 1)
+        format!("p push the first {}{} and keep it open", selected + 1, takes(selected))
     } else {
         "p push and keep it open".to_string()
     };
+    let all = commits.saturating_sub(1);
     let mut keys = if commits > 1 {
-        format!("y push all and close · {keep} · e edit message · s squash into one · ↑ ↓ commit")
+        format!("y push all {commits}{} and close · {keep} · e edit message · s squash into one · ↑ ↓ commit", takes(all))
     } else {
         format!("y push and close · {keep} · e edit message")
     };
@@ -371,7 +462,8 @@ fn opening(path: &Path, busy: bool, turn: bool, held: bool, waits: Option<String
         Ok(commits) => commits,
         Err(error) => return Opening::Said(Err(error)),
     };
-    let marks = Marks::read(path, &commits, turn).while_working(busy).waiting(waits).to(tasks::push_offers(path));
+    let base = crate::repo::main_checkout(path).and_then(|repo| crate::repo::default_branch(&repo)).ok();
+    let marks = Marks::read(path, &commits, turn).while_working(busy).waiting(waits).to(tasks::push_offers(path)).based(base);
     if busy && marks.through().is_none() {
         return Opening::Said(Notice::new(Tone::NotNow, "Not yet: its Claude is still working").next("This opens once it reports, or once you accept its first subtask.").ok());
     }
@@ -485,7 +577,7 @@ pub(super) fn draw_push(frame: &mut Frame, app: &mut App) -> Vec<(Rect, Hit)> {
     let Mode::ConfirmPush { commits, selected, card, tests, marks, scroll, .. } = &mut app.mode else { return Vec::new() };
     let width = PUSH_WIDTH.min(frame.area().width.saturating_sub(4));
     let inner_width = width.saturating_sub(4);
-    let (lines, first_commit) = push_lines(card.as_ref(), tests.as_ref(), commits, marks, *selected, inner_width as usize);
+    let (lines, placed) = push_lines(card.as_ref(), tests.as_ref(), commits, marks, *selected, inner_width as usize);
     super::link::note_lines(&lines);
     let mut starts = Vec::with_capacity(lines.len() + 1);
     let mut rows = 0u16;
@@ -496,10 +588,10 @@ pub(super) fn draw_push(frame: &mut Frame, app: &mut App) -> Vec<(Rect, Hit)> {
     starts.push(rows);
     let body_rows = rows;
     let end = marks.end_of(*selected);
-    let keys_rows = |scrolls: bool| Paragraph::new(push_keys(commits.len(), end, marks.through, scrolls, marks.working, marks.pushes_run())).wrap(Wrap { trim: false }).line_count(inner_width) as u16;
+    let keys_rows = |scrolls: bool| Paragraph::new(push_keys(commits.len(), end, marks, scrolls)).wrap(Wrap { trim: false }).line_count(inner_width) as u16;
     let room = frame.area().height.saturating_sub(4);
     let scrolls = body_rows + 1 + keys_rows(false) > room;
-    let mut keys = push_keys(commits.len(), end, marks.through, scrolls, marks.working, marks.pushes_run());
+    let mut keys = push_keys(commits.len(), end, marks, scrolls);
     if marks.picks_target() {
         keys.spans.push(Span::styled(" · t branch", style(MUTED)));
     }
@@ -510,8 +602,8 @@ pub(super) fn draw_push(frame: &mut Frame, app: &mut App) -> Vec<(Rect, Hit)> {
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
     let [body, line, foot] = Layout::vertical([Constraint::Min(0), Constraint::Length(1), Constraint::Length(foot_rows)]).areas(inner);
-    let commit_row = |index: usize| starts[first_commit + index];
-    *scroll = scroll.settle(commit_row(*selected), commit_row(0).saturating_sub(1), body.height, body_rows.saturating_sub(body.height));
+    let commit_row = |index: usize| starts[placed.commits[index]];
+    *scroll = scroll.settle(commit_row(*selected), starts[placed.header], body.height, body_rows.saturating_sub(body.height));
     let top = scroll.top;
     frame.render_widget(Paragraph::new(lines.clone()).wrap(Wrap { trim: false }).scroll((top, 0)), body);
     frame.render_widget(Paragraph::new(rule(inner_width as usize)), line);
@@ -565,36 +657,36 @@ mod tests {
         let commits = vec![tasks::Commit { sha: "1111111aaaa".to_string(), message: "Add refunds\n\nso a customer gets money back".to_string() }, tasks::Commit { sha: "2222222bbbb".to_string(), message: "Show refunds".to_string() }];
         let card = report::Card { sha: "abcdef0123".to_string(), text: "Refunds show on the **billing** page.\n\n![the refund row](/tmp/kebbie-shots/refund.png)\nTo check: 30 days.".to_string(), file: PathBuf::from("/state/cards/billing@web.md"), data: None };
         let tests = evidence::Shown { mark: evidence::Mark::Covered, text: "cargo test · 412 passed · at abcdef0".to_string() };
-        let (lines, first) = push_lines(Some(&(card, true)), Some(&tests), &commits, &Marks::default(), 0, 60);
+        let (lines, Rows { commits: placed, .. }) = push_lines(Some(&(card, true)), Some(&tests), &commits, &Marks::default(), 0, 60);
         let screen = text(&lines);
         let rule = |head: &str| format!("{head} {}", "─".repeat(60 - head.chars().count() - 1));
         assert!(screen.starts_with(&format!("{}\n  Refunds show on the billing page.\n\n  To check: 30 days.\n  ▣ refund.png  the refund row\n\n", rule("CARD ✓ current at abcdef0"))), "{screen}");
         assert!(lines[1].spans.iter().any(|span| span.content == "billing" && span.style.add_modifier.contains(ratatui::style::Modifier::BOLD)), "**billing** is bold without its stars");
         assert!(!screen.contains("/tmp/kebbie-shots"), "an image shows by its file name: {screen}");
-        assert!(screen.contains(&format!("{}\n  ✓ cargo test · 412 passed · at abcdef0\n\n{}\n", rule("TESTS"), rule("COMMITS 2"))), "{screen}");
-        assert!(text(&lines[first..first + 1]).contains("▸ 1111111 Add refunds"), "the first commit is where the mouse hits are counted from");
+        assert!(screen.contains(&format!("{}\n  ✓ cargo test · 412 passed · at abcdef0\n\n{}\n", rule("TESTS"), rule("COMMITS 2, none on the default branch yet"))), "{screen}");
+        assert!(text(&lines[placed[0]..placed[0] + 1]).contains("▸ 1111111 Add refunds"), "the first commit is where the mouse hits are counted from");
         assert!(screen.ends_with(&format!("{}\n  ▎ Add refunds\n  ▎ \n  ▎ so a customer gets money back", rule("MESSAGE 1111111"))), "{screen}");
         let bar = lines.iter().find(|line| line.to_string().contains("so a customer")).unwrap();
         assert_eq!(bar.spans[1].style.fg, Some(MAUVE), "the message hangs off a mauve bar");
         let (lines, _) = push_lines(None, None, &commits, &Marks::default(), 1, 60);
         let screen = text(&lines);
         assert!(screen.contains("MESSAGE 2222222") && screen.contains("  ▎ Show refunds") && !screen.contains("money back"), "the message follows the selection: {screen}");
-        assert!(push_keys(2, 1, None, false, false, false).to_string().contains("p push the first 2 and keep it open"));
+        assert!(push_keys(2, 1, &Marks::default(), false).to_string().contains("p push the first 2 and keep it open"));
         let stale = report::Card { sha: "abcdef0123".to_string(), text: (0..40).map(|index| format!("line {index}")).collect::<Vec<_>>().join("\n"), file: PathBuf::from("/state/cards/billing@web.md"), data: None };
         let (lines, _) = push_lines(Some(&(stale, false)), None, &commits, &Marks::default(), 0, 60);
         let screen = text(&lines);
         assert!(screen.contains("CARD ○ written at abcdef0, code changed since") && screen.contains("  … the rest in /state/cards/billing@web.md") && !screen.contains("line 20"), "{screen}");
-        let (lines, first) = push_lines(None, None, &commits[..1], &Marks::default(), 0, 60);
-        assert_eq!(first, 1, "under the COMMITS header");
+        let (lines, Rows { commits: placed, .. }) = push_lines(None, None, &commits[..1], &Marks::default(), 0, 60);
+        assert_eq!(placed[0], 1, "under the COMMITS header");
         assert_eq!(lines.len(), 7, "the body ends with the message; the keys are drawn apart");
-        assert_eq!(push_keys(1, 0, None, false, false, false).to_string(), "Push?  y push and close · p push and keep it open · e edit message · esc cancel");
-        assert!(push_keys(3, 1, Some(1), false, false, true).to_string().contains("p push the accepted run, 2 commits and keep it open"), "with subtasks p pushes the run");
+        assert_eq!(push_keys(1, 0, &Marks::default(), false).to_string(), "Push?  y push and close · p push and keep it open · e edit message · esc cancel");
+        assert!(push_keys(3, 1, &Marks { through: Some(1), run: true, ..Marks::default() }, false).to_string().contains("p push the accepted run, 2 commits and keep it open"), "with subtasks p pushes the run");
         let waiting = Marks::default().waiting(Some("Waits for Rounding field (ready to push).".to_string()));
-        let (lines, first) = push_lines(None, None, &commits[..1], &waiting, 0, 100);
+        let (lines, Rows { commits: placed, .. }) = push_lines(None, None, &commits[..1], &waiting, 0, 100);
         let screen = text(&lines);
         let wide = |head: &str| format!("{head} {}", "─".repeat(100 - head.chars().count() - 1));
-        assert!(screen.starts_with(&format!("{}\n  Waits for Rounding field (ready to push). Pushing it now puts it out before them.\n\n{}", wide("WAITS"), wide("COMMITS 1"))), "a task that waits says so before its commits: {screen}");
-        assert_eq!(first, 4, "the commits move down under it");
+        assert!(screen.starts_with(&format!("{}\n  Waits for Rounding field (ready to push). Pushing it now puts it out before them.\n\n{}", wide("WAITS"), wide("COMMITS 1, none on the default branch yet"))), "a task that waits says so before its commits: {screen}");
+        assert_eq!(placed[0], 4, "the commits move down under it");
     }
 
     #[test]
@@ -603,10 +695,10 @@ mod tests {
         let commits = vec![tasks::Commit { sha: "1111111aaaa".to_string(), message: "Add refunds".to_string() }];
         let offer = |template: &str, shown: &str| crate::push_target::Offer { template: template.to_string(), shown: shown.to_string() };
         let marks = Marks::default().to(vec![offer("release/{next}", "release/3.5 · new: kebbie creates it from master, push.prepare first"), offer("feature/{task}", "feature/billing"), offer(crate::push_target::DEFAULT_BRANCH, "master · the default branch, only because you pick it")]);
-        let (lines, first) = push_lines(None, None, &commits, &marks, 0, 90);
+        let (lines, Rows { commits: placed, .. }) = push_lines(None, None, &commits, &marks, 0, 90);
         let screen = text(&lines);
         assert!(screen.starts_with("TO ") && screen.contains("\n▸ release/3.5  new: kebbie creates it from master, push.prepare first\n  feature/billing\n  master  the default branch, only because you pick it\n\nCOMMITS"), "{screen}");
-        assert_eq!((first, marks.chosen(), marks.picks_target()), (6, None, true), "the rule needs no pick");
+        assert_eq!((placed[0], marks.chosen(), marks.picks_target()), (6, None, true), "the rule needs no pick");
         let picked = marks.next_target();
         assert_eq!(picked.chosen().as_deref(), Some("feature/{task}"));
         let main = picked.next_target();
@@ -625,8 +717,8 @@ mod tests {
         subtasks.order[0].tests = Some(kebbie_hub_protocol::CommitTests { state: kebbie_hub_protocol::TestsState::Passed, at: Some(1) });
         subtasks.order[2].moved = Some(kebbie_hub_protocol::Moved { from: 1, reason: "first".to_string() });
         let marks = Marks::of(&commits, vec![false; 3], &subtasks, None);
-        let (lines, first) = push_lines(None, None, &commits, &marks, 2, 80);
-        let rows = text(&lines[first..first + 3]);
+        let (lines, Rows { commits: placed, .. }) = push_lines(None, None, &commits, &marks, 2, 80);
+        let rows = text(&lines[placed[0]..placed[0] + 3]);
         assert!(rows[0].contains("┌ 1111111 Commit 1") && rows[0].ends_with("tests ✓"), "{rows:?}");
         assert!(rows[1].contains("└ 2222222 Commit 2"), "{rows:?}");
         assert!(rows[2].contains("  3333333 Commit 3") && rows[2].ends_with("↑ moved from 1"), "{rows:?}");
@@ -748,8 +840,13 @@ mod tests {
         let (rows, _) = render(&mut app, 100, 30);
         let screen = rows.join("\n");
         let message = find(&rows, "the body of 0")[0].1;
-        assert!(rows[message + 1].contains("────") && rows[message + 2].contains("Push?  y push all and close") && rows[message + 3].contains("esc cancel") && rows[message + 4].contains("╰"), "{screen}");
+        assert!(rows[message + 1].contains("────") && rows[message + 2].contains("Push?  y push all 2 and close") && rows[message + 3].contains("esc cancel") && rows[message + 4].contains("╰"), "{screen}");
         assert!(screen.contains("card line 0") && !screen.contains("pgup"), "{screen}");
+    }
+
+    // The rendered rows as one line, the window's borders gone, so a key line that wraps reads whole.
+    fn flat(rows: &[String]) -> String {
+        rows.iter().map(|row| row.trim().trim_matches('│').trim()).collect::<Vec<_>>().join(" ")
     }
 
     fn three() -> Vec<tasks::Commit> {
@@ -827,7 +924,7 @@ mod tests {
     }
 
     #[test]
-    fn with_subtasks_each_marks_where_its_commits_start_with_its_title_those_without_one_show_what_stays_and_p_pushes_the_run() {
+    fn with_subtasks_each_heads_its_commits_with_its_title_those_without_one_show_what_stays_and_p_pushes_the_run() {
         use ratatui::crossterm::event::KeyCode;
         use crate::board::test_support::*;
         use crate::board::steps::tests::{held, ordered, pushed_one, step};
@@ -842,24 +939,72 @@ mod tests {
         let (rows, buffer) = render(&mut app, 100, 30);
         let screen = rows.join("\n");
         let at = |text: &str| find(&rows, text).first().copied().unwrap_or_else(|| panic!("{text:?} in:\n{screen}"));
-        at("▸ ✓ 2 11abcde Charge through a PaymentGateway  · Gateway  ◂ through here");
-        let (x, y) = at("● 3 22abcde Add Stripe as the gateway  · Stripe");
+        at("Subtask 1 is pushed already; only what is listed here goes out.");
+        let gateway = at("✓ 2 Gateway · 1 commit").1;
+        assert_eq!(at("▸ ✓   11abcde Charge through a PaymentGateway  ◂ through here").1, gateway + 1, "{screen}");
+        let (x, y) = at("● 3 Stripe · 2 commits");
         assert_eq!(buffer[(x as u16, y as u16)].fg, YELLOW);
-        at("      33abcde Log the gateway's answers");
-        assert!(!rows[at("33abcde").1].contains("· Stripe"), "the title stands where the subtask's commits start: {screen}");
+        assert_eq!((at("22abcde Add Stripe as the gateway").1, at("33abcde Log the gateway's answers").1), (y + 1, y + 2), "a subtask's commits sit under its heading: {screen}");
         let (x, y) = at("◐ 4         Remove the old client  in progress, stays");
         assert_eq!(buffer[(x as u16, y as u16)].fg, MUTED);
         assert_eq!(buffer[(x as u16 + 20, y as u16)].fg, MUTED, "what stays is muted whole");
         at("○ 5         Docs  planned");
         assert!(at("◐ 4").1 > at("33abcde").1 && at("◐ 4").1 < at("MESSAGE").1, "the subtasks that stay sit under the commits: {screen}");
-        assert!(screen.contains("p push the accepted run, 1 commit and keep it open"), "{screen}");
+        let keys = flat(&rows);
+        assert!(keys.contains("p push the accepted run, 1 commit (subtask 2) and keep it open") && keys.contains("y push all 3 (subtasks 2 and 3) and close"), "{keys}");
         let (x, y) = at("22abcde Add Stripe");
-        assert_eq!(app.hit_at(x as u16, y as u16), Some(crate::board::Hit::Commit(1)), "the lines that stay come after the commits, so the hits still land on them");
+        assert_eq!(app.hit_at(x as u16, y as u16), Some(crate::board::Hit::Commit(1)), "the headings sit between the commits, and the hits still land on them");
         press(&mut app, key(KeyCode::Down));
         let (rows, _) = render(&mut app, 100, 30);
-        assert!(rows.join("\n").contains("p push the accepted run, 1 commit and keep it open"), "p pushes the run whatever commit is picked: {}", rows.join("\n"));
+        assert!(flat(&rows).contains("p push the accepted run, 1 commit (subtask 2) and keep it open"), "p pushes the run whatever commit is picked: {}", flat(&rows));
         let marks = Marks::of(&commits, vec![true, false, false], &subtasks, Some(&commits[0].sha));
         assert_eq!((marks.end_of(0), marks.end_of(1), marks.end_of(2)), (0, 0, 0), "p pushes through the end of the pushable run");
         assert_eq!(Marks::default().end_of(1), 1, "without subtasks, through the selected commit");
     }
+
+    #[test]
+    fn the_push_window_names_the_subtask_each_commit_belongs_to_what_is_out_already_and_what_p_pushes() {
+        use ratatui::crossterm::event::KeyCode;
+        use crate::board::test_support::*;
+        use crate::board::steps::tests::{held, ordered, step};
+        let skeleton = || -> Vec<tasks::Commit> { (1..=5).map(|index| tasks::Commit { sha: format!("{0}{0}{0}{0}{0}{0}{0}fff", index), message: format!("Skeleton commit {index}") }).collect() };
+        let commits = skeleton();
+        let shas: Vec<&str> = commits.iter().map(|commit| commit.sha.as_str()).collect();
+        let pushed = (0..3).map(|index| tasks::Subtask { pushed: vec![format!("{index}aaaaaa")], ..step(index, &format!("Earlier {}", index + 1), tasks::SubtaskState::Pushed) }).collect();
+        let title = "Item lists show a skeleton while they load";
+        let subtasks = ordered(tasks::Subtasks { pushed, items: vec![held(3, title, &shas, false)], ..Default::default() });
+        let marks = Marks::of(&commits, vec![false; 5], &subtasks, None).based(Some("origin/master".to_string()));
+        let mut app = test_app(vec![served("search-filters")]);
+        app.mode = crate::board::Mode::ConfirmPush { path: PathBuf::from("/work/wt2.web"), commits: skeleton(), selected: 0, card: None, tests: None, marks, scroll: Scroll::default() };
+        let (rows, _) = render(&mut app, 100, 30);
+        let screen = rows.join("\n");
+        let at = |text: &str| find(&rows, text).first().copied().unwrap_or_else(|| panic!("{text:?} in:\n{screen}"));
+        at("COMMITS 5, none on master yet");
+        at("Subtasks 1–3 are pushed already; only what is listed here goes out.");
+        let heading = at(&format!("● 4 {title} · 5 commits")).1;
+        for (index, commit) in commits.iter().enumerate() {
+            assert_eq!(at(&commit.sha[..7]).1, heading + 1 + index, "every commit sits under subtask 4's heading: {screen}");
+        }
+        let keys = flat(&rows);
+        assert!(keys.contains("y push all 5 (subtask 4) and close") && keys.contains("p push the first 1 (1 of subtask 4's 5 commits) and keep it open"), "{keys}");
+        for _ in 0..4 {
+            press(&mut app, key(KeyCode::Down));
+        }
+        let (rows, _) = render(&mut app, 100, 30);
+        assert!(flat(&rows).contains("p push the first 5 (subtask 4) and keep it open"), "{}", flat(&rows));
+        let (lines, _) = push_lines(None, None, &commits, &Marks::of(&commits, vec![false; 5], &subtasks, None), 0, 40);
+        let narrow = lines.iter().map(Line::to_string).collect::<Vec<_>>().join(" ");
+        assert!(narrow.split_whitespace().collect::<Vec<_>>().join(" ").contains(&format!("{title} · 5 commits")), "a long title wraps whole rather than being cut: {narrow}");
+        let stray = ordered(tasks::Subtasks { items: vec![held(0, "Skeleton", &shas[..2], false), held(1, "Docs", &shas[3..], false)], ..Default::default() });
+        let (lines, _) = push_lines(None, None, &commits, &Marks::of(&commits, vec![false; 5], &stray, None), 0, 100);
+        let stray_screen = lines.iter().map(Line::to_string).collect::<Vec<_>>().join("\n");
+        assert!(stray_screen.contains("  !   In no subtask · 1 commit\n      3333333"), "a commit no subtask holds gets its own heading, never the one above it: {stray_screen}");
+        let split = ordered(tasks::Subtasks { items: vec![held(0, "Skeleton", &[shas[0], shas[2]], false), held(1, "Docs", &[shas[1], shas[3], shas[4]], false)], ..Default::default() });
+        let marks = Marks::of(&commits, vec![false; 5], &split, None);
+        let (lines, _) = push_lines(None, None, &commits, &marks, 0, 100);
+        let split_screen = lines.iter().map(Line::to_string).collect::<Vec<_>>().join("\n");
+        assert!(split_screen.contains("1 Skeleton, continued · 1 more of its 2 commits"), "a subtask resumed after another's commit says so: {split_screen}");
+        assert_eq!(marks.takes(2).as_deref(), Some("subtask 1 and 1 of subtask 2's 3 commits"));
+    }
 }
+

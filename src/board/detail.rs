@@ -648,7 +648,7 @@ mod tests {
         assert!(lines[0].to_string().starts_with("TESTS ─"));
         assert_eq!(lines[1].to_string(), "  ○ cargo test · 493 passed · at a1b2c3d, code changed since");
         assert_eq!(lines[1].spans[2].style.fg, Some(YELLOW));
-        assert_eq!(first, 4, "the tests section sits above the commits");
+        assert_eq!(first.commits[0], 4, "the tests section sits above the commits");
         let failed = evidence::Shown { mark: evidence::Mark::Failed, text: "cargo test failed · 2 failed · at a1b2c3d".to_string() };
         let (lines, _) = push_lines(None, Some(&failed), &commits, &Default::default(), 0, 88);
         assert_eq!(lines[1].spans[2].style.fg, Some(RED));
