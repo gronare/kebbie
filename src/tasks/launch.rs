@@ -836,6 +836,14 @@ fn codex_session(agent: Agent) -> crate::agent::codex_setup::Session {
     crate::agent::codex_setup::session(&crate::agent::claude::home().unwrap_or_default(), &config)
 }
 
+// A Claude resumed in a shell kebbie started earlier keeps that shell's environment, so the shell is told the task's temp folder first.
+pub(crate) fn tmp_export(worktree: &Path) -> Result<String> {
+    let tmp = task_tmp(worktree)?;
+    make_tmp(&tmp)?;
+    let set: Vec<String> = crate::agent::claude::tmp_env(&tmp).iter().map(|(name, value)| format!("{name}={}", crate::sh::quote(value))).collect();
+    Ok(format!("export {}", set.join(" ")))
+}
+
 struct PaneEnv {
     secret: Vec<(String, String)>,
     plain: Vec<(String, String)>,
@@ -1757,6 +1765,10 @@ mod tests {
             assert!(env.contains(&(name.to_string(), tmp.to_string_lossy().to_string())), "{name} in {env:?}: a Claude Code that keeps its default /tmp/claude-<uid> fails every shell call under the sandbox's deny");
         }
         assert!(tmp.is_dir(), "the shell starts in a temp folder that exists");
+        let export = tmp_export(&dir).unwrap();
+        for name in crate::agent::claude::TMP_VARS {
+            assert!(export.contains(&format!(" {name}={}", crate::sh::quote(&tmp.to_string_lossy()))), "{name} in {export}: a resumed Claude takes its temp folder from the shell it is typed into");
+        }
         assert!(pane_env(Agent::Codex, &dir).unwrap().plain.iter().all(|(name, _)| !crate::agent::claude::TMP_VARS.contains(&name.as_str())), "Codex takes its temp folder from its own env override");
         let source = include_str!("launch.rs");
         let source = &source[..source.find("#[cfg(test)]").unwrap()];

@@ -65,6 +65,12 @@ fn after_a_kebbie_update_restart_resumes_an_idle_claude_task_and_an_idle_codex_t
     let filters = resumed(&lab, "filters").expect("filters started again");
     assert!(filters.contains(&"codex".to_string()) && filters.iter().any(|arg| arg == "s-filters"), "Codex resumes its own session: {filters:?}");
     assert!(lab.herdr_calls().iter().any(|call| call[..2] == ["pane", "send-keys"] && call[2] == "p_search"), "the old Claude was ended first");
+    let calls = lab.herdr_calls();
+    let exported = calls.iter().position(|call| call[..2] == ["pane", "run"] && call[2] == "p_search" && call[3].starts_with("export TMPDIR=") && call[3].contains(" CLAUDE_CODE_TMPDIR=") && call[3].contains("/kebbie-"));
+    let exported = exported.unwrap_or_else(|| panic!("a Claude resumed in its old shell gets the task's temp folder there, or it keeps /tmp/claude-<uid> and the sandbox refuses every shell call: {calls:?}"));
+    let started = calls.iter().rposition(|call| call[..2] == ["agent", "start"] && call.contains(&"p_search".to_string())).unwrap();
+    assert!(exported < started, "the temp folder is set before Claude starts");
+    assert!(!calls.iter().any(|call| call[..2] == ["pane", "run"] && call[3].starts_with("export ") && call[2] != "p_search"), "a Codex task takes its temp folder from its own env override: {calls:?}");
 }
 
 #[test]

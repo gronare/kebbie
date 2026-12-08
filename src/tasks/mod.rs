@@ -32,7 +32,7 @@ pub(crate) use overlap::names_files as prompt_names_files;
 pub(crate) use after::{EVERY as AFTER_EVERY, Asked as QueueAsked, and_list, after as after_command, at as start_at, drop as drop_wait, now as start_now, queue_as, queued_addresses, refuse_queued_name, notes_line as queued_notes_line, Shown as WaitShown, shown as waits_shown, tick as after_tick};
 #[cfg(test)]
 pub(crate) use approval::{approval_by, approval_holds};
-pub(crate) use launch::{task_tmp, task_tmp_root};
+pub(crate) use launch::{task_tmp, task_tmp_root, tmp_export};
 pub(crate) use accept::commit_codes;
 #[cfg(test)]
 pub(crate) use accept::open_commits;

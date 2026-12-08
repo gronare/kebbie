@@ -724,6 +724,10 @@ fn perform(pane: &Pane, own: Option<&Path>, args: Option<&[String]>, session: &s
         tasks::wait_for_prompt(&pane.pane)?;
         herdr::run_in_pane(&pane.pane, &format!("cd {}", sh::quote(&own.to_string_lossy())))?;
     }
+    if pane.agent == Agent::Claude && let Some(worktree) = own.or(pane.cwd.as_deref()).filter(|cwd| task_address(Some(cwd)).is_some()) {
+        tasks::wait_for_prompt(&pane.pane)?;
+        herdr::run_in_pane(&pane.pane, &tasks::tmp_export(worktree)?)?;
+    }
     if pane.agent == Agent::Codex && let Some(address) = task_address(own.or(pane.cwd.as_deref())) {
         tasks::mark_awaits_prompt(&address)?;
     }

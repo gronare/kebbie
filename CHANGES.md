@@ -11,7 +11,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A push to a repo without GitHub Actions workflows closes as No CI ran instead of waiting under CI running for hours: a commit with no workflow file is not waited on, an empty workflow list means none, and a workflow list gh cannot read moves to Needs you after 15 minutes.
 - Tasks cut their history for its reader: each commit one whole change, never one commit per planned subtask, and the rules check and the reviewer judge the branch's shape, folding commits that cut one change into pieces instead of asking to split a coherent one.
 - kebbie next names every open task with its state and what it waits for, so the lead's answer to "status" leaves no running or queued task out.
-- A Claude task starts in a shell that already names its own temp folder, so Claude Code no longer needs its settings to leave /tmp/claude-<uid>.
+- A Claude task starts, or resumes after a kebbie update, in a shell that names its own temp folder, so Claude Code no longer needs its settings to leave /tmp/claude-<uid>.
 - A review that asked for test runs on the commits ending a part goes back to the reviewer once those runs pass, not only on a run at the branch's last commit.
 - kebbie writes the assessor's word, the recipe and obstacle decisions into a task's vault note itself, so no task is asked to record them.
 - A card's Also noticed line such as "Inget utanför tasken." files nothing under Found by tasks.
