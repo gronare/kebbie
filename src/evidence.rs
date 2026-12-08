@@ -303,6 +303,7 @@ pub struct Found<'a> {
     pub runner: &'a str,
     pub exit: Exit,
     pub echo: Option<Echo>,
+    pub moved: bool,
 }
 
 // An echo of $? right after the test command: the text it prints before the code, and what that code says about the test command.
@@ -399,7 +400,7 @@ pub fn find_all<'a>(command: &str, listed: &'a [String]) -> Vec<Found<'a>> {
     let (mut errexit, mut pipefail, mut all) = (false, false, Vec::new());
     for (at, (text, _)) in pieces.iter().enumerate() {
         let found = match shell::piece(text) {
-            shell::Piece::Simple(simple) => listed_start(simple, listed).map(|runner| Found { runner, exit: Exit::Speaks, echo: echo_after(&pieces, at).map(|label| Echo { label, exit: exit_before(&pieces, at, errexit, pipefail) }) }).into_iter().collect(),
+            shell::Piece::Simple(simple) => listed_start(simple, listed).map(|runner| Found { runner, exit: Exit::Speaks, echo: echo_after(&pieces, at).map(|label| Echo { label, exit: exit_before(&pieces, at, errexit, pipefail) }), moved: false }).into_iter().collect(),
             shell::Piece::Nested(inner) => find_all(&inner, listed),
             shell::Piece::Setup => {
                 let text = shell::unwrap(text);
@@ -410,7 +411,8 @@ pub fn find_all<'a>(command: &str, listed: &'a [String]) -> Vec<Found<'a>> {
             shell::Piece::Hidden(..) => Vec::new(),
         };
         let (line, before) = (exit_of(&pieces, at, errexit, pipefail), exit_before(&pieces, at, errexit, pipefail));
-        all.extend(found.into_iter().map(|found| Found { exit: found.exit.least(line), echo: found.echo.map(|echo| Echo { exit: echo.exit.least(before), ..echo }), ..found }));
+        let moved = shell::moves_in(&pieces[at + 1..]);
+        all.extend(found.into_iter().map(|found| Found { exit: found.exit.least(line), echo: found.echo.map(|echo| Echo { exit: echo.exit.least(before), ..echo }), moved: found.moved || moved, ..found }));
     }
     all
 }
@@ -827,6 +829,7 @@ pub struct Ended {
     pub in_line: usize,
     pub line: usize,
     pub queued: bool,
+    pub moved: bool,
 }
 
 // From a PostToolUse or PostToolUseFailure payload: each test command of the line and how it ended, none when it is no test run or did not run to its end.
@@ -851,7 +854,7 @@ pub fn outcome(input: &Value, listed: &[String]) -> Vec<Ended> {
             None => (exit, finished, one.exit),
         };
         Ended {
-            command: command.to_string(), runner: one.runner.to_string(), exit, finished, says, background: background.clone(), in_line: found_count, line: found_count, queued, output: part,
+            command: command.to_string(), runner: one.runner.to_string(), exit, finished, says, background: background.clone(), in_line: found_count, line: found_count, queued, output: part, moved: one.moved,
         }
     }).collect()
 }
@@ -897,6 +900,7 @@ const RAN_NONE: &str = "it ran no tests";
 const QUEUED: &str = "it waited for a build slot and never ran";
 const LOW_DISK: &str = "the disk under the worktree was too full for a build, so it never ran";
 const NEVER_ENDED: &str = "kebbie never saw it end";
+const MOVED: &str = "a git command after it in the same line changed the code checked out, so kebbie cannot tell which commit it ran on";
 const BACKGROUND_GIVE_UP: u64 = 24 * 60 * 60;
 const UNVERIFIED: &str = " · unverified: recorded without a sandbox";
 
@@ -1023,10 +1027,11 @@ pub fn record_with_lint(state: &Path, address: &str, worktree: &Path, listed: &[
 }
 
 fn record_one(state: &Path, address: &str, worktree: &Path, input: &Value, ended: Ended, at: u64, lint: Option<&str>) -> Option<Run> {
-    let Ended { command, runner, exit, finished, output, says, background, in_line, line, queued } = ended;
+    let Ended { command, runner, exit, finished, output, says, background, in_line, line, queued, moved } = ended;
+    let background = background.filter(|_| !moved);
     let lint = is_lint(&runner, lint);
     let summary = if background.is_some() { None } else { summary(&output) };
-    let (result, why) = if background.is_some() { (Outcome::Unknown, IN_BACKGROUND) } else if queued && summary.as_ref().is_none_or(|summary| summary.ran_none) { (Outcome::Unknown, held_back(&output)) } else { judged(finished, says, summary.as_ref()) };
+    let (result, why) = if moved { (Outcome::Unknown, MOVED) } else if background.is_some() { (Outcome::Unknown, IN_BACKGROUND) } else if queued && summary.as_ref().is_none_or(|summary| summary.ran_none) { (Outcome::Unknown, held_back(&output)) } else { judged(finished, says, summary.as_ref()) };
     let (sha, dirty, code) = snapshot(worktree).ok()?;
     let command = if command.chars().count() > COMMAND_LIMIT { format!("{}…", command.chars().take(COMMAND_LIMIT).collect::<String>()) } else { command };
     let transcript = if background.as_deref().is_some_and(|id| !id.is_empty()) { input["transcript_path"].as_str().unwrap_or_default().to_string() } else { String::new() };
@@ -1099,6 +1104,9 @@ fn unknown_context(run: &Run) -> String {
     }
     if run.why == QUEUED {
         return format!("kebbie recorded `{}` without a result: {QUEUED}. Run it again once kebbie tells you a build slot is free.", run.runner);
+    }
+    if run.why == MOVED {
+        return format!("kebbie recorded `{}` without a result: {MOVED}. To test an earlier commit, check it out in one shell command (`git checkout --detach <sha>`), run the tests in the next, which kebbie records on that commit, and switch back in a third.", run.runner);
     }
     if run.lint {
         return format!("kebbie recorded `{}` without a result: {}. A ready report and every push wait for a green run of the repo's lint, and only a run whose result kebbie read counts, so saying in your report how it ended does not stand in for it: run it again in the foreground, as a command of its own, with no pipe after it.", run.runner, run.why);
@@ -1504,7 +1512,7 @@ mod tests {
         assert_eq!(recognise("cd /src/wt1.app; true; bin/rspec spec/some_spec.rb", &list), Some("bin/rspec"), "the reported line");
         assert_eq!(recognise("cd w; spring stop >/dev/null; script/test spec/a_spec.rb 2>&1 | grep -E \"examples|Failure\"", &list), Some("script/test"));
         let found = find_all("bin/rspec spec/a_spec.rb; timeout 60 npm test && echo done", &list);
-        assert_eq!(found, [Found { runner: "bin/rspec", exit: Exit::Silent(OTHER), echo: None }, Found { runner: "npm test", exit: Exit::ZeroOnly, echo: None }]);
+        assert_eq!(found, [Found { runner: "bin/rspec", exit: Exit::Silent(OTHER), echo: None, moved: false }, Found { runner: "npm test", exit: Exit::ZeroOnly, echo: None, moved: false }]);
         assert_eq!(find_all("(cd app; cargo test) && bash -c 'pytest -q'", &list).iter().map(|found| found.runner).collect::<Vec<_>>(), ["cargo test", "pytest"]);
         assert_eq!(find_all("for f in a b; do script/test $f; done; echo cargo test", &list), []);
     }
@@ -1672,6 +1680,31 @@ mod tests {
             "tool_name": "Bash", "tool_input": { "command": command, "description": "Run test suite" },
             "tool_use_id": "toolu_01ABC123", "error": "Exit code 1\nError: Cannot find module 'express'", "is_interrupt": false, "duration_ms": 4187,
         })
+    }
+
+    #[test]
+    fn a_run_the_line_checks_another_commit_out_after_is_unknown_and_never_filed_on_the_commit_it_ends_on() {
+        let dir = repo();
+        let state = dir.join("state");
+        let list = listed(&[]);
+        fs::write(dir.join("a"), "two\n").unwrap();
+        commit_all(&dir, "second");
+        let first = git(&dir, &["rev-parse", "HEAD~1"]).unwrap();
+        let back = record_in(&state, "billing@app", &dir, &list, &passed(&format!("git checkout --detach {first} && cargo test; git checkout billing")), 1).remove(0);
+        assert_eq!((back.result, back.why.as_str()), (Outcome::Unknown, MOVED), "the run tested {first}, not the HEAD the line ends on");
+        assert!(unknown_context(&back).contains("run the tests in the next"), "the task hears how to test an earlier commit");
+        let nested = record_in(&state, "billing@app", &dir, &list, &passed("(git -C . stash && cargo test && git stash pop)"), 2).remove(0);
+        assert_eq!(nested.result, Outcome::Unknown, "a move inside a subshell counts too");
+        let mut background = passed(&format!("git checkout --detach {first} && cargo test; git checkout billing"));
+        background["tool_response"] = json!({ "stdout": "", "stderr": "", "interrupted": false, "backgroundTaskId": "b1" });
+        let waiting = record_in(&state, "billing@app", &dir, &list, &background, 3).remove(0);
+        assert_eq!((waiting.why.as_str(), waiting.background.as_str()), (MOVED, ""), "a moved run moved to the background is no run to settle later as a pass");
+        let kept = record_in(&state, "billing@app", &dir, &list, &passed("git stash list; cargo test && git stash show"), 3).remove(0);
+        assert_eq!(kept.result, Outcome::Passed, "listing the stash moves nothing");
+        git(&dir, &["checkout", "--quiet", "--detach", &first]).unwrap();
+        let detached = record_in(&state, "billing@app", &dir, &list, &passed(&format!("git checkout --detach {first} && cargo test")), 4).remove(0);
+        assert_eq!((detached.result, detached.sha.as_str()), (Outcome::Passed, first.as_str()), "a run on a detached HEAD is filed on the commit it ran on");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

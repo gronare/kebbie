@@ -242,6 +242,37 @@ fn shell_script(first: &str, after: &str) -> Option<String> {
     }
 }
 
+const MOVERS: [&str; 12] = ["checkout", "switch", "reset", "rebase", "stash", "restore", "bisect", "cherry-pick", "merge", "pull", "revert", "am"];
+
+// Whether a git command here can change the commit or the files the worktree holds, so a test run before it ran on other code than the line ends on.
+fn moves_code(simple: &str) -> bool {
+    let words = split_words(simple);
+    let Some((first, rest)) = words.split_first() else { return false };
+    if first.rsplit('/').next() != Some("git") {
+        return false;
+    }
+    let mut rest = rest.iter().copied();
+    while let Some(word) = rest.next() {
+        if ["-C", "-c", "--git-dir", "--work-tree", "--namespace"].contains(&word) {
+            rest.next();
+        } else if !word.starts_with('-') {
+            let after = rest.next();
+            return MOVERS.contains(&word) && !(word == "stash" && after.is_some_and(|sub| ["list", "show"].contains(&sub)));
+        }
+    }
+    false
+}
+
+// Whether any command of these pieces, nested or hidden ones among them, can change the code the worktree holds.
+pub fn moves_in(pieces: &[(&str, Option<Op>)]) -> bool {
+    pieces.iter().any(|(text, _)| match piece(text) {
+        Piece::Simple(simple) => moves_code(simple),
+        Piece::Nested(inner) => moves_in(&self::pieces(&inner)),
+        Piece::Hidden(_, after) => moves_in(&self::pieces(after)),
+        Piece::Setup => false,
+    })
+}
+
 pub fn piece(text: &str) -> Piece<'_> {
     let rest = unwrap(text);
     let (first, after) = split_word(rest);
