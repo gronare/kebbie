@@ -367,8 +367,17 @@ pub fn parse_runs(text: &str) -> Result<Vec<Run>> {
 
 // Whether the repo has an active workflow file of its own, so a commit no run showed up for is waited on rather than taken as green; GitHub also lists its own dynamic/ workflows, such as Copilot code review, in every repo.
 pub fn has_workflows(text: &str) -> Result<bool> {
+    if text.trim().is_empty() {
+        return Ok(false);
+    }
     let value: Value = serde_json::from_str(text).map_err(|error| format!("gh workflow list gave no JSON: {error}"))?;
     Ok(value.as_array().ok_or("gh workflow list gave no list")?.iter().any(|workflow| workflow["state"] == "active" && workflow["path"].as_str().is_some_and(|path| path.starts_with(".github/"))))
+}
+
+// Trap: GitHub runs a push only from workflow files in the pushed commit, so a commit without one never gets a run to wait for; None when git cannot read the commit.
+fn commit_has_workflows(repo: &Path, sha: &str) -> Option<bool> {
+    let listed = crate::sh::run("git", &["ls-tree", "--name-only", sha, ".github/workflows/"], Some(repo)).ok()?;
+    Some(listed.lines().any(|path| path.ends_with(".yml") || path.ends_with(".yaml")))
 }
 
 pub fn failed_job(text: &str) -> Option<(String, Option<u64>)> {
@@ -848,7 +857,8 @@ pub fn tick_with(state: &Path, gh: &str, now: u64) -> Vec<Event> {
                 continue;
             }
         }
-        match verdict(&watch.runs, now.saturating_sub(watch.started_at)) {
+        let bare = watch.runs.is_empty() && commit_has_workflows(&watch.repo, &watch.sha) == Some(false);
+        match if bare { Verdict::NoneRan } else { verdict(&watch.runs, now.saturating_sub(watch.started_at)) } {
             Verdict::Pending => {
                 let _ = save(state, &watch);
             }
@@ -857,7 +867,7 @@ pub fn tick_with(state: &Path, gh: &str, now: u64) -> Vec<Event> {
             }
             Verdict::Green if watch.waits_for_deploy() => events.push(undeployed(state, &watch)),
             Verdict::Green => events.push(green(state, &watch, format!("CI is green for {}", watch.short()), crate::tasks::unblocked::Ci::Green, now)),
-            Verdict::NoneRan => match crate::sh::run(gh, &["workflow", "list", "-R", &watch.slug, "--json", "path,state", "--limit", "100"], Some(&watch.repo)).and_then(|text| has_workflows(&text)) {
+            Verdict::NoneRan => match if bare { Ok(false) } else { crate::sh::run(gh, &["workflow", "list", "-R", &watch.slug, "--json", "path,state", "--limit", "100"], Some(&watch.repo)).and_then(|text| has_workflows(&text)) } {
                 Ok(false) if !watch.pushed.stages.is_empty() => events.push(staged_without_ci(state, &watch, now)),
                 Ok(false) => events.push(green(state, &watch, format!("No CI ran for {}", watch.short()), crate::tasks::unblocked::Ci::NoneRan, now)),
                 Ok(true) => {
@@ -867,8 +877,12 @@ pub fn tick_with(state: &Path, gh: &str, now: u64) -> Vec<Event> {
                     }
                 }
                 Err(error) => {
+                    let since = *watch.erring_since.insert(erring_before.unwrap_or(now));
                     watch.error = Some(error);
                     let _ = save(state, &watch);
+                    if now.saturating_sub(since) >= UNREADABLE_AFTER {
+                        events.push(unknown(state, &mut watch, now, false));
+                    }
                 }
             },
             Verdict::Cancelled(cancelled) => match crate::tasks::after_cancel(&watch, &cancelled, gh) {
@@ -1524,6 +1538,13 @@ mod tests {
         save(&dir, &Watch { checked_at: None, ..watch.clone() }).unwrap();
         assert!(tick_with(&dir, &gh("broken", "not json"), APPEAR_SECONDS + 330).is_empty(), "a workflow list gh cannot read is no green either");
         assert!(load(&dir, "billing@app").unwrap().error.is_some());
+        assert!(tick_with(&dir, &gh("broken", "not json"), APPEAR_SECONDS + 330 + UNREADABLE_AFTER - 1).is_empty());
+        let events = tick_with(&dir, &gh("broken", "not json"), APPEAR_SECONDS + 330 + UNREADABLE_AFTER);
+        assert!(events.len() == 1 && events[0].kind == Kind::Unknown, "a workflow list gh cannot read ends the wait after the limit other read errors have: {events:?}");
+        save(&dir, &Watch { checked_at: None, ..watch.clone() }).unwrap();
+        let events = tick_with(&dir, &gh("empty", ""), APPEAR_SECONDS);
+        assert!(events.len() == 1 && events[0].text.starts_with("No CI ran for abcdef0"), "gh lists a repo with no workflows as nothing at all: {events:?}");
+        save(&dir, &Watch { checked_at: None, ..watch.clone() }).unwrap();
         let events = tick_with(&dir, &gh("none", r#"[{"path":".github/workflows/old.yml","state":"disabled_manually"}]"#), APPEAR_SECONDS + 360);
         assert!(events.len() == 1 && events[0].text.starts_with("No CI ran for abcdef0"), "{events:?}");
         assert!(load(&dir, "billing@app").is_none());
@@ -1531,6 +1552,37 @@ mod tests {
         let events = tick_with(&dir, &gh("copilot", r#"[{"path":"dynamic/copilot-pull-request-reviewer/copilot-pull-request-reviewer","state":"active"}]"#), APPEAR_SECONDS + 390);
         assert!(events.len() == 1 && events[0].text.starts_with("No CI ran for abcdef0"), "the Copilot workflows GitHub lists in every repo are no CI of its own: {events:?}");
         assert!(load(&dir, "billing@app").is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_commit_without_workflow_files_is_not_waited_on() {
+        let dir = crate::sh::test_dir("ci-bare");
+        let git = |args: &[&str]| crate::sh::run("git", args, Some(&dir)).unwrap();
+        git(&["init", "-q"]);
+        fs::write(dir.join("README.md"), "skills\n").unwrap();
+        git(&["add", "README.md"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "bare"]);
+        let bare = git(&["rev-parse", "HEAD"]);
+        let unreadable = dir.join("unreadable");
+        crate::executable::write(&unreadable, "#!/bin/sh
+case \"$*\" in
+*\"workflow list\"*) echo 'not json' ;;
+*) echo '[]' ;;
+esac
+").unwrap();
+        let gh = unreadable.to_string_lossy().to_string();
+        let watch = Watch { address: "skills@app".to_string(), repo: dir.clone(), slug: "acme/skills".to_string(), sha: bare.clone(), started_at: 0, checked_at: None, close: false, runs: Vec::new(), state: State::Running, error: None, erring_since: None, following: None, pushed: Pushed::default() };
+        save(&dir, &watch).unwrap();
+        let events = tick_with(&dir, &gh, 30);
+        assert!(events.len() == 1 && events[0].text.starts_with("No CI ran for"), "a commit with no workflow files gets no run, whatever gh says of the repo: {events:?}");
+        fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        fs::write(dir.join(".github/workflows/ci.yml"), "on: push\n").unwrap();
+        git(&["add", ".github/workflows/ci.yml"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "ci"]);
+        save(&dir, &Watch { sha: git(&["rev-parse", "HEAD"]), ..watch }).unwrap();
+        assert!(tick_with(&dir, &gh, 30).is_empty(), "a commit with a workflow file waits for its run");
+        assert!(load(&dir, "skills@app").unwrap().running());
         fs::remove_dir_all(dir).unwrap();
     }
 
