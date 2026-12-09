@@ -74,6 +74,7 @@ fn every_routine() -> Vec<Routine> {
         Routine::everyone("promises", crate::tasks::PROMISES_EVERY, |ctx| { ctx.notes.extend(crate::tasks::promises_tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("waiting", crate::tasks::AFTER_EVERY, |ctx| { ctx.notes.extend(crate::tasks::waiting_tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("landed", crate::tasks::LANDED_EVERY, |ctx| { ctx.notes.extend(crate::tasks::landed_tick(&crate::lead::state_dir()?)); Ok(()) }),
+        Routine::everyone("spaces", crate::tasks::LEFT_SPACES_EVERY, |ctx| { ctx.notes.extend(crate::tasks::left_spaces_tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("follow", 60, |ctx| { ctx.notes.extend(crate::tasks::follow_tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("prompts", crate::menu::EVERY, |ctx| { ctx.notes.extend(crate::menu::tick(&crate::lead::state_dir()?)?); Ok(()) }),
         Routine::everyone("recover", 30, |_| { crate::recover::tick(&crate::lead::state_dir()?); Ok(()) }),

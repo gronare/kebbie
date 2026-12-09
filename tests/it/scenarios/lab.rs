@@ -21,7 +21,7 @@ case "$1 $2" in
   'workspace list') list workspaces; exit 0;;
   'tab create') w=$(flag --workspace "$@"); printf '{"result":{"root_pane":{"pane_id":"p_%s"}}}\n' "${w#w_}"; exit 0;;
   'agent list') list agents; exit 0;;
-  'workspace close') rm -f "$d/workspaces/${3#w_}.json" "$d/agents/${3#w_}.json" "$d/running-p_${3#w_}"; echo '{"result":{}}'; exit 0;;
+  'workspace close') [ -f "$d/close.fails" ] && { echo '{"error":{"code":"busy","message":"the Space did not close"}}' >&2; exit 1; }; rm -f "$d/workspaces/${3#w_}.json" "$d/agents/${3#w_}.json" "$d/running-p_${3#w_}"; echo '{"result":{}}'; exit 0;;
   'pane process-info') p=$4; if [ -f "$d/running-$p" ]; then printf '{"result":{"process_info":{"foreground_process_group_id":%s,"shell_pid":1,"foreground_processes":[{"argv0":"agent","argv":%s,"cwd":"%s","pid":%s}]}}}\n' "$(cat "$d/pid")" "$(cat "$d/argv-$p")" "$(cat "$d/cwd-$p" 2>/dev/null)" "$(cat "$d/pid")"; else printf '{"result":{"process_info":{"foreground_process_group_id":1,"shell_pid":1,"foreground_processes":[]}}}\n'; fi; exit 0;;
   'agent start') p=$(flag --pane "$@"); kind=$(flag --kind "$@"); touch "$d/running-$p"; argv "$kind" "$@" > "$d/argv-$p"; [ -f "$d/agents/${p#p_}.json" ] || printf '{"name":"%s","agent":"%s","workspace_id":"w_%s","pane_id":"%s","agent_status":"idle","interactive_ready":true}' "$3" "$kind" "${p#p_}" "$p" > "$d/agents/${p#p_}.json"; [ -f "$d/screens/$p" ] || cp "$d/screens/$kind" "$d/screens/$p"; echo '{"result":{}}'; exit 0;;
   'pane run') case "$4" in "cd "*) echo "${4#cd }" | tr -d "'" > "$d/cwd-$3";; esac; echo '{"result":{}}'; exit 0;;

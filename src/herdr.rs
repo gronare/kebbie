@@ -69,11 +69,16 @@ pub fn close_workspace(workspace_id: &str) -> Result<()> {
 }
 
 pub fn workspace_for(path: &Path) -> Result<Option<String>> {
-    let result = call(&["workspace", "list"])?;
-    let path = path.to_string_lossy();
-    Ok(result["workspaces"].as_array().into_iter().flatten()
-        .find(|workspace| workspace["worktree"]["checkout_path"].as_str() == Some(&*path))
-        .and_then(|workspace| text(&workspace["workspace_id"])))
+    Ok(workspace_at(&call(&["workspace", "list"])?, path))
+}
+
+// herdr may name a worktree by another spelling of its path, through a symlink, so both sides are compared resolved too.
+fn workspace_at(list: &Value, path: &Path) -> Option<String> {
+    let real = path.canonicalize().ok();
+    let same = |checkout: &str| Path::new(checkout) == path || real.is_some() && Path::new(checkout).canonicalize().ok() == real;
+    list["workspaces"].as_array().into_iter().flatten()
+        .find(|workspace| workspace["worktree"]["checkout_path"].as_str().is_some_and(same))
+        .and_then(|workspace| text(&workspace["workspace_id"]))
 }
 
 pub fn create_tab(workspace_id: &str, cwd: &Path, label: &str) -> Result<String> {
@@ -302,6 +307,19 @@ pub fn agent_ready(name: &str) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worktree_is_found_by_its_space_under_another_spelling_of_its_path() {
+        let dir = std::env::temp_dir().join(format!("kebbie-spelling-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real/wt1.app")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+        let list = json!({ "workspaces": [{ "workspace_id": "w1", "worktree": { "checkout_path": dir.join("real/wt1.app") } }] });
+        assert_eq!(workspace_at(&list, &dir.join("link/wt1.app")).as_deref(), Some("w1"));
+        assert_eq!(workspace_at(&list, &dir.join("real/wt1.app")).as_deref(), Some("w1"));
+        assert_eq!(workspace_at(&list, &dir.join("real/wt2.app")), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_tab_with_secrets_in_its_shell_is_made_over_the_socket_and_never_on_a_command_line() {

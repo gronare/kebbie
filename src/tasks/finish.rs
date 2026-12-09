@@ -140,7 +140,7 @@ fn forget_closed(task: &str, repo: &Path, state: &Path) {
     forget_held_prompt(&address);
 }
 
-// A close cut off once the task's end was on record finished its work already: closing it again finishes the rest and says so.
+// A close cut off once the task's end was on record finished its work already: closing it again finishes the rest, the Space it left among it, and says so.
 fn closed_before(repo: &Path, name: Option<&str>, state: &Path) -> Option<Notice> {
     let task = name?;
     let address = peers::address(task, &name_of(repo));
@@ -148,7 +148,8 @@ fn closed_before(repo: &Path, name: Option<&str>, state: &Path) -> Option<Notice
     (messages::ended_how(&end) == Some("done")).then_some(())?;
     super::after::load(state, &address).is_none().then_some(())?;
     forget_closed(task, repo, state);
-    Some(Notice::new(Tone::Done, "Closed already: its work is on the default branch").detail("task", task))
+    let closed = Notice::new(Tone::Done, "Closed already: its work is on the default branch").detail("task", task);
+    Some(super::left_spaces::close_in(state, repo).lines.into_iter().fold(closed, |closed, line| closed.detail("space", line)))
 }
 
 #[cfg(test)]

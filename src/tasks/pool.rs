@@ -289,9 +289,15 @@ impl Drop for SlotLock {
     }
 }
 
-// A free slot, or a new one, with `onto` putting the task's branch on it before another start may look.
+// A free slot, or a new one, with `onto` putting the task's branch on it before another start may look; a Space an ended task left on a free slot closes first, so its Claude does not keep the slot from being reused.
 pub(super) fn claim_slot(repo: &Path, upstream: &str, task: &str, onto: impl FnOnce(&Slot) -> Result<()>) -> Result<Slot> {
-    claim_slot_beside(repo, upstream, task, &agent_worktrees(), onto)
+    let left = state_dir().map(|state| super::left_spaces::close_in(&state, repo).paths).unwrap_or_default();
+    claim_slot_beside(repo, upstream, task, &beside_left(agent_worktrees(), &left), onto)
+}
+
+// herdr may list a Space a moment after it closed, so a slot whose leftover Space was just closed is never counted busy by it; the claim's own look then waits it out.
+fn beside_left(agents_in: Vec<PathBuf>, left: &[PathBuf]) -> Vec<PathBuf> {
+    agents_in.into_iter().filter(|path| !left.iter().any(|left| same_path(left, path))).collect()
 }
 
 // The worktrees whose herdr Space runs an agent; a herdr that does not answer has no Space to reuse, so it names none.
@@ -305,7 +311,7 @@ fn worktrees_running_agents(spaces: &[Value], agents: &[Value]) -> Vec<PathBuf> 
         .filter_map(|space| space["worktree"]["checkout_path"].as_str().map(PathBuf::from)).collect()
 }
 
-fn same_path(one: &Path, other: &Path) -> bool {
+pub(super) fn same_path(one: &Path, other: &Path) -> bool {
     one == other || one.canonicalize().is_ok_and(|one| other.canonicalize().is_ok_and(|other| one == other))
 }
 
@@ -722,6 +728,12 @@ mod tests {
         ];
         assert_eq!(worktrees_running_agents(&spaces, &agents), [PathBuf::from("/p/wt1.app"), PathBuf::from("/p/wt3.app")]);
         assert!(worktrees_running_agents(&spaces, &[]).is_empty(), "Spaces with no agent hold no worktree");
+    }
+
+    #[test]
+    fn a_slot_whose_leftover_space_was_just_closed_is_not_busy_though_herdr_still_lists_its_agent() {
+        let agents = vec![PathBuf::from("/p/wt1.app"), PathBuf::from("/p/wt2.app")];
+        assert_eq!(beside_left(agents, &[PathBuf::from("/p/wt1.app")]), [PathBuf::from("/p/wt2.app")]);
     }
 
     #[test]
