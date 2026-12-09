@@ -1208,6 +1208,19 @@ mod tests {
     }
 
     #[test]
+    fn a_project_leads_plan_question_keeps_its_row_and_its_key_in_the_narrow_pane_its_board_opens_in() {
+        let asked = r#"{"id":"spec1","at":30,"from":"shop.lead","to":"you","text":"Approve the checkout spec?","state":"asked","question":{"options":[{"label":"Approve","meaning":"build it"},{"label":"Change it","meaning":"say what"}],"recommend":1,"plan":"vault:Projects/shop.md"}}"#;
+        for (width, wording) in [(140, "a plan to approve · ⏎ opens it"), (40, "plan · ⏎ opens it"), (30, "⏎ opens it")] {
+            let mut app = test_app(Vec::new());
+            app.project = Some("shop".to_string());
+            app.questions = crate::messages::fold(asked);
+            let (rows, _) = render(&mut app, width, 30);
+            let screen = rows.join("\n");
+            assert!(screen.contains("NEEDS YOU") && screen.contains("? shop · lead") && screen.contains(wording), "at {width} columns, with the compact header's ? 1 only, the empty project board still names the lead's question and its key: {screen}");
+        }
+    }
+
+    #[test]
     fn a_project_leads_plan_question_has_a_row_on_its_projects_board_that_opens_it() {
         let asked = r#"{"id":"spec1","at":30,"from":"shop.lead","to":"you","text":"Approve the checkout spec?","state":"asked","question":{"options":[{"label":"Approve","meaning":"build it"},{"label":"Change it","meaning":"say what"}],"recommend":1,"plan":"vault:Projects/shop.md"}}"#;
         let mut app = test_app(Vec::new());

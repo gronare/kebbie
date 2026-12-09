@@ -16,11 +16,13 @@ pub(super) enum Ask {
     Question(usize),
 }
 
-// A question no row carries, such as a project lead's on its own board, as a row whose ⏎ opens it in the questions window, where its plan opens too.
+// A question no row carries, such as a project lead's on its own board, as a row whose ⏎ opens it in the questions window, where its plan opens too; in a narrow pane its wording shortens so the key stays on screen.
 pub(super) fn question_line(message: &crate::messages::Message, selected: bool, focused: bool, width: usize) -> Line<'static> {
     let asker = crate::projects::of_lead(&message.from).map_or_else(|| message.from.clone(), |project| format!("{project} · lead"));
-    let what = if message.question.as_ref().is_some_and(|question| question.plan.is_some()) { "a plan to approve" } else { "a question" };
-    let facts = format!("{what} · {} opens it", keys::map().label(Act::Options));
+    let (what, short) = if message.question.as_ref().is_some_and(|question| question.plan.is_some()) { ("a plan to approve", "plan") } else { ("a question", "question") };
+    let opens = format!("{} opens it", keys::map().label(Act::Options));
+    let room = width.saturating_sub(asker.chars().count().min(width * 45 / 100) + 5);
+    let facts = [format!("{what} · {opens}"), format!("{short} · {opens}")].into_iter().find(|facts| facts.chars().count() <= room).unwrap_or(opens);
     let line = row(selected, focused, Span::styled("?", style(YELLOW)), &asker, None, &facts, width);
     if selected && focused { line.style(Style::new().bg(SURFACE)) } else { line }
 }
