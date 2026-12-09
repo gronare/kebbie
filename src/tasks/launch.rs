@@ -814,8 +814,8 @@ fn launch(place: &Launch, pane: &str, session: Session) -> Result<(String, Resul
         eprintln!("Could not drop a prompt still held for {task} from an earlier start: {error}");
     }
     // herdr's agent names are global, so a task's half in another repo is named with its repo.
-    let taken = herdr::agents()?.iter().any(|agent| agent["name"] == task);
-    let agent_name: String = if taken { format!("{task}_{}", slug(&name_of(repo))?) } else { task.to_string() }.chars().take(32).collect();
+    let taken = herdr::agents()?.iter().any(|agent| agent["name"] == herdr::agent_name(task).as_str());
+    let agent_name = herdr::agent_name(&if taken { format!("{task}_{}", slug(&name_of(repo))?) } else { task.to_string() });
     let agent = profile.agent;
     let agent_args = task_args(&Launch { profile, worktree: place.worktree.clone(), ..*place }, &prepared, &codex_session(agent), &codex_roots(agent), &session);
     let started = agent.start(&agent_name, pane, &agent_args.iter().map(String::as_str).collect::<Vec<_>>(), agent.trusted_by_user(repo));

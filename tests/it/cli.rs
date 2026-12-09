@@ -2390,3 +2390,30 @@ fn a_ready_report_keeps_the_card_as_data_refuses_a_part_to_confirm_and_a_red_run
     fs::write(lab.state.join("evidence/billing@app.jsonl"), "{\"command\":\"cargo test\",\"runner\":\"cargo test\",\"result\":\"passed\",\"sha\":\"abc\",\"code\":\"abc\",\"at\":2}\n").unwrap();
     assert!(stderr(&report(card, &["--red-cause", "x"])).contains("it is not red"), "a cause for a green run is refused");
 }
+
+// A project's lead Space behind a fake herdr that refuses an agent name with a dot, as herdr 0.9.5 does.
+fn project_lead_space(lab: &Lab, workspaces: &str) {
+    let answers = lab.root.join("answers");
+    fs::create_dir_all(lab.state.join("projects")).unwrap();
+    fs::write(lab.state.join("projects/shop.json"), r#"{"name":"shop","goal":"A shop that sells prints","repos":["app"],"started":7}"#).unwrap();
+    fs::write(answers.join("workspace-list.json"), format!(r#"{{"result":{{"workspaces":[{workspaces}]}}}}"#)).unwrap();
+    fs::write(answers.join("workspace-create.json"), r#"{"result":{"workspace":{"workspace_id":"w_shop"},"root_pane":{"pane_id":"w_shop:p1"}}}"#).unwrap();
+    fs::write(answers.join("pane-split.json"), r#"{"result":{"pane":{"pane_id":"w_shop:p2"}}}"#).unwrap();
+    fs::write(answers.join("pane-process-info.json"), r#"{"result":{"process_info":{"shell_pid":1,"foreground_processes":[{"pid":1,"argv":["-zsh"]}]}}}"#).unwrap();
+    for ok in ["pane-run", "agent-start", "workspace-focus"] {
+        fs::write(answers.join(format!("{ok}.json")), r#"{"result":{}}"#).unwrap();
+    }
+    fs::write(lab.root.join("live.sh"), "if [ \"$key\" = agent-start ]; then case \"$3\" in *.*) echo '{\"error\":{\"code\":\"invalid_agent_name\",\"message\":\"agent name must start with a lowercase letter and contain only lowercase letters, digits, - or _ (1-32 characters)\"}}' >&2; exit 1;; esac; fi\n").unwrap();
+    let _ = fs::remove_file(&lab.herdr_log);
+}
+
+#[test]
+fn opening_a_project_starts_its_lead_under_a_name_herdr_accepts() {
+    let lab = Lab::new("project-lead-name");
+    project_lead_space(&lab, "");
+    let opened = lab.command().env("CLAUDE_CONFIG_DIR", lab.root.join("claude")).args(["project", "open", "shop"]).output().unwrap();
+    assert!(stdout(&opened).contains("The Space shop.lead opened"), "{}{}", stdout(&opened), stderr(&opened));
+    let calls = changes(&lab);
+    position(&calls, &["workspace", "create"]);
+    position(&calls, &["agent", "start", "shop-lead", "--kind", "claude", "--pane", "w_shop:p2"]);
+}

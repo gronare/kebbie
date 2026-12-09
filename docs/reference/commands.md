@@ -235,6 +235,8 @@ A project is a goal with an end, worked as tasks in one or more repos over days 
 | `kebbie project open <name>` | Opens the project lead's Space again, on a new conversation: the project's board on the left, its lead on the right. `kebbie project start` opens it. |
 | `kebbie project close <name>` | Closes the project and its lead's Space. |
 
+The project lead's address is `<name>.lead`, as in `kebbie tell shop.lead`; herdr lists its Claude as `<name>-lead`, since herdr takes only lowercase letters, digits, `-` and `_` in an agent name.
+
 A task started with `kebbie start --project <name>` answers to its project's lead: while that lead's Space is open, the task's `kebbie tell lead` reaches it, and each of the task's reports reaches it as a message. The board still shows the task's row and its questions.
 
 The project lead asks the user with `kebbie ask` from its own address, the spec as a plan to approve (`kebbie ask --plan vault:Projects/<project>.md`); the answer reaches it as a message. The project's board shows only the questions of its lead and its tasks; the main board shows every question.

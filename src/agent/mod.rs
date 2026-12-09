@@ -142,6 +142,7 @@ impl Agent {
     }
 
     pub fn start(self, name: &str, pane: &str, args: &[&str], trusted: bool) -> Result<Started> {
+        let name = &crate::herdr::agent_name(name);
         match self {
             Agent::Claude => claude::start_claude(name, pane, args, trusted),
             Agent::Codex => codex::start(name, pane, args, trusted),

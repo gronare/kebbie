@@ -99,8 +99,16 @@ pub fn run_in_pane(pane_id: &str, command: &str) -> Result<()> {
     call(&["pane", "run", pane_id, command]).map(|_| ())
 }
 
+// herdr refuses an agent name that is not a lowercase letter followed by lowercase letters, digits, - or _, 32 characters at most.
+pub fn agent_name(wanted: &str) -> String {
+    let named: String = wanted.chars().map(|letter| letter.to_ascii_lowercase()).map(|letter| if letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '_' { letter } else { '-' }).collect();
+    let named = if named.starts_with(|first: char| first.is_ascii_lowercase()) { named } else { format!("agent-{named}") };
+    named.chars().take(32).collect()
+}
+
 pub fn start_agent(name: &str, kind: &str, pane_id: &str, agent_args: &[&str]) -> Result<()> {
-    let mut args = vec!["agent", "start", name, "--kind", kind, "--pane", pane_id, "--"];
+    let name = agent_name(name);
+    let mut args = vec!["agent", "start", &name, "--kind", kind, "--pane", pane_id, "--"];
     args.extend_from_slice(agent_args);
     call(&args).map(|_| ())
 }
@@ -307,6 +315,16 @@ pub fn agent_ready(name: &str) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_agent_name_kebbie_starts_is_one_herdr_accepts() {
+        let herdr_takes = |name: &str| (1..=32).contains(&name.len()) && name.starts_with(|first: char| first.is_ascii_lowercase()) && name.chars().all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '-' || letter == '_');
+        let long_project = crate::projects::lead_address(&"a".repeat(40));
+        for wanted in [crate::projects::lead_address("shop").as_str(), &long_project, "billing", "billing_web", "Cart@API", "9lives", ""] {
+            assert!(herdr_takes(&agent_name(wanted)), "{wanted:?} became {:?}", agent_name(wanted));
+        }
+        assert_eq!((agent_name("shop.lead"), agent_name("billing_web"), agent_name("lead")), ("shop-lead".to_string(), "billing_web".to_string(), "lead".to_string()));
+    }
 
     #[test]
     fn a_worktree_is_found_by_its_space_under_another_spelling_of_its_path() {
