@@ -9,6 +9,22 @@ use super::columns::Rows;
 use super::widgets::{SURFACE, YELLOW, plural, row, style};
 use super::{App, Column, Hit, Mode, Page};
 
+// A row under the Work page's Needs you: a backlog item that asks, or a question no task's row carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Ask {
+    Entry(usize),
+    Question(usize),
+}
+
+// A question no row carries, such as a project lead's on its own board, as a row whose ⏎ opens it in the questions window, where its plan opens too.
+pub(super) fn question_line(message: &crate::messages::Message, selected: bool, focused: bool, width: usize) -> Line<'static> {
+    let asker = crate::projects::of_lead(&message.from).map_or_else(|| message.from.clone(), |project| format!("{project} · lead"));
+    let what = if message.question.as_ref().is_some_and(|question| question.plan.is_some()) { "a plan to approve" } else { "a question" };
+    let facts = format!("{what} · {} opens it", keys::map().label(Act::Options));
+    let line = row(selected, focused, Span::styled("?", style(YELLOW)), &asker, None, &facts, width);
+    if selected && focused { line.style(Style::new().bg(SURFACE)) } else { line }
+}
+
 // One backlog item the user asked to start whose questions hold it, as a row under the Work page's Needs you.
 pub(super) fn ask_line(entry: &Entry, selected: bool, focused: bool, place: bool, width: usize) -> Line<'static> {
     let questions = plural(entry.shape.waiting, "question");
@@ -28,13 +44,16 @@ pub(super) fn ask_line(entry: &Entry, selected: bool, focused: bool, place: bool
 }
 
 impl App {
-    // The backlog items Needs you lists on the Work page: those the user asked to start whose blocking questions hold them, kept by a Work filter on their title or repo.
-    pub(super) fn asks_shown(&self) -> Vec<usize> {
+    // The rows Needs you lists on the Work page apart from tasks: the backlog items the user asked to start whose blocking questions hold them, then every question no other row carries, kept by a Work filter on an item's title or repo, or a question's asker or text.
+    pub(super) fn asks_shown(&self) -> Vec<Ask> {
         let wanted = self.filter_of(Column::Work).map(str::to_lowercase);
-        self.work_asks().into_iter().filter(|index| {
+        let keeps = |text: &str| wanted.as_deref().is_none_or(|wanted| text.to_lowercase().contains(wanted));
+        let entries = self.work_asks().into_iter().filter(|index| {
             let entry = &self.backlog.entries[*index];
-            wanted.as_deref().is_none_or(|wanted| entry.title.to_lowercase().contains(wanted) || entry.area.to_lowercase().contains(wanted))
-        }).collect()
+            keeps(&entry.title) || keeps(&entry.area)
+        }).map(Ask::Entry);
+        let questions = self.questions_without_row_at().into_iter().filter(|index| keeps(&self.questions[*index].from) || keeps(&self.questions[*index].text)).map(Ask::Question);
+        entries.chain(questions).collect()
     }
 
     // The rows sit at the end of NEEDS YOU, before the first task of a group the board orders after it.
@@ -141,7 +160,7 @@ impl App {
             Some(Act::Move) => self.leave_asks(true),
             Some(Act::Options) => self.open_ask(),
             Some(Act::Go) => {
-                if let Some(entry) = self.asks_shown().get(at).and_then(|index| self.backlog.entries.get(*index)).cloned() {
+                if let Some(Ask::Entry(index)) = self.asks_shown().get(at).copied() && let Some(entry) = self.backlog.entries.get(index).cloned() {
                     self.start_entry(entry);
                 }
             }
@@ -156,11 +175,14 @@ impl App {
         }
     }
 
-    // ⏎ on a row opens the item's card, where its questions are answered; an item without a card opens on the Backlog page.
+    // ⏎ on a row opens the item's card, where its questions are answered, an item without a card on the Backlog page; on a question's row the questions window at it.
     pub(super) fn open_ask(&mut self) {
         let Some(at) = self.asks_focused() else { return };
-        let Some(index) = self.asks_shown().get(at).copied() else { return };
-        self.open_entry_card(index);
+        match self.asks_shown().get(at).copied() {
+            Some(Ask::Entry(index)) => self.open_entry_card(index),
+            Some(Ask::Question(index)) => self.open_questions(Some(index)),
+            None => {}
+        }
     }
 
     // The item's card, or the item selected on the Backlog page when it has none.
@@ -180,14 +202,17 @@ pub(super) fn ask_lines(app: &App, width: usize, first: usize, focused_column: b
     let mut lines = Vec::new();
     let mut rows = Vec::new();
     let mut selected_line = None;
-    for (at, index) in app.asks_shown().into_iter().enumerate() {
+    for (at, ask) in app.asks_shown().into_iter().enumerate() {
         let selected = app.ask_focus == Some(at);
         let start = first + lines.len();
         if selected {
             selected_line = Some(start);
         }
         lines.push(Line::default());
-        lines.push(ask_line(&app.backlog.entries[index], selected, focused_column, place, width));
+        lines.push(match ask {
+            Ask::Entry(index) => ask_line(&app.backlog.entries[index], selected, focused_column, place, width),
+            Ask::Question(index) => question_line(&app.questions[index], selected, focused_column, width),
+        });
         rows.push((start + 1, start + 2, Hit::Ask(at)));
         if selected {
             selected_line = Some(start + 1);
@@ -293,7 +318,7 @@ mod tests {
         press(&mut app, key(KeyCode::Down));
         assert_eq!(app.ask_focus, Some(0), "with no task the first item takes the cursor");
         app.filter = Some((Column::Work, "rounding".to_string()));
-        assert_eq!(app.asks_shown(), [0]);
+        assert_eq!(app.asks_shown(), [super::Ask::Entry(0)]);
         let screen = render(&mut app, 120, 30).0.join("\n");
         assert!(screen.contains("Rounding per invoice") && !screen.contains("Links show used pages"), "{screen}");
     }

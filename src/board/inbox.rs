@@ -214,16 +214,19 @@ impl App {
         items.iter().map(|item| self.questions_on(item).len()).sum()
     }
 
-    // A folded project's line carries its tasks' questions and its lead's.
+    // A folded project's line carries its tasks' questions; its lead's has a row of its own.
     pub(super) fn questions_of_project(&self, project: &str) -> usize {
-        let lead = crate::projects::lead_address(project);
-        self.questions_waiting(&self.folded_items(project)) + self.questions.iter().filter(|question| question.from == lead).count()
+        self.questions_waiting(&self.folded_items(project))
     }
 
-    // The questions the header counts that no row or line of the Work column carries, so the header says how many only the inbox shows.
+    // The questions no task's row carries, a project lead's among them, by their place in the inbox; each gets a row of its own under Needs you.
+    pub(super) fn questions_without_row_at(&self) -> Vec<usize> {
+        let rowless = questions::without_row(&self.questions, &self.tasks);
+        (0..self.questions.len()).filter(|at| rowless.iter().any(|question| std::ptr::eq(*question, &self.questions[*at]))).collect()
+    }
+
     pub(super) fn questions_without_row(&self) -> usize {
-        let on_project_line = |question: &crate::messages::Message| self.tasks.iter().filter_map(|item| self.folded(item)).any(|project| question.from == crate::projects::lead_address(project));
-        questions::without_row(&self.questions, &self.tasks).into_iter().filter(|question| !on_project_line(question)).count()
+        self.questions_without_row_at().len()
     }
 
     fn task_of(&self, from: &str) -> Option<&Item> {

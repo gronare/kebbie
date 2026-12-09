@@ -1199,11 +1199,29 @@ mod tests {
         app.questions = crate::messages::fold(&[QUESTION.to_string(), verify("k1", "billing@web"), verify("k2", "search@web"), verify("k3", "infra@web"), verify("k4", "docs@web"), verify("k5", &crate::projects::lead_address("hub")), verify("k6", "ended@web")].join("\n"));
         let (rows, _) = render(&mut app, 140, 50);
         let screen = rows.join("\n");
-        assert!(screen.contains("? 7 questions · 1 only in the inbox"), "a question whose asker has no row is counted apart: {screen}");
+        assert!(screen.contains("? 7 questions"), "{screen}");
+        assert!(screen.contains("? ended@web") && screen.contains("a question · ⏎ opens it"), "a question whose asker has no row gets one of its own: {screen}");
         assert!(screen.contains("2 questions wait on you"), "the asking task's row counts kebbie's question beside its own: {screen}");
         assert!(screen.contains("1 question waits on you"), "a working task's row shows kebbie's question on it: {screen}");
-        assert!(screen.contains("hub · 1 working · 2 questions"), "the folded project line counts its tasks' questions and its lead's: {screen}");
+        assert!(screen.contains("hub · 1 working · 1 question") && screen.contains("? hub · lead"), "the folded project line counts its tasks' questions, its lead's stands on a row of its own: {screen}");
         assert!(screen.contains("1 parked · 1 question"), "the parked line counts kebbie's question on a parked task: {screen}");
+    }
+
+    #[test]
+    fn a_project_leads_plan_question_has_a_row_on_its_projects_board_that_opens_it() {
+        let asked = r#"{"id":"spec1","at":30,"from":"shop.lead","to":"you","text":"Approve the checkout spec?","state":"asked","question":{"options":[{"label":"Approve","meaning":"build it"},{"label":"Change it","meaning":"say what"}],"recommend":1,"plan":"vault:Projects/shop.md"}}"#;
+        let mut app = test_app(Vec::new());
+        app.project = Some("shop".to_string());
+        app.questions = crate::messages::fold(asked);
+        let (rows, _) = render(&mut app, 140, 30);
+        let screen = rows.join("\n");
+        assert!(screen.contains("NEEDS YOU") && screen.contains("? shop · lead") && screen.contains("a plan to approve · ⏎ opens it"), "the lead's question stands as a row under Needs you though the project has no task: {screen}");
+        assert_eq!(app.asks_shown(), [super::super::asks::Ask::Question(0)]);
+        app.focus_asks(0);
+        app.open_ask();
+        assert!(matches!(app.mode, Mode::Questions(_)), "⏎ opens the questions window at it");
+        let (rows, _) = render(&mut app, 140, 30);
+        assert!(rows.join("\n").contains("Approve the checkout spec?"), "{}", rows.join("\n"));
     }
 
     #[test]
@@ -1213,7 +1231,7 @@ mod tests {
         app.questions = crate::messages::fold(restart);
         let (rows, _) = render(&mut app, 160, 30);
         let screen = rows.join("\n");
-        assert!(screen.contains("● 1 need you") && screen.contains("? 1 question · 1 only in the inbox"), "the header counts it under Needs you and says where it shows: {screen}");
+        assert!(screen.contains("● 1 need you") && screen.contains("? 1 question") && screen.contains("? kebbie"), "the header counts it under Needs you, where it has a row of its own: {screen}");
         let next = app.next();
         assert_eq!(next.rows.iter().map(|row| (row.part, row.address.as_str())).collect::<Vec<_>>(), [(crate::next::Part::Stopped, "r1")], "kebbie next lists it");
         assert!(next.text(30, &|_| 0).contains("lead: restart anyway?"), "{}", next.text(30, &|_| 0));
