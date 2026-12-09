@@ -638,19 +638,10 @@ fn tell_task(address: &str, text: &str) -> Result<()> {
 
 pub const AT_ONCE: usize = 2;
 
-#[derive(Debug, PartialEq)]
-pub struct Start {
-    pub at: u64,
-    pub after: Vec<String>,
-    pub counted: bool,
+// Past AT_ONCE fix tasks in flight the next waits for the newest, so the waiting ones form one line and no more than AT_ONCE build; a fix never gets a start time later than now.
+pub fn waits_for(fixing: &[String]) -> Vec<String> {
+    if fixing.len() >= AT_ONCE { fixing.last().cloned().into_iter().collect() } else { Vec::new() }
 }
-
-// A fault the user pointed out starts at once, past the daily cap; past AT_ONCE fix tasks in flight the next waits for the newest, so the waiting ones form one line and no more than AT_ONCE build.
-pub fn start_of(pointed: bool, capped_at: u64, fixing: &[String], now: u64) -> Start {
-    let after = if fixing.len() >= AT_ONCE { fixing.last().cloned().into_iter().collect() } else { Vec::new() };
-    if pointed { Start { at: now, after, counted: false } } else { Start { at: capped_at, after, counted: true } }
-}
-
 
 pub fn queue_fix(state: &Path, issue: &Issue, came_back: bool, pointed: bool, checkout: Option<&Path>, now: u64) -> Result<String> {
     let Some(repo) = checkout.map(Path::to_path_buf) else {
@@ -658,25 +649,21 @@ pub fn queue_fix(state: &Path, issue: &Issue, came_back: bool, pointed: bool, ch
     };
     let name = fix_name(issue);
     let fixing = super::in_flight(state, |task| active(state, task).is_some())?;
-    let start = start_of(pointed, super::next_start(state, now), &fixing, now);
+    let waits = waits_for(&fixing);
     let quotes: Vec<String> = super::occurrences(state, &issue.id).into_iter().rev().take(5).map(|occurrence| format!("{} ({})", occurrence.quote, occurrence.from)).collect();
     let prompt = fix_prompt(issue, came_back, &quotes);
     let why = format!("the fault watcher: fixes kebbie issue {}", issue.id);
-    let after: Vec<&str> = start.after.iter().map(String::as_str).collect();
-    crate::tasks::queue_as(&Caller::Lead, &[repo], &crate::tasks::QueueAsked { name: &name, prompt: &prompt, after: &after, mode: None, profile: None, backlog: None, title: Some(&issue.title), why: Some(&why), starts_at: Some(start.at), overlap: !pointed, after_out_of_the_way: true })?;
+    let after: Vec<&str> = waits.iter().map(String::as_str).collect();
+    crate::tasks::queue_as(&Caller::Lead, &[repo], &crate::tasks::QueueAsked { name: &name, prompt: &prompt, after: &after, mode: None, profile: None, backlog: None, title: Some(&issue.title), why: Some(&why), starts_at: Some(now), overlap: !pointed, after_out_of_the_way: true })?;
     super::started_fix(state, &name)?;
-    if start.counted {
-        super::count_fix(state, start.at, now)?;
-    }
     let dir = issues::dir(state);
     let mut kept = issues::find(&dir, &issue.id)?;
     kept.fix = Some(name.clone());
     kept.history.push(format!("fix task {name} queued by the fault watcher"));
     issues::save(&dir, &kept)?;
-    let when = match (start.after.first(), start.at > now) {
-        (Some(before), _) => format!(" It starts once {before} ends, however it ends, as {AT_ONCE} fix tasks build at a time at most."),
-        (None, true) => format!(" It starts {} UTC, as {} fix tasks a day start at most.", crate::keeper::stamp(start.at), super::DAILY_FIXES),
-        (None, false) => String::new(),
+    let when = match waits.first() {
+        Some(before) => format!(" It starts once {before} ends, however it ends, as {AT_ONCE} fix tasks build at a time at most."),
+        None => String::new(),
     };
     if !pointed {
         tell_lead(&format!("The fault watcher queued {name} ({}) for kebbie issue {}: {}.{when} Give it its recipe with kebbie recipe {name} \"<recipe>: <why>\"; it fixes the cause, so start no fix task of your own for it.", issue.title, issue.id, issue.cause.as_deref().unwrap_or("its cause")));

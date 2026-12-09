@@ -12,7 +12,6 @@ pub mod question;
 pub mod watch;
 
 pub const BY: &str = "fault watcher";
-pub const DAILY_FIXES: usize = 3;
 pub const DAY: u64 = 86_400;
 const KEPT_CASES: usize = 400;
 const QUOTE_CHARS: usize = 600;
@@ -95,8 +94,6 @@ struct Store {
     next: u64,
     #[serde(default)]
     cases: Vec<Case>,
-    #[serde(default)]
-    fixes: Vec<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     confirm: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -297,19 +294,6 @@ pub fn awaiting_confirm(state: &Path) -> Vec<String> {
 
 pub fn confirmed(state: &Path, issue: &str) -> Result<()> {
     change(state, |store| store.confirm.retain(|id| id != issue))
-}
-
-pub fn next_start(state: &Path, now: u64) -> u64 {
-    let mut recent: Vec<u64> = load(state).fixes.into_iter().filter(|at| now.saturating_sub(*at) < DAY).collect();
-    recent.sort_unstable();
-    if recent.len() < DAILY_FIXES { now } else { recent[recent.len() - DAILY_FIXES] + DAY }
-}
-
-pub fn count_fix(state: &Path, starts: u64, now: u64) -> Result<()> {
-    change(state, |store| {
-        store.fixes.retain(|at| now.saturating_sub(*at) < 2 * DAY);
-        store.fixes.push(starts);
-    })
 }
 
 // What happened each time, kept on this machine only: it holds the user's words, which never go into an issue's text or a report.

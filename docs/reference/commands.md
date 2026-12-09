@@ -97,7 +97,7 @@ A task whose prompt names files or modules that a running or queued task in the 
 - A running task works on the files its branch changed since it left the default branch, the edits it has not committed, the files it added and what its own start prompt names, so a task started a minute ago counts too. A queued task works on what its prompt names.
 - A task across repos is queued whole: when one half goes behind a task, every half waits for it.
 - It starts once the task it went behind ends, however that ends: done, dropped, reset, landed with red CI or gone. A task you named with `--after` still has to end as done.
-- A fix task the fault watcher queues because two fix tasks already build waits the same way: it starts once the fix ahead of it ends, however that ends.
+- A fix task the fault watcher queues because two fix tasks already build waits the same way: it starts once the fix ahead of it ends, however that ends. A fix task carries no start time and no daily limit, so the tenth fix of a day starts as soon as nothing ahead of it is in the way, as the first did.
 - `--now` starts it at once anyway; `kebbie after <name> --now` starts one already queued. `--from` skips the check too.
 - Only you and the lead queue a task, so when a task's own Claude starts one that would go behind another, the start is refused and names the files and `--now`.
 - The investigator's task for an obstacle starts at once: the task that raised the obstacle waits for it.

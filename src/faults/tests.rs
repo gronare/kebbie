@@ -27,15 +27,16 @@ fn the_same_words_from_the_same_chat_wait_as_one_case() {
 }
 
 #[test]
-fn at_most_three_fix_tasks_start_in_a_day_and_the_fourth_waits_for_the_oldest_to_age() {
-    let state = state("cap");
-    for at in [100, 200, 300] {
-        assert_eq!(next_start(&state, at), at);
-        count_fix(&state, at, at).unwrap();
-    }
-    assert_eq!(next_start(&state, 400), 100 + DAY, "the fourth starts when the first of the day is a day old");
-    assert_eq!(next_start(&state, 100 + DAY + 1), 100 + DAY + 1);
+fn a_fix_task_has_no_time_gate_and_no_daily_limit() {
+    let state = state("no-cap");
+    fs::create_dir_all(dir(&state)).unwrap();
+    fs::write(dir(&state).join("cases.json"), r#"{"next": 3, "fixes": [100, 200, 300, 86500, 86600]}"#).unwrap();
+    assert_eq!(load(&state).next, 3, "a store from before keeps loading, its start times of the day's fixes left behind");
     fs::remove_dir_all(state).unwrap();
+    let source = include_str!("watch.rs");
+    let queue_fix = &source[source.find("\npub fn queue_fix(").unwrap()..];
+    let queue_fix = &queue_fix[..queue_fix.find("\n}\n").unwrap()];
+    assert!(queue_fix.contains("starts_at: Some(now),"), "every fix is queued to start now and no daily limit holds it back: a start time later than now pushes fixes days ahead");
 }
 
 #[test]
@@ -502,20 +503,19 @@ fn only_the_lead_or_the_user_reports_a_fault_and_the_lead_may_only_where_the_wat
 }
 
 #[test]
-fn a_pointed_out_fault_starts_its_fix_at_once_past_the_daily_cap_and_two_build_at_a_time() {
+fn two_fix_tasks_build_at_a_time_and_the_rest_wait_in_one_line() {
     let none: [String; 0] = [];
-    assert_eq!(watch::start_of(true, 100 + DAY, &none, 500), watch::Start { at: 500, after: Vec::new(), counted: false }, "the daily cap holds no fault the user pointed out, and it uses up none of the day's three");
-    assert_eq!(watch::start_of(false, 100 + DAY, &none, 500), watch::Start { at: 100 + DAY, after: Vec::new(), counted: true }, "the watcher's own finds keep the cap");
+    assert!(watch::waits_for(&none).is_empty(), "the first fix starts at once");
     let one = ["fault-aa0001".to_string()];
-    assert!(watch::start_of(true, 500, &one, 500).after.is_empty(), "a second fix builds beside the first");
+    assert!(watch::waits_for(&one).is_empty(), "a second fix builds beside the first");
     let two = ["fault-aa0001".to_string(), "fault-aa0002".to_string()];
-    assert_eq!(watch::start_of(true, 500, &two, 500).after, ["fault-aa0002"], "a third waits behind the newest, so the waiting ones form one line");
+    assert_eq!(watch::waits_for(&two), ["fault-aa0002"], "a third waits behind the newest, so the waiting ones form one line");
     let state = state("in-flight");
     for task in ["fault-aa0001", "fault-aa0002", "fault-aa0003"] {
         started_fix(&state, task).unwrap();
     }
     assert_eq!(in_flight(&state, |_| true).unwrap(), ["fault-aa0001", "fault-aa0002", "fault-aa0003"], "queued ones count, in the order they were started");
-    assert_eq!(watch::start_of(true, 500, &in_flight(&state, |_| true).unwrap(), 500).after, ["fault-aa0003"], "a fourth waits behind the third, never beside it");
+    assert_eq!(watch::waits_for(&in_flight(&state, |_| true).unwrap()), ["fault-aa0003"], "a fourth waits behind the third, never beside it");
     assert_eq!(in_flight(&state, |task| task != "fault-aa0001").unwrap(), ["fault-aa0002", "fault-aa0003"], "an ended one is let go");
     assert_eq!(in_flight(&state, |_| true).unwrap(), ["fault-aa0002", "fault-aa0003"]);
     fs::remove_dir_all(state).unwrap();
