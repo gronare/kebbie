@@ -231,7 +231,7 @@ A project is a goal with an end, worked as tasks in one or more repos over days 
 | `kebbie project` | Lists the open projects, each with its goal or the plan it started from, and its repos. |
 | `kebbie project <name>`, `kebbie project show <name>` | Shows one project: its goal, the plan it started from, its repos and its lead's address. |
 | `kebbie project start <name> "<goal>" --repo <repo> …` | Starts a project from its goal. |
-| `kebbie project start <name> --from vault:<note> --repo <repo> …` | Starts a project from a plan you wrote in the vault, such as `--from vault:Projects/shop-plan.md`; a goal may come with it. |
+| `kebbie project start <name> --from vault:<note> --repo <repo> …` | Starts a project from a plan you wrote in the vault, such as `--from vault:Projects/shop-plan.md`; a goal may come with it. kebbie reads the plan's open questions as it starts, each `- [ ]` line under Open questions or Öppna frågor, lists them numbered here and in `kebbie project <name>`, and refuses a note it cannot read. |
 | `kebbie project open <name>` | Opens the project lead's Space again, on a new conversation: the project's board on the left, its lead on the right. `kebbie project start` opens it. A Space that stands without its lead, as when its start failed, closes and opens anew with the lead in it. |
 | `kebbie project close <name>` | Closes the project and its lead's Space. |
 
@@ -239,7 +239,7 @@ The project lead's address is `<name>.lead`, as in `kebbie tell shop.lead`; herd
 
 A task started with `kebbie start --project <name>` answers to its project's lead: while that lead's Space is open, the task's `kebbie tell lead` reaches it, and each of the task's reports reaches it as a message. The board still shows the task's row and its questions.
 
-The project lead asks the user with `kebbie ask` from its own address, the spec as a plan to approve (`kebbie ask --plan vault:Projects/<project>.md`); the answer reaches it as a message. The project's board shows only the questions of its lead and its tasks; the main board shows every question.
+The project lead asks the user with `kebbie ask` from its own address, the spec as a plan to approve (`kebbie ask --plan vault:Projects/<project>.md`); the answer reaches it as a message. Each open question the plan leaves to you comes first, one at a time, as `kebbie ask --open-question <number> …`: kebbie refuses the spec while one of them waits for your answer, and lists them with their numbers, so the lead cannot settle one itself or list its own proposal as a decision taken. Only your answer to that question counts, on the board or the phone, even after the question closed. The project's board shows only the questions of its lead and its tasks; the main board shows every question.
 
 A project's name is lower-case letters, digits and `-`. Each repo must have a first commit on its default branch on origin, since the project's tasks start from it; a repo kebbie has no checkout of is cloned as `kebbie start --repo` does. A task can neither start nor close a project: you do, or the lead on your word.
 
@@ -852,6 +852,7 @@ It is yours, or the lead's on your explicit choice. The lead's settings do not a
 | `kebbie ask --option "<label>: <meaning>" … --recommend <n> <question>` | Ask you what you want: scope, behaviour, a trade-off that is yours. |
 | `kebbie ask … --image <n>:<path>` | Give option n a picture, or with `--image <path>` the question one: a screenshot when the options differ in how something looks. The questions window shows the picked option's picture beside the options. kebbie keeps a copy, and refuses a missing file, a file that is no PNG, JPEG, GIF or WebP, an option number the question lacks and a second picture for one option. |
 | `kebbie ask --plan <plan> - <<'EOF'` | Ask you to approve a plan, a file or `vault:<note>`, with its brief for you on stdin. |
+| `kebbie ask --open-question <number> --option … "<question>"` | A project lead asks you one of the open questions its plan leaves to you, by its number; see [`kebbie project`](#kebbie-project-name). |
 | `kebbie ask --mock <url> "<what it shows>"` | Show you a mockup to comment in: Mock to review under the task, on the board and the phone, until you call it done. |
 | `kebbie ask --verify "<what to check, and where>"` | Ask you a check only you can make: Verified, Not yet or Something is wrong. kebbie's own question, beside the task's own: it holds neither the task nor its messages, and your answer reaches the task as a message. A check naming a mockup or a page published for the task is refused; any other check reaches you once a read-only reader has judged it yours, and goes back to the task with the reason when a probe could make it or what it names does not exist for you. |
 | `kebbie stages "<title>:<requirement>" …` | The task's stages, for a change that reaches production in steps. See [`kebbie stages`](#kebbie-stages-name-titlerequirement-). |

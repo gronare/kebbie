@@ -47,6 +47,7 @@ pub struct Question {
     pub relayed: Option<u64>,
     pub mock: Option<String>,
     pub images: Vec<(Option<usize>, String)>,
+    pub open_question: Option<String>,
 }
 
 pub const USER_LABEL: &str = "you";
@@ -99,7 +100,7 @@ fn question_from(record: &Value) -> Option<Question> {
     let old_plan = plan.is_some() && listed.iter().all(|option| option.get("comment").is_none());
     let comment = if old_plan { questions::PLAN_COMMENT.to_vec() } else { marked };
     let images = question["images"].as_array().map(|images| images.iter().filter_map(|image| Some((image["option"].as_u64().map(|at| at as usize), image["path"].as_str()?.to_string()))).collect()).unwrap_or_default();
-    Some(Question { options, recommend: question["recommend"].as_u64().unwrap_or(1) as usize, plan, plan_at: question["plan_at_ms"].as_i64().or_else(|| question["plan_at"].as_f64().map(questions::millis)), comment, answered: false, waits: false, relayed: None, mock: question["mock"].as_str().map(str::to_string), images })
+    Some(Question { options, recommend: question["recommend"].as_u64().unwrap_or(1) as usize, plan, plan_at: question["plan_at_ms"].as_i64().or_else(|| question["plan_at"].as_f64().map(questions::millis)), comment, answered: false, waits: false, relayed: None, mock: question["mock"].as_str().map(str::to_string), images, open_question: question["open_question"].as_str().map(str::to_string) })
 }
 
 // The log is append-only: a message line, and later lines with only its id and its new state (delivered, answered, kept for the user).

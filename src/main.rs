@@ -79,6 +79,7 @@ mod push_target;
 mod push_then;
 mod kube_guard;
 mod question_images;
+mod project_questions;
 mod questions;
 mod project_lead;
 mod projects;
@@ -263,7 +264,9 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
                                   backticks, and for a plan file a blank line and a brief under it (the skill
                                   kebbie:write-plan-brief). It waits on
                                   the board, where you answer it, the lead gets a copy, and the answer reaches the task
-                                  as a message from you. kebbie ask --verify \"<what to check, and where>\" asks you a
+                                  as a message from you. A project lead asks each open question its plan leaves to
+                                  you with kebbie ask --open-question <number> before its spec, which kebbie refuses
+                                  until you answered them. kebbie ask --verify \"<what to check, and where>\" asks you a
                                   check only you can make (Verified, Not yet, Something is wrong): kebbie's own
                                   question, beside the task's, so the task works on while it waits
   kebbie obstacle [--on <work>] <what stands in the way>
@@ -607,7 +610,7 @@ impl Arguments {
                 arguments.positionals.extend(input.by_ref());
                 break;
             }
-            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--mock", "--image", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note", "--project"].contains(&argument.as_str()) {
+            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--mock", "--open-question", "--image", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note", "--project"].contains(&argument.as_str()) {
                 arguments.values.push((argument, input.next().unwrap_or_default()));
             } else if argument.starts_with('-') {
                 arguments.flags.push(argument);
@@ -834,14 +837,14 @@ fn run(arguments: &Arguments) -> Result<String> {
         Some("found") => found::command(arguments.rest(1), arguments.flag("--json")),
         Some("ask") if arguments.value("--verify").is_some() => arguments.only("ask", &["--verify"]).and_then(|_| kebbie_questions::ask_from_task(&cwd, arguments.value("--verify").unwrap_or_default())),
         Some("ask") => {
-            arguments.only("ask", &["--option", "--recommend", "--plan", "--mock", question_images::FLAG, "-"])?;
+            arguments.only("ask", &["--option", "--recommend", "--plan", "--mock", project_questions::FLAG, question_images::FLAG, "-"])?;
             let mut text = String::new();
             if arguments.flag("-") {
                 std::io::Read::read_to_string(&mut std::io::stdin(), &mut text).map_err(|error| format!("kebbie ask: stdin: {error}"))?;
             } else {
                 text = arguments.rest(1).join(" ");
             }
-            questions::ask(&cwd, &arguments.values_of("--option"), arguments.value("--recommend"), typed_file(&typed, arguments.value("--plan")).as_deref(), arguments.value("--mock"), (&arguments.values_of(question_images::FLAG), &typed), &text)
+            questions::ask(&cwd, (&arguments.values_of("--option"), arguments.value("--recommend"), arguments.value(project_questions::FLAG)), typed_file(&typed, arguments.value("--plan")).as_deref(), arguments.value("--mock"), (&arguments.values_of(question_images::FLAG), &typed), &text)
         }
         Some("notify") => {
             let text: Vec<String> = std::env::args().skip_while(|argument| argument != "notify").skip(1).collect();

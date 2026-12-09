@@ -80,7 +80,7 @@ mod tests {
     use super::*;
 
     fn shop(from: Option<&str>) -> Project {
-        Project { name: "shop".to_string(), goal: "A shop that sells prints".to_string(), from: from.map(str::to_string), repos: vec!["api".to_string(), "web".to_string()], started: 7 }
+        Project { name: "shop".to_string(), goal: "A shop that sells prints".to_string(), from: from.map(str::to_string), repos: vec!["api".to_string(), "web".to_string()], started: 7, questions: None }
     }
 
     #[test]

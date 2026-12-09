@@ -468,9 +468,9 @@ fn answer_late(messages: &[Message], id: &str, choice: Option<usize>, comment: &
     }
     let text = format!("{} {}", answer_text(message, choice, comment).map_err(Unanswered::Invalid)?, closed_before(&closed));
     let told = match sessions.iter().find(|session| session.address == message.from) {
-        Some(task) => messages::send_locked(USER_LABEL, &[task], &text, sessions, None, Some("answer"))?.join(" "),
+        Some(task) => messages::send_locked(USER_LABEL, &[task], &text, sessions, Some(id), Some("answer"))?.join(" "),
         None => {
-            messages::hold_for(USER_LABEL, &message.from, &text, None, Some("answer"))?;
+            messages::hold_for(USER_LABEL, &message.from, &text, Some(id), Some("answer"))?;
             format!("{} has no session now; held, and delivered when it runs.", message.from)
         }
     };
@@ -486,7 +486,7 @@ fn answer_late(messages: &[Message], id: &str, choice: Option<usize>, comment: &
     Ok((notice.detail("task", &message.from).to_string(), Some(message.clone())))
 }
 
-pub fn ask(cwd: &Path, options: &[&str], recommend: Option<&str>, plan: Option<&str>, mock: Option<&str>, (images, base): (&[&str], &Path), text: &str) -> Result<String> {
+pub fn ask(cwd: &Path, (options, recommend, open_question): (&[&str], Option<&str>, Option<&str>), plan: Option<&str>, mock: Option<&str>, (images, base): (&[&str], &Path), text: &str) -> Result<String> {
     if !images.is_empty() && (plan.is_some() || mock.is_some()) {
         return Err(format!("kebbie ask {} takes no {}: a plan shows its pictures in its note, a mock in itself", if plan.is_some() { "--plan" } else { "--mock" }, crate::question_images::FLAG));
     }
@@ -502,6 +502,10 @@ pub fn ask(cwd: &Path, options: &[&str], recommend: Option<&str>, plan: Option<&
     if open_now(&messages::load()).iter().any(|question| question.from == me && !relayed(question)) {
         return Err("Your earlier question still waits for the user; one question at a time, so stop your turn and wait for the answer.".to_string());
     }
+    let project = crate::projects::of_lead(&me).and_then(|name| crate::projects::load(&state_dir().ok()?, name));
+    let asking = crate::project_questions::Asking { me: &me, open_question, plan: plan.is_some(), mock: mock.is_some() };
+    let history = if project.is_some() { messages::load_with_rotated_in(&state_dir()?) } else { Vec::new() };
+    let settles = crate::project_questions::check(&asking, project.as_ref(), &history, &vault_text)?;
     let at = messages::now();
     let plan = plan.map(|plan| plan_reference(plan, cwd, &state_dir()?, &me, &messages::new_id("plan"))).transpose()?;
     let id = messages::new_id("question");
@@ -519,6 +523,9 @@ pub fn ask(cwd: &Path, options: &[&str], recommend: Option<&str>, plan: Option<&
     let mut record = record(&id, at, &me, &asked, plan.as_deref(), plan_at);
     if let Some(url) = mock {
         record["question"]["mock"] = json!(url.trim());
+    }
+    if let Some(settles) = settles {
+        record["question"]["open_question"] = json!(settles);
     }
     if !kept.is_empty() {
         record["question"]["images"] = json!(kept.iter().map(|(option, path)| json!({ "option": option, "path": path })).collect::<Vec<_>>());
@@ -691,6 +698,8 @@ mod tests {
         let source = include_str!("questions.rs");
         let answer = &source[source.find("pub fn answer(").unwrap()..source.find("enum Closed").unwrap()];
         assert!(answer.contains("else {\n        return answer_late("), "a question no longer open goes to answer_late instead of an error that drops the answer");
+        let late = &source[source.find("fn answer_late(").unwrap()..];
+        assert_eq!(late[..late.find("\n}\n").unwrap()].matches("Some(id), Some(\"answer\")").count(), 2, "a late answer names its question, as a project lead's spec counts only answers tied to theirs");
     }
 
     #[test]
@@ -1006,7 +1015,7 @@ mod tests {
         assert_eq!(copy, base.join("state/plans/billing@web-10.md"));
         assert_eq!(fs::read_to_string(&copy).unwrap(), "# Plan\n1. rename");
         assert!(keep_plan(&base.join("missing.md"), &base.join("state"), "billing@web", "11").is_err());
-        let question = Question { options: Vec::new(), recommend: 1, plan: Some(copy.display().to_string()), plan_at: None, comment: Vec::new(), answered: false, waits: false, relayed: None, images: Vec::new(), mock: None };
+        let question = Question { options: Vec::new(), recommend: 1, plan: Some(copy.display().to_string()), plan_at: None, comment: Vec::new(), answered: false, waits: false, relayed: None, images: Vec::new(), mock: None, open_question: None };
         assert_eq!(plan_text(&question).as_deref(), Some("# Plan\n1. rename"));
         let own = base.join("state/plans/billing@web.md");
         fs::write(&own, "# Own plan").unwrap();
@@ -1032,7 +1041,7 @@ mod tests {
 
     #[test]
     fn a_vault_plan_reads_as_changed_once_its_note_changed_after_it_was_asked() {
-        let question = |plan: &str, plan_at: Option<i64>| Question { options: Vec::new(), recommend: 1, plan: Some(plan.to_string()), plan_at, comment: Vec::new(), answered: false, waits: false, relayed: None, images: Vec::new(), mock: None };
+        let question = |plan: &str, plan_at: Option<i64>| Question { options: Vec::new(), recommend: 1, plan: Some(plan.to_string()), plan_at, comment: Vec::new(), answered: false, waits: false, relayed: None, images: Vec::new(), mock: None, open_question: None };
         let note = |at: f64| move |key: &str| (key == "Projects/billing.md").then_some(at);
         assert!(!plan_changed_in(&question("vault:Projects/billing.md", Some(5000)), note(5.0)));
         assert!(plan_changed_in(&question("vault:Projects/billing.md", Some(5000)), note(9.0)));

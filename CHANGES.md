@@ -11,6 +11,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- A project started from a plan puts each open question the plan leaves to you, its unticked boxes, to you before its spec: kebbie refuses the project lead's spec until you answered every one, so the lead no longer settles them itself or lists its own proposal as a decision taken.
 - A closed task's Space that stayed open, because closing it failed or the close was cut off, now closes: the keeper closes it within a minute, closing the task again closes it, and a new task takes that free worktree instead of making another.
 - A fix task the fault watcher queues has no daily limit, so it starts once nothing ahead of it is in the way, never days later.
 - A project lead's question, such as its spec to approve, reaches the phone as a row of its own under Needs you, "shop · lead", with the plan to read and its options to answer, where the phone got only the notification.

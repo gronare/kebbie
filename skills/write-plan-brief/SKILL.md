@@ -32,7 +32,7 @@ The user approves a plan from its **brief**: the text of the `kebbie ask --plan`
   1. What you get: what the user can see or do once it is built, and **who it reaches** once pushed: everyone who runs the code (every install of a tool, every user of an app), or only the machines or accounts whose setting turns it on.
   2. What it costs: risks, behaviour that changes or slows, and everything the user must do himself (a setting, a credential, a check on a device). "None" is an answer.
   3. What is left out: what the user might expect from this plan that it leaves for later or for good.
-  4. Decisions already taken: each choice made for the user that they may want to overturn, with its reason in a few words. A limit the user set on who the change is for (only this machine, only behind a setting) is one of them, said with how the plan keeps it.
+  4. Decisions already taken: each choice already made that the user may want to overturn, with its reason in a few words: the user's own answers, and calls on questions nobody left to the user. A question left open for the user goes to them with `kebbie ask` before the brief, and lands here as their answer. A limit the user set on who the change is for (only this machine, only behind a setting) is one of them, said with how the plan keeps it.
 - **The language** is the vault's, which your role names: the headings and every line. English for an English vault or none. The interface's own English words (Approve, Read the whole plan) appear only quoted, as what the user sees.
 
 | Language | The four headings |

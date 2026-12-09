@@ -245,7 +245,7 @@ mod tests {
         assert!(matches!(phase(), Some(Phase::Ready { .. })), "an update notice leaves it ready");
         crate::report::report(&slot.path, Some("working"), Some("nothing"), None, &[], None, None, None, "one more test").unwrap();
         assert_eq!(phase(), Some(Phase::Working));
-        crate::questions::ask(&slot.path, &["A: one", "B: two"], Some("1"), None, None, (&[], &slot.path), "Which queue?").unwrap();
+        crate::questions::ask(&slot.path, (&["A: one", "B: two"], Some("1"), None), None, None, (&[], &slot.path), "Which queue?").unwrap();
         assert_eq!(phase(), Some(Phase::NeedsYou(Why::Question)));
         test_support::cleanup(dir, origin, &slot);
     }
@@ -257,10 +257,10 @@ mod tests {
         image::RgbImage::from_pixel(4, 4, image::Rgb([0, 200, 0])).save(&strip).unwrap();
         image::RgbImage::from_pixel(4, 4, image::Rgb([200, 200, 200])).save(&row).unwrap();
         let options = ["Strip: a green strip on the card", "Row: a Leading row under the price"];
-        let ask = |images: &[&str]| crate::questions::ask(&slot.path, &options, Some("1"), None, None, (images, &dir), "Which look marks the leading bid?");
+        let ask = |images: &[&str]| crate::questions::ask(&slot.path, (&options, Some("1"), None), None, None, (images, &dir), "Which look marks the leading bid?");
         assert!(ask(&["3:strip.png"]).unwrap_err().contains("options 1 to 2"));
         assert!(ask(&["1:gone.png"]).unwrap_err().contains("no file at"));
-        assert!(crate::questions::ask(&slot.path, &[], None, None, Some("https://claude.ai/artifact/abc"), (&["strip.png"], &dir), "The bid card").unwrap_err().contains("takes no --image"));
+        assert!(crate::questions::ask(&slot.path, (&[], None, None), None, Some("https://claude.ai/artifact/abc"), (&["strip.png"], &dir), "The bid card").unwrap_err().contains("takes no --image"));
         let own = || crate::questions::open_now(&crate::messages::load()).into_iter().filter(|message| message.from.starts_with("bids@")).cloned().collect::<Vec<_>>();
         assert!(own().is_empty(), "a refused picture asks nothing");
         let said = ask(&["1:strip.png", "2:row.png"]).unwrap();
@@ -278,9 +278,9 @@ mod tests {
     fn a_mock_is_asked_as_a_question_whose_one_answer_is_done_and_which_names_its_link() {
         let (dir, origin, slot, _) = test_support::task_with_a_commit("billing");
         let url = "https://claude.ai/artifact/abc";
-        let refused = crate::questions::ask(&slot.path, &["A: one", "B: two"], Some("1"), None, Some(url), (&[], &slot.path), "The refunds page").unwrap_err();
+        let refused = crate::questions::ask(&slot.path, (&["A: one", "B: two"], Some("1"), None), None, Some(url), (&[], &slot.path), "The refunds page").unwrap_err();
         assert!(refused.contains("takes no --option"), "{refused}");
-        let said = crate::questions::ask(&slot.path, &[], None, None, Some(url), (&[], &slot.path), "The refunds page, totals on top").unwrap();
+        let said = crate::questions::ask(&slot.path, (&[], None, None), None, Some(url), (&[], &slot.path), "The refunds page, totals on top").unwrap();
         assert!(said.contains("Mock to review") && said.contains("read_comments") && said.contains("Stop your turn"), "{said}");
         let messages = crate::messages::load();
         let asked = crate::questions::open_now(&messages).into_iter().find(|message| message.question.as_ref().is_some_and(|question| question.mock.is_some())).expect("the mock waits as a question");

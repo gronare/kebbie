@@ -12,6 +12,7 @@ pub struct Project {
     pub from: Option<String>,
     pub repos: Vec<String>,
     pub started: u64,
+    pub questions: Option<Vec<String>>,
 }
 
 impl Project {
@@ -20,7 +21,7 @@ impl Project {
     }
 
     fn to_json(&self) -> Value {
-        json!({ "name": self.name, "goal": self.goal, "from": self.from, "repos": self.repos, "started": self.started })
+        json!({ "name": self.name, "goal": self.goal, "from": self.from, "repos": self.repos, "started": self.started, "questions": self.questions })
     }
 
     fn of_json(value: &Value) -> Option<Project> {
@@ -31,6 +32,7 @@ impl Project {
             from: text("from"),
             repos: value["repos"].as_array().into_iter().flatten().filter_map(|repo| repo.as_str().map(str::to_string)).collect(),
             started: value["started"].as_u64().unwrap_or_default(),
+            questions: value["questions"].as_array().map(|questions| questions.iter().filter_map(|question| question.as_str().map(str::to_string)).collect()),
         })
     }
 }
@@ -165,7 +167,7 @@ pub struct Start<'a> {
 const START_USAGE: &str = "kebbie project start <name> \"<goal>\" --repo <repo> …, or kebbie project start <name> --from vault:<note> --repo <repo> … to start from a plan you wrote";
 
 // A project starts from a goal or from a plan in the vault; each repo must be one kebbie can start a task in, since the project's work is tasks there.
-pub fn start(state: &Path, wanted: &Start, now: u64, repo_ready: &dyn Fn(&str) -> Result<String>) -> Result<Project> {
+pub fn start(state: &Path, wanted: &Start, now: u64, repo_ready: &dyn Fn(&str) -> Result<String>, read_note: &dyn Fn(&str) -> Option<String>) -> Result<Project> {
     check_name(wanted.name)?;
     if load(state, wanted.name).is_some() {
         return Err(format!("A project {} is open already; kebbie project {} shows it", wanted.name, wanted.name));
@@ -182,7 +184,8 @@ pub fn start(state: &Path, wanted: &Start, now: u64, repo_ready: &dyn Fn(&str) -
         return Err(format!("Name the project's repos with --repo: {START_USAGE}"));
     }
     let repos = wanted.repos.iter().map(|repo| repo_ready(repo)).collect::<Result<Vec<_>>>()?;
-    let project = Project { name: wanted.name.to_string(), goal: goal.unwrap_or_default().to_string(), from: from.map(str::to_string), repos, started: now };
+    let questions = from.map(|from| crate::project_questions::kept_at_start(from, read_note)).transpose()?;
+    let project = Project { name: wanted.name.to_string(), goal: goal.unwrap_or_default().to_string(), from: from.map(str::to_string), repos, started: now, questions };
     save(state, &project)?;
     Ok(project)
 }
@@ -220,6 +223,9 @@ pub fn shown(state: &Path, name: &str) -> Result<String> {
     }
     lines.push(format!("  repos  {}", project.repos.join(" · ")));
     lines.push(format!("  lead   {}", project.lead_address()));
+    if let Some(questions) = &project.questions {
+        lines.push(format!("  open questions for you  {}", open_questions(questions)));
+    }
     Ok(lines.join("\n"))
 }
 
@@ -231,7 +237,17 @@ pub fn started_said(project: &Project) -> String {
     if let Some(from) = &project.from {
         said = said.detail("from", from);
     }
+    if let Some(questions) = &project.questions {
+        said = said.detail("open questions for you", open_questions(questions));
+    }
     said.detail("repos", project.repos.join(" · ")).detail("lead", project.lead_address()).to_string()
+}
+
+fn open_questions(questions: &[String]) -> String {
+    if questions.is_empty() {
+        return "none: the plan has no unticked box under Open questions".to_string();
+    }
+    questions.iter().enumerate().map(|(index, question)| format!("{}. {question}", index + 1)).collect::<Vec<_>>().join(" · ")
 }
 
 fn opened(state: &Path, project: &Project) -> String {
@@ -251,7 +267,7 @@ pub fn command(words: &[String], from: Option<&str>, repos: &[&str]) -> Result<S
         (Some("start"), Some(name)) => {
             may_run(&crate::permit::caller(), "kebbie project start")?;
             let goal = words[2..].join(" ");
-            let project = start(&state, &Start { name, goal: Some(goal.as_str()), from, repos }, crate::messages::now(), &repo_ready)?;
+            let project = start(&state, &Start { name, goal: Some(goal.as_str()), from, repos }, crate::messages::now(), &repo_ready, &crate::questions::vault_text)?;
             Ok(format!("{}\n{}", started_said(&project), opened(&state, &project)))
         }
         (Some("open"), Some(name)) => load(&state, name).ok_or_else(|| format!("No open project {name}; kebbie project lists them")).map(|project| opened(&state, &project)),
@@ -274,7 +290,7 @@ mod tests {
     }
 
     fn start_in(state: &Path, name: &str, goal: Option<&str>, from: Option<&str>, repos: &[&str]) -> Result<Project> {
-        start(state, &Start { name, goal, from, repos }, 7, &ready)
+        start(state, &Start { name, goal, from, repos }, 7, &ready, &|_| Some(String::new()))
     }
 
     #[test]
@@ -290,6 +306,21 @@ mod tests {
         assert_eq!(close(&state, "shop").unwrap().name, "shop");
         assert!(!listed(&state).contains("shop") && load(&state, "shop").is_none());
         assert!(close(&state, "shop").unwrap_err().contains("No open project shop"));
+    }
+
+    #[test]
+    fn a_project_from_a_plan_keeps_the_questions_it_leaves_to_the_user() {
+        let state = crate::sh::test_dir("projects-questions");
+        let plan = "## Open questions\n- [ ] Ship abroad?\n- Which test, settled in the work\n";
+        let shop = start(&state, &Start { name: "shop", goal: None, from: Some("vault:Projects/shop-plan.md"), repos: &["web"] }, 7, &ready, &|key| (key == "Projects/shop-plan.md").then(|| plan.to_string())).unwrap();
+        assert_eq!(load(&state, "shop").unwrap().questions, Some(vec!["Ship abroad?".to_string()]));
+        assert_eq!(shop.questions, Some(vec!["Ship abroad?".to_string()]));
+        assert!(shown(&state, "shop").unwrap().contains("open questions for you  1. Ship abroad?") && started_said(&shop).contains("1. Ship abroad?"), "the user sees which questions the lead must ask");
+        let none = start(&state, &Start { name: "plain", goal: None, from: Some("vault:Projects/plain.md"), repos: &["web"] }, 7, &ready, &|_| Some("## Goal\nA shop.\n".to_string())).unwrap();
+        assert!(started_said(&none).contains("none: the plan has no unticked box"), "a plan whose questions kebbie found none of says so");
+        let unread = start(&state, &Start { name: "cart", goal: None, from: Some("vault:Projects/gone.md"), repos: &["web"] }, 7, &ready, &|_| None).unwrap_err();
+        assert!(unread.contains("could not read vault:Projects/gone.md") && load(&state, "cart").is_none(), "{unread}");
+        assert_eq!(start_in(&state, "goal", Some("A goal"), None, &["web"]).unwrap().questions, None);
     }
 
     #[test]

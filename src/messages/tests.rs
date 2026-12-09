@@ -222,7 +222,7 @@ fn an_end_marker_is_not_told_to_the_lead_but_shows_in_messages() {
 fn a_question_folds_with_its_options_and_its_answer() {
     let question = r#"{"id":"q1","at":10,"from":"billing@web","to":"you","text":"Which queue?","state":"asked","question":{"options":[{"label":"A","meaning":"one"},{"label":"B","meaning":"two"}],"recommend":1,"plan":"vault:Projects/billing.md"}}"#;
     let asked = fold(question);
-    assert_eq!(asked[0].question, Some(Question { options: vec![("A".to_string(), "one".to_string()), ("B".to_string(), "two".to_string())], recommend: 1, plan: Some("vault:Projects/billing.md".to_string()), plan_at: None, comment: questions::PLAN_COMMENT.to_vec(), answered: false, waits: false, relayed: None, images: Vec::new(), mock: None }));
+    assert_eq!(asked[0].question, Some(Question { options: vec![("A".to_string(), "one".to_string()), ("B".to_string(), "two".to_string())], recommend: 1, plan: Some("vault:Projects/billing.md".to_string()), plan_at: None, comment: questions::PLAN_COMMENT.to_vec(), answered: false, waits: false, relayed: None, images: Vec::new(), mock: None, open_question: None }));
     assert_eq!(addressee(&asked[0]), "you · asks");
     let kept = fold(&format!("{question}\n{{\"id\":\"q1\",\"at\":11,\"state\":\"waits\"}}"));
     assert!(kept[0].question.as_ref().unwrap().waits && !kept[0].held);
@@ -1089,5 +1089,19 @@ fn a_message_from_a_device_goes_in_as_your_own_prompt_mid_turn_too_once_the_box_
     assert_eq!(typed.borrow().last().unwrap(), &("w1:p1".to_string(), "(from iPhone) Hold the push".to_string()), "typed as it is, with no sender line");
     assert!(!load_in(&dir).iter().any(|message| message.held));
     assert_eq!(deliver_device_in(&dir, &[lead("idle")], &mut type_as_user).unwrap(), 0, "nothing more waits");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_users_answer_on_the_board_settles_a_project_leads_plan_question() {
+    let dir = state("plan-question");
+    let mut asked = question("q1", 2, "shop.lead");
+    asked["question"]["open_question"] = json!("Ship abroad?");
+    write_log(&dir, &[asked]);
+    let lead = Session { address: "shop.lead".to_string(), task: None, ..session(Some("w1:p1"), Some("idle")) };
+    let plan = ["Ship abroad?".to_string()];
+    assert_eq!(crate::project_questions::unasked(&plan, &load_in(&dir), "shop.lead"), [(1, "Ship abroad?")]);
+    send_locked_in(&dir, USER_LABEL, &[&lead], "The user's answer: No", std::slice::from_ref(&lead), Some("q1"), Some("answer"), &mut |_, _, _| Ok(Via::Typed)).unwrap();
+    assert!(crate::project_questions::unasked(&plan, &load_in(&dir), "shop.lead").is_empty(), "the answer as the board delivers it to a lead with a session");
     fs::remove_dir_all(&dir).unwrap();
 }
