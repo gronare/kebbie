@@ -41,6 +41,19 @@ pub fn lead_address(name: &str) -> String {
     format!("{name}{LEAD_SUFFIX}")
 }
 
+pub fn of_lead(address: &str) -> Option<&str> {
+    address.strip_suffix(LEAD_SUFFIX).filter(|name| check_name(name).is_ok())
+}
+
+// The hub takes only task@repo addresses, so a project lead goes to the phone as shop.lead@shop; no task name holds a dot, so it is never a task's.
+pub fn on_phone(address: &str) -> String {
+    of_lead(address).map_or_else(|| address.to_string(), |project| format!("{address}@{project}"))
+}
+
+pub fn from_phone(address: &str) -> &str {
+    address.split_once('@').filter(|(lead, project)| of_lead(lead) == Some(*project)).map_or(address, |(lead, _)| lead)
+}
+
 fn dir(state: &Path) -> PathBuf {
     state.join("projects")
 }

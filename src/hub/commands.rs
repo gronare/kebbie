@@ -512,7 +512,7 @@ pub(super) fn answered_with(caller: &Caller, answer: &Answer, close: crate::kebb
     }
     match crate::questions::shown_under(&answer.question) {
         None => return refused(Reason::AlreadySettled, "That question no longer waits for an answer"),
-        Some(from) if from != answer.address => return refused(Reason::BadRequest, &format!("That question is {from}'s, not {}'s", answer.address)),
+        Some(from) if from != crate::projects::from_phone(&answer.address) => return refused(Reason::BadRequest, &format!("That question is {from}'s, not {}'s", answer.address)),
         Some(_) => {}
     }
     match crate::questions::answer_as(caller, &answer.question, answer.choice.map(usize::from), &answer.comment) {
@@ -888,6 +888,38 @@ mod tests {
         fn caller(&self) -> Caller {
             Caller::Hub { account: self.account.as_str().to_string(), name: self.browser.device_name.clone() }
         }
+    }
+
+    #[test]
+    fn a_project_leads_plan_question_reaches_a_phone_through_the_hub_which_reads_the_plan_and_answers_the_lead() {
+        let mut account = Account::connected();
+        let seen = Seen::new();
+        let state = account.dir.parent().unwrap().to_path_buf();
+        let lead = crate::projects::lead_address(&format!("hubspec{}", std::process::id()));
+        let plan = state.join("spec.md");
+        std::fs::write(&plan, "## Spec\n\nCheckout in three steps.\n").unwrap();
+        let id = crate::messages::new_id("question");
+        crate::messages::append(&serde_json::json!({ "id": id, "at": now(), "from": lead, "to": "you", "text": "Approve the checkout spec?", "state": "asked", "question": { "options": [{ "label": "Approve", "meaning": "build it" }, { "label": "Change it", "meaning": "say what" }], "recommend": 1, "plan": plan.display().to_string() } })).unwrap();
+
+        let (board, attachments) = crate::hub::board::gathered(&[], &[], &state, now());
+        let attached = crate::hub::blobs::attach(&account.dir, &board, &attachments, now(), crate::hub::blobs::put_with(&account.identity));
+        crate::hub::relay::relay_at(&account.dir, &attached, now()).unwrap().expect("the board is posted");
+        let boards = account.hub.runtime.block_on(account.browser.boards()).unwrap();
+        let read = boards.into_iter().find_map(|entry| entry.board.ok()).expect("the phone reads the machine's board");
+        let phone = crate::projects::on_phone(&lead);
+        let item = read.items.iter().find(|item| item.address == phone).expect("the lead's question is an item the phone reads");
+        assert_eq!((item.group, item.title.clone()), (kebbie_hub_protocol::Group::NeedsYou, Some(format!("{} · lead", crate::projects::of_lead(&lead).unwrap()))));
+        let question = item.question.as_ref().unwrap();
+        let blob = question.plan.clone().expect("its plan's ref is on the board");
+        let ciphertext = account.hub.runtime.block_on(account.browser.blob(&blob.id)).unwrap();
+        assert_eq!(kebbie_hub_protocol::open_blob(&blob, &ciphertext).unwrap(), b"## Spec\n\nCheckout in three steps.\n", "the phone opens the plan");
+        assert!(read.next.iter().flatten().any(|row| row.address == phone), "Next lists it under the item's address");
+
+        let sent = account.send(&Payload::Answer(Answer { address: phone.clone(), question: question.id.clone(), choice: Some(0), comment: String::new() }));
+        with_answering(&seen, &answered, |hands| round(&account.dir, 0, &accepts(word("answer-and-push")), ACCOUNT, hands, &now)).unwrap();
+        let result = account.result(&sent);
+        assert_eq!(result.outcome, Outcome::Done, "{}", result.text);
+        assert!(crate::messages::load().iter().any(|message| message.to == lead && message.from == crate::messages::USER_LABEL && message.text.contains("Approve")), "the lead hears the user's answer");
     }
 
     #[test]

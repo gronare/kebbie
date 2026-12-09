@@ -12,6 +12,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### Fixed
 
 - A fix task the fault watcher queues has no daily limit, so it starts once nothing ahead of it is in the way, never days later.
+- A project lead's question, such as its spec to approve, reaches the phone as a row of its own under Needs you, "shop · lead", with the plan to read and its options to answer, where the phone got only the notification.
 - A second opinion stays in the task's panel once it finishes: under the reviewer's verdict it reads "second  codex-review: no points" or "codex-review: 2 points", marked stale once the code moves on, where it vanished the moment it was done.
 - The push window heads each subtask's commits with its whole title and how many commits it brings, says none of the listed commits is on the default branch yet and which subtasks are pushed already, and each key names the subtasks it pushes, such as "p push the first 1 (1 of subtask 4's 5 commits)", so you see what goes out before you press it.
 - A task the lead hands work, such as a second opinion's points, or whose obstacle is decided, moves under Working until it reports again, also from Needs you and Ready to push.

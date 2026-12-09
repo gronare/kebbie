@@ -98,6 +98,9 @@ fn sentence(text: &str) -> String {
 }
 
 fn task_title(address: &str) -> String {
+    if let Some(project) = crate::projects::of_lead(address) {
+        return format!("{project} · lead");
+    }
     match address.split_once('@') {
         Some((task, repo)) => format!("{task} · {repo}"),
         None => address.to_string(),
@@ -203,7 +206,7 @@ impl About {
 
     pub fn open(&self) -> Target {
         match self {
-            About::Question { address, .. } | About::Prompt { address, .. } | About::Ready { address, .. } | About::CiFailed { address, .. } | About::Started { address, .. } => Target::Task { address: address.clone() },
+            About::Question { address, .. } | About::Prompt { address, .. } | About::Ready { address, .. } | About::CiFailed { address, .. } | About::Started { address, .. } => Target::Task { address: crate::projects::on_phone(address) },
             About::ItemQuestions { item, .. } | About::StartFailed { item, .. } => Target::Item { item: item.clone() },
             About::NewDevice { device, .. } => Target::Device { device: device.clone() },
             About::LeadAnswered { .. } => Target::Lead {},

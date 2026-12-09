@@ -82,6 +82,8 @@ Above the groups, Next lists what needs you in the order `N` on the board and `k
 
 A prompt on a task's agent's screen, such as Codex asking to run a command, shows under Questions and counts in its badge: the question, the command apart from it, and each option with the key it takes. With changes allowed on the device, you choose a plain option there; an option that takes your own words is answered at the machine.
 
+A project lead's question, such as its spec to approve, stands under Needs you as a row of its own, `shop · lead`, with its plan to read and its options, as a task's question does.
+
 The open task shows its agent with the model its profile names, its recipe and the review assessment, its subtasks, its latest obstacle with the decision on it, its rules check as on the board, and a review section: the assessment, the reviewer's verdict, whether the push waits for it, and a second opinion's points, which never hold the push.
 
 A task that works in [subtasks](work-in-steps.md) lists them under its row as on the board: the pushed ones as a count, then each subtask with its number, title, state (planned, in progress, ready, accepted or pushed), the reason one was added and its commits. The task also shows its push order and how far the pushable run reaches. With [`task.require_accept`](work-in-steps.md#require-every-subtask-accepted) on, the row says how many subtasks wait for your accept and which one is next, and the top of the board counts them across tasks as `◆ N to accept`; without it, the phone says accepting each subtask is optional and push takes what is committed. You accept a subtask on the machine, with `kebbie accept` or in the review split, or in its review on the phone.

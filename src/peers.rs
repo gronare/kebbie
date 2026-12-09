@@ -98,7 +98,7 @@ pub fn holder_at(cwd: &Path) -> Option<String> {
 
 // The lead, or a project's lead by its Space's label.
 pub fn is_lead_label(label: &str) -> bool {
-    label == LEAD_LABEL || label.strip_suffix(crate::projects::LEAD_SUFFIX).is_some_and(|name| crate::projects::check_name(name).is_ok())
+    label == LEAD_LABEL || crate::projects::of_lead(label).is_some()
 }
 
 fn lead_space_label() -> Option<String> {

@@ -27,6 +27,7 @@ pub struct Seen {
     pub assessed: BTreeMap<String, u64>,
     pub cards: BTreeMap<String, String>,
     pub notes: BTreeMap<String, String>,
+    pub leads: Vec<crate::messages::Message>,
 }
 
 fn group(group: status::Group) -> Option<Group> {
@@ -153,12 +154,60 @@ fn add_plan_links(board: &mut Board, plans: &BTreeMap<String, String>) {
     }
 }
 
-// The plan's text for each task asking with one, read once for its links and its attachment.
-fn plan_texts(items: &[status::Item]) -> BTreeMap<String, String> {
-    items.iter().filter(|item| item.is_task() && group(item.group()).is_some()).filter_map(|item| {
-        let asked = item.question.as_ref()?.question.as_ref().filter(|asked| asked.plan.is_some())?;
-        Some((crate::peers::address(&item.name, &item.place), crate::questions::plan_text(asked)?))
+// Every question the phone shows, by the address it shows under: a shown task's own, and each project lead's, which no task carries.
+fn asked<'a>(items: &'a [status::Item], leads: &'a [crate::messages::Message]) -> Vec<(String, &'a crate::messages::Message)> {
+    let tasks = items.iter().filter(|item| item.is_task() && group(item.group()).is_some()).filter_map(|item| Some((crate::peers::address(&item.name, &item.place), item.question.as_ref()?)));
+    tasks.chain(leads.iter().map(|message| (crate::projects::on_phone(&message.from), message))).collect()
+}
+
+// The plan's text for each question asked with one, read once for its links and its attachment.
+fn plan_texts(items: &[status::Item], leads: &[crate::messages::Message]) -> BTreeMap<String, String> {
+    asked(items, leads).into_iter().filter_map(|(address, message)| {
+        let asked = message.question.as_ref().filter(|asked| asked.plan.is_some())?;
+        Some((address, crate::questions::plan_text(asked)?))
     }).collect()
+}
+
+// A project's lead is no task, so its open question reaches the phone as an item of its own under Needs you, answered by the lead's address as a task's question is by the task's.
+fn lead_item(message: &crate::messages::Message) -> Option<Item> {
+    let project = crate::projects::of_lead(&message.from)?;
+    let asked = message.question.as_ref()?;
+    let next = if asked.plan.is_some() { "read and approve the plan" } else { "answer the question" };
+    Some(Item {
+        address: crate::projects::on_phone(&message.from),
+        group: Group::NeedsYou,
+        urgency: 1,
+        summary: format!("{project}'s lead asks you"),
+        next_for_you: Some(next.to_string()),
+        agent: None,
+        report: None,
+        question: Some(question_of(message, None, None)?),
+        prompt: None,
+        git: None,
+        head: None,
+        verdict: None,
+        push_permission: None,
+        push_waits: None,
+        follows_main: false,
+        ci: None,
+        recover: None,
+        routine: None,
+        card: None,
+        subtasks: None,
+        order: None,
+        pushable: None,
+        require_accept: None,
+        obstacle: None,
+        stages: None,
+        kebbie_questions: None,
+        title: Some(format!("{project} · lead")),
+        profile: None,
+        recipe: None,
+        assessment: None,
+        second_opinion: None,
+        review: None,
+        links: Vec::new(),
+    })
 }
 
 // Every address the Mac board's task links name, from the task, its card and its note; the dev server only when it is not on this machine.
@@ -170,10 +219,14 @@ pub fn task_links(item: &status::Item, address: &str, seen: &Seen) -> Vec<Link> 
 // The plan reaches the phone as a blob the relay attaches, so its path or vault key stays on the machine.
 fn question(item: &status::Item) -> Option<Question> {
     let message = item.question.as_ref()?;
-    let asked = message.question.as_ref()?;
     let next = item.report.as_ref().and_then(|report| report.next_for_you()).or_else(|| message.next_for_you());
+    question_of(message, next, item.mock.as_ref())
+}
+
+fn question_of(message: &crate::messages::Message, next: Option<&str>, mock: Option<&crate::mock::Read>) -> Option<Question> {
+    let asked = message.question.as_ref()?;
     let (title, body) = match (asked.mock.as_deref(), title_and_body(&message.text, next)) {
-        (Some(url), _) => (Some(crate::mock::title(item.mock.as_ref())), Some(message.text.replace(url, "").trim().to_string()).filter(|body| !body.is_empty())),
+        (Some(url), _) => (Some(crate::mock::title(mock)), Some(message.text.replace(url, "").trim().to_string()).filter(|body| !body.is_empty())),
         (None, (_, Some(body))) if body.chars().count() > MAX_QUESTION_BODY_CHARS => (None, None),
         (None, split) => split,
     };
@@ -458,12 +511,12 @@ fn line(row: &next::Row) -> String {
     [Some(said), next::waits_wide(&row.waits)].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
-// The rows N and kebbie next show, in their order, worked out by the same function.
-pub fn next_rows(items: &[status::Item]) -> (Vec<NextRow>, Counts) {
-    let next = next::of(items);
+// The rows N and kebbie next show, in their order, worked out by the same function; a project lead's question goes under the lead's address, as its item does.
+pub fn next_rows(items: &[status::Item], leads: &[crate::messages::Message]) -> (Vec<NextRow>, Counts) {
+    let next = next::of(items).with_rowless(&leads.iter().collect::<Vec<_>>());
     let rows = next.rows.iter().filter_map(|row| Some((row, match row.part { Part::Stopped => NextPart::Stopped, Part::Push => NextPart::Push, Part::Read => NextPart::Read, Part::Device | Part::Ask => return None }))).enumerate().map(|(at, (row, part))| NextRow {
         part,
-        address: row.address.clone(),
+        address: leads.iter().find(|question| question.id == row.address).map_or_else(|| row.address.clone(), |question| crate::projects::on_phone(&question.from)),
         rank: count(at + 1),
         line: line(row),
         since: row.since,
@@ -500,14 +553,14 @@ pub fn routines(state: &Path, now: u64) -> Vec<RoutineSummary> {
 
 // The board's revision is the relay's to set when it seals the board.
 pub fn build(items: &[status::Item], checkouts: &[status::Checkout], routines: Vec<RoutineSummary>, away_since: Option<u64>, seen: &Seen) -> Board {
-    let (next, counts) = next_rows(items);
+    let (next, counts) = next_rows(items, &seen.leads);
     Board {
         rev: 0,
         kebbie: env!("CARGO_PKG_VERSION").to_string(),
         away_since,
         checkouts: checkouts.iter().map(|checkout| Checkout { repo: checkout.name.clone(), free_worktrees: count(checkout.free_slots), busy_worktrees: count(checkout.busy_slots) }).collect(),
         routines,
-        items: items.iter().filter_map(|shown| item(shown, seen)).collect(),
+        items: items.iter().filter_map(|shown| item(shown, seen)).chain(seen.leads.iter().filter_map(lead_item)).collect(),
         sessions_outside_tasks: count(items.iter().filter(|item| !item.is_task()).count()),
         next: Some(next),
         counts: Some(counts),
@@ -546,7 +599,8 @@ fn seen(items: &[status::Item]) -> Seen {
     let tasks: Vec<String> = items.iter().filter(|item| item.is_task()).map(|item| crate::peers::address(&item.name, &item.place)).collect();
     let cards = state.as_deref().map(|state| tasks.iter().filter_map(|address| Some((address.clone(), crate::report::card_in(state, address)?.text))).collect()).unwrap_or_default();
     let notes = state.as_deref().map(|state| tasks.iter().filter_map(|address| Some((address.clone(), crate::task_note::linked(state, address)?.trim_start_matches(crate::questions::VAULT_PLAN).to_string()))).collect()).unwrap_or_default();
-    Seen { menus, models, home: std::env::var("HOME").ok(), accepting, obstacles, kebbie, assessed, cards, notes }
+    let leads = crate::questions::open_now(&crate::messages::load()).into_iter().filter(|question| crate::projects::of_lead(&question.from).is_some()).cloned().collect();
+    Seen { menus, models, home: std::env::var("HOME").ok(), accepting, obstacles, kebbie, assessed, cards, notes, leads }
 }
 
 // HEAD still makes the change the card was written for, by the push dialog's rule; the answer is kept per (card, HEAD) so the board loop runs git only when either moves.
@@ -594,35 +648,42 @@ pub fn note_plan(address: &str, text: &str, item: kebbie_hub_protocol::ItemKey, 
 
 #[cfg(test)]
 pub fn attachments(items: &[status::Item], state: &Path) -> Vec<Attachment> {
-    attachments_with(items, &plan_texts(items), state)
+    attachments_with(items, &[], &plan_texts(items, &[]), state)
 }
 
 // A card kept as data goes up as the structured card with the choices made on its noticed lines; a card written before that, or a routine's findings, as the text it is.
-fn attachments_with(items: &[status::Item], plans: &BTreeMap<String, String>, state: &Path) -> Vec<Attachment> {
+fn attachments_with(items: &[status::Item], leads: &[crate::messages::Message], plans: &BTreeMap<String, String>, state: &Path) -> Vec<Attachment> {
     let found = crate::found::load(state);
-    items.iter().filter(|item| item.is_task() && group(item.group()).is_some()).flat_map(|item| {
+    let planned = asked(items, leads).into_iter().filter_map(|(address, message)| {
+        let asked = message.question.as_ref().filter(|asked| asked.plan.is_some())?;
+        plan_attachment(&address, asked, plans.get(&address), state)
+    });
+    let cards = items.iter().filter(|item| item.is_task() && group(item.group()).is_some()).filter_map(|item| {
         let address = crate::peers::address(&item.name, &item.place);
-        let asked = item.question.as_ref().and_then(|message| message.question.as_ref()).filter(|asked| asked.plan.is_some());
-        let plan = asked.and_then(|asked| plan_attachment(&address, asked, plans.get(&address), state));
-        let card = crate::report::card_in(state, &address).filter(|card| !card.text.is_empty() && card.text.len() <= PLAN_LIMIT).map(|card| {
+        crate::report::card_in(state, &address).filter(|card| !card.text.is_empty() && card.text.len() <= PLAN_LIMIT).map(|card| {
             let current = card_current(item, &card.sha);
             let wired = card.data.as_ref().and_then(|data| crate::card::wire(data, &found)).and_then(|wired| serde_json::to_string(&wired).ok());
             let data = wired.is_some();
             let text = wired.unwrap_or(card.text);
             Attachment::Card { address: address.clone(), text, sha: card.sha, current, data }
-        });
-        [plan, card].into_iter().flatten()
-    }).collect()
+        })
+    });
+    planned.chain(cards).collect()
 }
 
 pub fn gather(state: &Path, now: u64) -> crate::sh::Result<(Board, Vec<Attachment>)> {
     let (items, checkouts) = status::gather_with_checkouts()?;
-    let mut board = build(&items, &checkouts, routines(state, now), crate::permit::away_since_in(state), &seen(&items));
-    let plans = plan_texts(&items);
+    Ok(gathered(&items, &checkouts, state, now))
+}
+
+pub(crate) fn gathered(items: &[status::Item], checkouts: &[status::Checkout], state: &Path, now: u64) -> (Board, Vec<Attachment>) {
+    let seen = seen(items);
+    let mut board = build(items, checkouts, routines(state, now), crate::permit::away_since_in(state), &seen);
+    let plans = plan_texts(items, &seen.leads);
     add_plan_links(&mut board, &plans);
     let (backlog, bodies) = super::backlog::gather(state);
     board.backlog = Some(backlog);
-    Ok((board, attachments_with(&items, &plans, state).into_iter().chain(bodies).collect()))
+    (board, attachments_with(items, &seen.leads, &plans, state).into_iter().chain(bodies).collect())
 }
 
 #[cfg(test)]
@@ -705,7 +766,7 @@ pub(crate) mod tests {
         item.question.as_mut().unwrap().question.as_mut().unwrap().plan = Some(plan.to_string_lossy().to_string());
         let items = [item];
         let mut board = build(&items, &[], Vec::new(), None, &Seen::default());
-        add_plan_links(&mut board, &plan_texts(&items));
+        add_plan_links(&mut board, &plan_texts(&items, &[]));
         let shown: Vec<(LinkKind, &str)> = board.items[0].question.as_ref().unwrap().links.iter().map(|link| (link.kind, link.url.as_str())).collect();
         assert_eq!(shown, [(LinkKind::Mock, "https://claude.ai/artifact/abc123"), (LinkKind::Pr, "https://github.com/acme/shop/pull/42")]);
         assert_eq!(kebbie_hub_protocol::Payload::Board(board.clone()).validate(), Ok(()));
@@ -738,6 +799,44 @@ pub(crate) mod tests {
             (LinkKind::Pr, "Pull request", "https://github.com/acme/shop/pull/42"),
             (LinkKind::Note, "Vault note", "obsidian://open?file=Projects%2Frefunds.md"),
         ], "the dev server on localhost opens nowhere on the phone, so it stays here");
+    }
+
+    #[test]
+    fn a_project_leads_plan_question_reaches_the_phone_as_its_own_item_with_the_plan_attached() {
+        let dir = crate::sh::test_dir("lead-plan");
+        let plan = dir.join("spec.md");
+        std::fs::write(&plan, "## Spec\n\nCheckout in three steps.\n").unwrap();
+        let mut asked = asking("cart", "api").question.unwrap();
+        asked.from = crate::projects::lead_address("shop");
+        asked.question.as_mut().unwrap().plan = Some(plan.to_string_lossy().to_string());
+        let seen = Seen { leads: vec![asked.clone()], ..Seen::default() };
+        let board = build(&[], &[], Vec::new(), None, &seen);
+        let item = board.items.iter().find(|item| item.address == "shop.lead@shop").expect("the lead's question is an item on the phone");
+        assert_eq!((item.group, item.title.as_deref(), item.next_for_you.as_deref()), (Group::NeedsYou, Some("shop · lead"), Some("read and approve the plan")));
+        assert_eq!(item.question.as_ref().map(|question| question.id.as_str()), Some(asked.id.as_str()));
+        assert_eq!(board.next.iter().flatten().map(|row| (row.part, row.address.as_str())).collect::<Vec<_>>(), [(NextPart::Stopped, "shop.lead@shop")], "Next lists it under the lead's address, so its row opens the item");
+        assert_eq!(kebbie_hub_protocol::Payload::Board(board.clone()).validate(), Ok(()));
+        let attached = attachments_with(&[], &seen.leads, &plan_texts(&[], &seen.leads), &dir);
+        let notice = crate::hub::notices::About::Question { address: asked.from.clone(), text: "Approve the spec?".to_string(), recommended: None }.notice("mac", Vec::new());
+        assert_eq!((notice.title.as_str(), kebbie_hub_protocol::Payload::Notice(notice.clone()).validate()), ("shop · lead", Ok(())), "its notice is one the hub takes, and opens the lead's item: {:?}", notice.open);
+        assert!(attached.iter().any(|attachment| matches!(attachment, Attachment::Plan { address, text, .. } if address == "shop.lead@shop" && text.contains("Checkout in three steps"))), "the plan goes with it: {attached:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_phone_gathers_every_project_leads_open_question_and_answers_it_by_the_leads_address() {
+        let project = format!("leadphone{}", std::process::id());
+        let lead = crate::projects::lead_address(&project);
+        let id = crate::messages::new_id("question");
+        crate::messages::append(&serde_json::json!({ "id": id, "at": crate::messages::now(), "from": lead, "to": "you", "text": "Approve the spec?", "state": "asked", "question": { "options": [{ "label": "Approve", "meaning": "build it" }, { "label": "Change it", "meaning": "say what" }], "recommend": 1, "plan": "vault:Projects/spec.md" } })).unwrap();
+        let gathered = seen(&[]);
+        assert!(gathered.leads.iter().any(|question| question.id == id), "the lead's open question is gathered for the phone");
+        let phone = crate::projects::on_phone(&lead);
+        assert!(build(&[], &[], Vec::new(), None, &gathered).items.iter().any(|item| item.address == phone && item.question.as_ref().is_some_and(|question| question.id == id)));
+        assert_eq!(crate::questions::shown_under(&id).as_deref(), Some(lead.as_str()), "the phone's answer names the address the item carries");
+        let (outcome, said) = super::super::commands::answered(&crate::permit::Caller::hub("acc_01"), &kebbie_hub_protocol::Answer { address: phone.clone(), question: id.clone(), choice: Some(0), comment: String::new() });
+        assert_eq!(outcome, kebbie_hub_protocol::Outcome::Done, "the phone answers it by the item's address: {said:?}");
+        assert!(!seen(&[]).leads.iter().any(|question| question.id == id), "an answered question leaves the phone");
     }
 
     #[test]
