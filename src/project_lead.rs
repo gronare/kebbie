@@ -36,12 +36,15 @@ fn space_of(address: &str) -> Result<Option<String>> {
     Ok(herdr::workspaces()?.iter().find(|space| space["label"] == address).and_then(|space| space["workspace_id"].as_str().map(str::to_string)))
 }
 
-// The project lead's Space: the project's board on the left, its lead on the right, a new conversation each time it opens.
+// The project lead's Space: the project's board on the left, its lead on the right, a new conversation each time it opens; a Space standing without its lead is closed and opened anew.
 pub fn open(state: &Path, project: &Project) -> Result<String> {
     let address = project.lead_address();
     if let Some(space) = space_of(&address)? {
-        herdr::focus_workspace(&space)?;
-        return Ok(format!("The Space {address} is open already."));
+        if crate::lead::lead_agent(&herdr::agents()?, &space).is_some() {
+            herdr::focus_workspace(&space)?;
+            return Ok(format!("The Space {address} is open already."));
+        }
+        herdr::close_workspace(&space)?;
     }
     let dir = place(state, &project.name);
     fs::create_dir_all(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;

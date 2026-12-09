@@ -2417,3 +2417,26 @@ fn opening_a_project_starts_its_lead_under_a_name_herdr_accepts() {
     position(&calls, &["workspace", "create"]);
     position(&calls, &["agent", "start", "shop-lead", "--kind", "claude", "--pane", "w_shop:p2"]);
 }
+
+#[test]
+fn opening_a_project_whose_space_stands_without_its_lead_opens_it_anew_with_the_lead() {
+    let lab = Lab::new("project-lead-missing");
+    project_lead_space(&lab, r#"{"workspace_id":"w_old","label":"shop.lead","focused":false}"#);
+    fs::write(lab.root.join("answers/workspace-close.json"), r#"{"result":{}}"#).unwrap();
+    let opened = lab.command().env("CLAUDE_CONFIG_DIR", lab.root.join("claude")).args(["project", "open", "shop"]).output().unwrap();
+    assert!(stdout(&opened).contains("The Space shop.lead opened"), "{}{}", stdout(&opened), stderr(&opened));
+    let calls = changes(&lab);
+    let closed = position(&calls, &["workspace", "close", "w_old"]);
+    assert!(closed < position(&calls, &["workspace", "create"]), "{calls:?}");
+    position(&calls, &["agent", "start", "shop-lead", "--kind", "claude", "--pane", "w_shop:p2"]);
+}
+
+#[test]
+fn opening_a_project_whose_lead_runs_only_goes_to_its_space() {
+    let lab = Lab::new("project-lead-running");
+    project_lead_space(&lab, r#"{"workspace_id":"w_old","label":"shop.lead","focused":false}"#);
+    fs::write(lab.root.join("answers/agent-list.json"), r#"{"result":{"agents":[{"name":"shop-lead","agent":"claude","workspace_id":"w_old","pane_id":"w_old:p2"}]}}"#).unwrap();
+    let opened = lab.run(&["project", "open", "shop"]);
+    assert_eq!(stdout(&opened).trim(), "The Space shop.lead is open already.", "{}", stderr(&opened));
+    assert_eq!(changes(&lab), [["workspace", "focus", "w_old"]]);
+}

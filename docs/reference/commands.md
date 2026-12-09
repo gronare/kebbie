@@ -232,7 +232,7 @@ A project is a goal with an end, worked as tasks in one or more repos over days 
 | `kebbie project <name>`, `kebbie project show <name>` | Shows one project: its goal, the plan it started from, its repos and its lead's address. |
 | `kebbie project start <name> "<goal>" --repo <repo> …` | Starts a project from its goal. |
 | `kebbie project start <name> --from vault:<note> --repo <repo> …` | Starts a project from a plan you wrote in the vault, such as `--from vault:Projects/shop-plan.md`; a goal may come with it. |
-| `kebbie project open <name>` | Opens the project lead's Space again, on a new conversation: the project's board on the left, its lead on the right. `kebbie project start` opens it. |
+| `kebbie project open <name>` | Opens the project lead's Space again, on a new conversation: the project's board on the left, its lead on the right. `kebbie project start` opens it. A Space that stands without its lead, as when its start failed, closes and opens anew with the lead in it. |
 | `kebbie project close <name>` | Closes the project and its lead's Space. |
 
 The project lead's address is `<name>.lead`, as in `kebbie tell shop.lead`; herdr lists its Claude as `<name>-lead`, since herdr takes only lowercase letters, digits, `-` and `_` in an agent name.
