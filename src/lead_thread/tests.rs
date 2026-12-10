@@ -82,14 +82,14 @@ fn the_thread_holds_your_words_and_the_leads_replies_to_you_and_none_of_its_tool
 }
 
 #[test]
-fn a_message_from_the_phone_waits_behind_the_turn_or_a_draft_and_counts_as_delivered_once_the_transcript_has_it() {
+fn a_message_from_the_phone_waits_for_the_lead_or_a_draft_and_counts_as_delivered_once_the_transcript_has_it() {
     let at = base();
     let store = Store { sent: vec![sent("cmd_one", at + 2, "Do the last-admin subtask first."), sent("cmd_two", at + 3, "And hold the push.")], ..Store::default() };
     let waiting = |id: &str| (id == "log-cmd_two").then_some(Waits::Draft);
     let before = [you("u1", at + 1, "Start refunds"), lead("a1", at + 2, "Starting.", "end_turn"), system("turn_duration", at + 3)];
     let thread = assemble(&events(&before), &store, &waiting, None, at + 3, at + 4);
     let deliveries: Vec<Option<Delivery>> = thread.turns.iter().filter_map(|turn| match turn { Turn::You { delivery, device: Some(_), .. } => Some(*delivery), _ => None }).collect();
-    assert_eq!(deliveries, [Some(Delivery::WaitingTurn), Some(Delivery::WaitingDraft)]);
+    assert_eq!(deliveries, [Some(Delivery::WaitingLead), Some(Delivery::WaitingDraft)], "the lead's turn has ended, so nothing waits on it");
     assert!(thread.delivered.is_empty());
     pages_check(&thread.turns);
 
@@ -228,4 +228,42 @@ fn the_lead_shows_working_through_a_turn_whatever_began_it_and_idle_once_it_ends
         assert_eq!(assemble(&reader.events, &Store::default(), &no_waits, None, at + 6, at + 7).working_since, None, "{name}: idle once the turn ends");
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_message_waits_on_the_leads_turn_only_while_the_thread_shows_the_lead_working() {
+    let at = base();
+    let store = Store { sent: vec![sent("cmd_one", at + 5, "Hold the push.")], ..Store::default() };
+    let open = vec![you("u1", at + 1, "Start refunds"), lead("t1", at + 2, "", "tool_use")];
+    let mut ended = open.clone();
+    ended.extend([lead("a1", at + 3, "Started.", "end_turn"), system("turn_duration", at + 4)]);
+    for waits in [None, Some(Waits::Turn), Some(Waits::Typed), Some(Waits::Draft)] {
+        for (lines, now, turn) in [(&open, at + 6, "open"), (&ended, at + 6, "ended"), (&open, at + 6 + STALE_TURN, "stale")] {
+            let thread = assemble(&events(lines), &store, &|_: &str| waits, None, at + 4, now);
+            let delivery = thread.turns.iter().find_map(|turn| match turn { Turn::You { delivery: Some(delivery), .. } => Some(*delivery), _ => None }).unwrap();
+            let expected = match (waits, thread.working_since) {
+                (Some(Waits::Draft), _) => Delivery::WaitingDraft,
+                (_, Some(_)) => Delivery::WaitingTurn,
+                (_, None) => Delivery::WaitingLead,
+            };
+            assert_eq!(delivery, expected, "{waits:?} with the turn {turn}");
+            assert_eq!(thread.working_since.is_some(), turn == "open", "{waits:?} with the turn {turn}");
+        }
+    }
+}
+
+#[test]
+fn a_message_typed_into_an_idle_leads_box_waits_for_the_lead_and_not_for_its_turn() {
+    let state = crate::sh::test_dir("lead-typed-idle");
+    let file = state.join("lead.jsonl");
+    let at = base();
+    let message = crate::messages::hold_for_lead_in(&state, &typed("iPhone", "Hold the push")).unwrap();
+    crate::messages::append_in(&state, &json!({ "id": message, "at": at + 3, "state": "delivered", "via": "typed" }), u64::MAX).unwrap();
+    change(&state, |store| store.sent.push(Sent { message: message.clone(), ..sent("cmd_0199a3e0-0000-7000-8000-000000000001", at + 2, "Hold the push") })).unwrap();
+    std::fs::write(&file, format!("{}\n{}\n{}\n", you("u1", at, "Hello"), lead("a1", at + 1, "Hi.", "end_turn"), system("turn_duration", at + 1))).unwrap();
+    let mut reader = Reader::default();
+    let thread = tick_from(&state, Some(&file), &mut reader, at + 4, &|_: &Path, _: CommandResult| Ok(()), &|_: &str| {}).unwrap();
+    assert_eq!(thread.working_since, None);
+    assert!(thread.turns.iter().any(|turn| matches!(turn, Turn::You { delivery: Some(Delivery::WaitingLead), .. })), "{:?}", thread.turns);
+    std::fs::remove_dir_all(state).unwrap();
 }

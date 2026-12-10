@@ -357,6 +357,7 @@ pub fn assemble(events: &[Event], store: &Store, waits: &dyn Fn(&str) -> Option<
             }
         }
     }
+    let working_since = working.filter(|_| now.saturating_sub(written) < STALE_TURN);
     for (index, sent) in store.sent.iter().enumerate() {
         let delivery = match (matched[index], sent.delivered) {
             (Some(at), _) => {
@@ -368,10 +369,7 @@ pub fn assemble(events: &[Event], store: &Store, waits: &dyn Fn(&str) -> Option<
             (None, Some(at)) if first.is_some_and(|first| at >= first) => Delivery::Delivered { at: at.max(sent.at) },
             (None, Some(_)) => continue,
             (None, None) if now > sent.exp => continue,
-            (None, None) => match waits(&sent.message) {
-                Some(Waits::Draft) => Delivery::WaitingDraft,
-                _ => Delivery::WaitingTurn,
-            },
+            (None, None) => waiting(waits(&sent.message), working_since.is_some()),
         };
         let Ok(device) = Id::parse(&sent.device) else { continue };
         let text = clean(&sent.text);
@@ -387,8 +385,17 @@ pub fn assemble(events: &[Event], store: &Store, waits: &dyn Fn(&str) -> Option<
     turns.sort_by_key(|(at, _)| *at);
     thread.turns = turns.into_iter().map(|(_, turn)| turn).collect();
     thread.replied_at = thread.turns.iter().rev().find_map(|turn| matches!(turn, Turn::Lead { .. }).then(|| turn.at()));
-    thread.working_since = working.filter(|_| now.saturating_sub(written) < STALE_TURN);
+    thread.working_since = working_since;
     thread
+}
+
+// A message waits on the lead's turn only while the thread shows that turn; beside an idle lead it waits for the lead to take it.
+fn waiting(waits: Option<Waits>, working: bool) -> Delivery {
+    match waits {
+        Some(Waits::Draft) => Delivery::WaitingDraft,
+        _ if working => Delivery::WaitingTurn,
+        _ => Delivery::WaitingLead,
+    }
 }
 
 fn waits_in(state: &Path) -> impl Fn(&str) -> Option<Waits> {

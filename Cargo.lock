@@ -1857,7 +1857,7 @@ dependencies = [
 [[package]]
 name = "kebbie-hub"
 version = "0.1.0"
-source = "git+https://github.com/gronare/kebbie-hub?rev=c554137fe0213e4ca13604ec37b12d47d31258c3#c554137fe0213e4ca13604ec37b12d47d31258c3"
+source = "git+https://github.com/gronare/kebbie-hub?rev=c382ff45ffa8fd28a951343792a8f6a0d1778140#c382ff45ffa8fd28a951343792a8f6a0d1778140"
 dependencies = [
  "aes-gcm",
  "axum",
@@ -1890,7 +1890,7 @@ dependencies = [
 [[package]]
 name = "kebbie-hub-api"
 version = "0.1.0"
-source = "git+https://github.com/gronare/kebbie-hub?rev=c554137fe0213e4ca13604ec37b12d47d31258c3#c554137fe0213e4ca13604ec37b12d47d31258c3"
+source = "git+https://github.com/gronare/kebbie-hub?rev=c382ff45ffa8fd28a951343792a8f6a0d1778140#c382ff45ffa8fd28a951343792a8f6a0d1778140"
 dependencies = [
  "base64 0.23.1",
  "kebbie-hub-protocol",
@@ -1901,7 +1901,7 @@ dependencies = [
 [[package]]
 name = "kebbie-hub-fakes"
 version = "0.1.0"
-source = "git+https://github.com/gronare/kebbie-hub?rev=c554137fe0213e4ca13604ec37b12d47d31258c3#c554137fe0213e4ca13604ec37b12d47d31258c3"
+source = "git+https://github.com/gronare/kebbie-hub?rev=c382ff45ffa8fd28a951343792a8f6a0d1778140#c382ff45ffa8fd28a951343792a8f6a0d1778140"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
@@ -1924,7 +1924,7 @@ dependencies = [
 [[package]]
 name = "kebbie-hub-protocol"
 version = "0.1.0"
-source = "git+https://github.com/gronare/kebbie-hub?rev=c554137fe0213e4ca13604ec37b12d47d31258c3#c554137fe0213e4ca13604ec37b12d47d31258c3"
+source = "git+https://github.com/gronare/kebbie-hub?rev=c382ff45ffa8fd28a951343792a8f6a0d1778140#c382ff45ffa8fd28a951343792a8f6a0d1778140"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",

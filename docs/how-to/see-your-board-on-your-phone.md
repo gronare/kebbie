@@ -158,7 +158,7 @@ A task whose subtask waits for your acceptance offers a review on its row, and a
 
 1. Pick the machine at the top of **Lead**.
 2. Write your message and tap **Send**.
-3. Read the line under it: `Waiting: a draft is in the lead's input` while your text is in its box, then `delivered` once the lead has it.
+3. Read the line under it: `Waiting for the lead to finish its turn` while the lead works, `Waiting for the lead to take it` while the lead is idle or not running, `Waiting: a draft is in the lead's input` while your own text is in its box, then `delivered` once the lead has it. The thread shows the lead working for as long as it works, whatever began its turn.
 
 The lead gets it as your own word, typed into its chat as `(from iPhone) <your message>` once its input box is empty, mid-turn too: Claude Code queues it and the lead reads it between tool calls. The machine answers the device only when the lead's conversation shows the message, and the lead's reply comes as a `Lead · MacBook` notification with its first line.
 

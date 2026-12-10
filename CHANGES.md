@@ -11,6 +11,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- A message sent to the lead from the phone while the lead is idle or not running reads "Waiting for the lead to take it", instead of waiting for a turn the lead is not taking.
 - The phone's Lead thread shows the lead working through every turn, also one begun by a pasted image, a task notification or an agent's message.
 - A rebase in a task's worktree no longer stops on index.lock while the board refreshes that task.
 - A task that steps its branch back with git reset --keep to test an earlier commit, and returns to the top, keeps each later commit under its own subtask, instead of the board piling them onto the first open one.
