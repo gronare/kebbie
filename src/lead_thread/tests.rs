@@ -204,3 +204,28 @@ fn a_round_answers_what_the_lead_took_lets_go_of_what_expired_and_tells_a_reply_
     assert_eq!((answered.borrow().len(), told.borrow().len()), (2, 1), "a round with nothing new answers and tells nothing");
     pages_check(&thread.turns);
 }
+
+#[test]
+fn the_lead_shows_working_through_a_turn_whatever_began_it_and_idle_once_it_ends() {
+    let dir = crate::sh::test_dir("lead-busy");
+    let file = dir.join("lead.jsonl");
+    let at = base();
+    let image = json!({ "type": "user", "uuid": "i1", "timestamp": stamp(at + 1), "message": { "role": "user", "content": [{ "type": "image", "source": { "type": "base64", "data": "AA==" } }, { "type": "text", "text": "what is this?" }] } }).to_string();
+    let notification = you("n1", at + 1, "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>");
+    let agent = json!({ "type": "user", "uuid": "g1", "isMeta": true, "timestamp": stamp(at + 1), "message": { "role": "user", "content": "Another Claude session sent a message: <agent-message from=\"task\">done</agent-message>" } }).to_string();
+    for (began, name) in [(image, "a pasted image"), (notification, "a task notification"), (agent, "an agent message")] {
+        let ended = [you("u0", at, "Start"), lead("a0", at, "Started.", "end_turn"), system("turn_duration", at)];
+        let mut lines: Vec<String> = ended.to_vec();
+        lines.extend([began, lead("t1", at + 2, "", "tool_use"), lead("t2", at + 3, "Reading the log.", "tool_use"), lead("t3", at + 4, "", "tool_use")]);
+        std::fs::write(&file, lines.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
+        let mut reader = Reader::default();
+        reader.read(&file).unwrap();
+        assert_eq!(reader.events.iter().filter(|event| matches!(event, Event::Busy { .. })).count(), 1, "{name}: only output that can open a turn is kept");
+        let thread = assemble(&reader.events, &Store::default(), &no_waits, None, at + 4, at + 5);
+        assert_eq!(thread.working_since, Some(at + 2), "{name}: the lead's output shows it working");
+        std::fs::OpenOptions::new().append(true).open(&file).unwrap().write_all(format!("{}\n", system("turn_duration", at + 6)).as_bytes()).unwrap();
+        reader.read(&file).unwrap();
+        assert_eq!(assemble(&reader.events, &Store::default(), &no_waits, None, at + 6, at + 7).working_since, None, "{name}: idle once the turn ends");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

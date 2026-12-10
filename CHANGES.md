@@ -11,6 +11,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- The phone's Lead thread shows the lead working through every turn, also one begun by a pasted image, a task notification or an agent's message.
 - A rebase in a task's worktree no longer stops on index.lock while the board refreshes that task.
 - A task that steps its branch back with git reset --keep to test an earlier commit, and returns to the top, keeps each later commit under its own subtask, instead of the board piling them onto the first open one.
 - kebbie evidence in a sandboxed task lists the task's recorded test runs, where it answered "No test run recorded"; when it cannot read kebbie's record, it says so and fails.

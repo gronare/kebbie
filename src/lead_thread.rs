@@ -107,11 +107,12 @@ pub enum Input {
     Kebbie,
 }
 
-// What the transcript says, reduced to what the thread is built from: who began a turn, the lead's replies, a hook's word and the turn's end.
+// What the transcript says, reduced to what the thread is built from: who began a turn, the lead's replies, its other output, which shows it working whatever began the turn, a hook's word and the turn's end.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Input { id: String, at: u64, input: Input, text: String },
     Reply { id: String, at: u64, text: String },
+    Busy { at: u64 },
     Hook,
     End { at: u64 },
 }
@@ -172,10 +173,10 @@ pub fn event(line: &str) -> Option<Event> {
             said(id, at, &text)
         }
         "attachment" if record["attachment"]["type"] == "queued_command" && record["attachment"]["commandMode"] == "prompt" => said(id, at, &content_text(&record["attachment"]["prompt"])?),
-        "assistant" if record["message"]["stop_reason"] != "tool_use" => {
-            let text: Vec<&str> = record["message"]["content"].as_array()?.iter().filter(|block| block["type"] == "text").filter_map(|block| block["text"].as_str()).collect();
+        "assistant" => {
+            let text: Vec<&str> = record["message"]["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "text").filter_map(|block| block["text"].as_str()).collect();
             let text = text.join("\n\n");
-            (!text.trim().is_empty()).then(|| Event::Reply { id: id.to_string(), at, text })
+            Some(if record["message"]["stop_reason"] == "tool_use" || text.trim().is_empty() { Event::Busy { at } } else { Event::Reply { id: id.to_string(), at, text } })
         }
         "system" if record["subtype"] == "stop_hook_summary" => Some(Event::Hook),
         "system" if record["subtype"] == "turn_duration" => Some(Event::End { at }),
@@ -228,6 +229,9 @@ impl Reader {
             }
             offset += read as u64;
             if let Some(event) = std::str::from_utf8(&line[..read - 1]).ok().and_then(event) {
+                if matches!(event, Event::Busy { .. }) && !matches!(self.events.last(), None | Some(Event::End { .. })) {
+                    continue;
+                }
                 self.events.push(event);
                 if self.events.len() >= 2 * KEPT_EVENTS {
                     self.events.drain(..KEPT_EVENTS);
@@ -301,7 +305,7 @@ pub fn assemble(events: &[Event], store: &Store, waits: &dyn Fn(&str) -> Option<
     let mut turns: Vec<(u64, Turn)> = Vec::new();
     let (mut began, mut hooked, mut open, mut working): (Option<Began>, bool, Option<usize>, Option<u64>) = (None, false, None, None);
     let first = events.iter().find_map(|event| match event {
-        Event::Input { at, .. } | Event::Reply { at, .. } | Event::End { at } => Some(*at),
+        Event::Input { at, .. } | Event::Reply { at, .. } | Event::Busy { at } | Event::End { at } => Some(*at),
         Event::Hook => None,
     });
     for event in events {
@@ -328,6 +332,7 @@ pub fn assemble(events: &[Event], store: &Store, waits: &dyn Fn(&str) -> Option<
                 });
             }
             Event::Reply { id, at, text } => {
+                working = working.or(Some(*at));
                 let shown = matches!(began, Some(Began::You | Began::Device | Began::Away)) || away_at(store, away_since, *at);
                 let text = clean(text);
                 if hooked || !shown || text.is_empty() {
@@ -345,6 +350,7 @@ pub fn assemble(events: &[Event], store: &Store, waits: &dyn Fn(&str) -> Option<
                     }
                 }
             }
+            Event::Busy { at } => working = working.or(Some(*at)),
             Event::Hook => hooked = true,
             Event::End { .. } => {
                 (working, open) = (None, None);

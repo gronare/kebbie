@@ -115,7 +115,7 @@ fn step(mark: &mut Mark, event: Event, found: &mut Vec<Held>) {
             mark.last_reply = super::clipped(&text, REPLY_CHARS);
         }
         Event::End { .. } => found.extend(mark.held.take()),
-        Event::Input { .. } | Event::Hook => {}
+        Event::Input { .. } | Event::Busy { .. } | Event::Hook => {}
     }
 }
 
