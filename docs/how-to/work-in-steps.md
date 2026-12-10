@@ -37,7 +37,7 @@ Tasks work in subtasks by default. Turned off, a task commits its own way and yo
 
 - If the work needs a subtask the task did not list, it adds one with its reason, `kebbie subtasks add "Backfill old refunds" --because "<why>"`, placed before the subtask it prepares with `--prepares <id>`. You see the reason beside the subtask.
 - If the split is wrong, tell the task. It lists its subtasks again: a subtask keeps its id and its commits under the same title, and one left out that still holds commits stays, marked `(not in the list)`.
-- If the task rebases, rewords or reorders its commits, each keeps its subtask, since kebbie places a commit by its change. A squash to one commit per subtask keeps each in its subtask too, since the new commit leaves the same tree as the subtask's last. A subtask's commits need not lie together in the branch.
+- If the task rebases, rewords or reorders its commits, each keeps its subtask, since kebbie places a commit by its change. A squash to one commit per subtask keeps each in its subtask too, since the new commit leaves the same tree as the subtask's last. A subtask's commits need not lie together in the branch. Stepping back to an earlier commit to test it, with `git checkout --detach` or with `git reset --keep`, which moves the branch itself, keeps the later commits in their subtasks, and back on the top each is where it was. To amend an earlier commit, check it out with `git checkout --detach`, where the branch still holds the later commits: after a `git reset --keep`, an amend there looks the same as dropping them.
 
 ## Accept and push the run
 

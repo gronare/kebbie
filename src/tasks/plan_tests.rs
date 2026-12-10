@@ -548,6 +548,33 @@ fn a_detached_checkout_of_an_earlier_commit_and_an_amend_there_keep_each_later_c
 }
 
 #[test]
+fn stepping_the_branch_back_and_forth_with_reset_keep_keeps_each_later_commit_in_its_subtask() {
+    let (dir, origin, slot, upstream, state, address) = hooked_task();
+    list_at(&state, &slot.path, &upstream, &address, &["Model", "Command", "Docs"]).unwrap();
+    done_at(&state, &slot.path, &upstream, &address).unwrap();
+    commit(&slot.path, "e", "fifth");
+    done_at(&state, &slot.path, &upstream, &address).unwrap();
+    commit(&slot.path, "f", "sixth");
+    assert!(noted_after(&state, &address, &bash_in(&slot.path, "git commit -m sixth")));
+    let held = |state: &Path| listed_at(state, &slot.path, &upstream, &address).items.iter().map(|item| (item.id.clone(), item.commits.iter().map(|commit| commit.subject.clone()).collect::<Vec<_>>())).collect::<Vec<_>>();
+    let expected = vec![("model".to_string(), vec!["fourth".to_string()]), ("command".to_string(), vec!["fifth".to_string()]), ("docs".to_string(), vec!["sixth".to_string()])];
+    let top = git(&slot.path, &["rev-parse", "HEAD"]).unwrap();
+    for back in ["HEAD~1", "HEAD~1"] {
+        git(&slot.path, &["reset", "--quiet", "--keep", back]).unwrap();
+        assert!(noted_after(&state, &address, &bash_in(&slot.path, &format!("git reset --keep {back}"))), "the hook notes each step back");
+    }
+    git(&slot.path, &["reset", "--quiet", "--keep", &top]).unwrap();
+    assert!(noted_after(&state, &address, &bash_in(&slot.path, "git reset --keep top")));
+    assert_eq!(held(&state), expected, "back on the top, each later commit is in its own subtask");
+    git(&slot.path, &["reset", "--quiet", "--hard", "HEAD~1"]).unwrap();
+    commit(&slot.path, "g", "seventh");
+    assert!(noted_after(&state, &address, &bash_in(&slot.path, "git commit -m seventh")));
+    let noted: Vec<String> = load(&state, &address).unwrap().commits.iter().map(|seen| seen.subject.clone()).collect();
+    assert_eq!(noted, ["fourth", "fifth", "seventh"], "a commit dropped and built past leaves the noted plan");
+    cleanup(dir, origin, &slot);
+}
+
+#[test]
 fn a_squash_to_one_commit_per_subtask_keeps_each_commit_under_the_subtask_whose_last_commit_left_its_tree() {
     let noted = plan(vec![part("one", "Guide one", true), part("two", "Guide two", true), part("three", "Guide three", false)], [seen("one", &["a1", "a2"]), seen("two", &["b1", "b2"]), seen("three", &["c1", "c2"])].concat());
     let noted = Plan { commits: noted.commits.iter().map(|seen| Seen { sha: format!("sha {}", seen.code), ..seen.clone() }).collect(), ..noted };

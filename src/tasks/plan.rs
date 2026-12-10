@@ -546,26 +546,29 @@ fn current_at(state: &Path, path: &Path, address: &str, plan: &Plan, tips: &Tips
     Ok((subtasks, plan))
 }
 
-// The changes of the task branch's commits that HEAD lacks, as a detached checkout of an earlier commit or an amend there leaves them, and whether HEAD left the branch's line, as an amend does; none while HEAD is the branch's tip.
+// The changes of the task branch's commits that HEAD lacks, as a detached checkout of an earlier commit or an amend there leaves them, or a reset of the branch to an earlier commit leaves the noted commits past it, and whether HEAD left the branch's line, as an amend does; none while HEAD is the tip.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PastHead {
     pub codes: Vec<String>,
     pub diverged: bool,
 }
 
-fn past_head(path: &Path, address: &str, tips: &Tips) -> Result<PastHead> {
-    let Ok(tip) = git(path, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", peers::task_part(address))]) else { return Ok(PastHead::default()) };
-    if tip == tips.head {
-        return Ok(PastHead::default());
-    }
+fn past_head(path: &Path, address: &str, plan: &Plan, tips: &Tips) -> Result<PastHead> {
+    let branch = git(path, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", peers::task_part(address))]).ok();
+    let Some(tip) = branch.filter(|tip| *tip != tips.head).or_else(|| noted_past(path, plan, &tips.head)) else { return Ok(PastHead::default()) };
     let codes = super::accept::commit_codes(path, &[&format!("{}..{tip}", tips.upstream), &format!("^{}", tips.head)])?;
     let diverged = git(path, &["merge-base", "--is-ancestor", &tips.head, &tip]).is_err();
     Ok(PastHead { codes: codes.into_iter().map(|(_, code)| code).collect(), diverged })
 }
 
+// The last noted commit that descends from HEAD, the tip a `git reset --keep` to an earlier commit moved the branch away from.
+fn noted_past(path: &Path, plan: &Plan, head: &str) -> Option<String> {
+    plan.commits.iter().rev().map(|seen| &seen.sha).take_while(|sha| *sha != head).find(|sha| !sha.is_empty() && git(path, &["merge-base", "--is-ancestor", head, sha]).is_ok()).cloned()
+}
+
 fn read_in(state: &Path, task: &Task, plan: &Plan, working: bool) -> Result<(Subtasks, Plan)> {
     let tips = tips_of(task)?;
-    current_at(state, task.path, task.address, plan, &tips, &past_head(task.path, task.address, &tips)?, working)
+    current_at(state, task.path, task.address, plan, &tips, &past_head(task.path, task.address, plan, &tips)?, working)
 }
 
 // Whether the task's subtasks hold work beyond `pushed`, the tip just pushed to the default branch: a commit not on it, or a subtask not done; false for a task without subtasks.
