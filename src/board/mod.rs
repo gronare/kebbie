@@ -411,10 +411,25 @@ impl App {
     }
 
     // A refresh that could not read the vault leaves the notes as they were, or every task's note line and the Ongoing section blink out for it.
-    fn take_ongoing(&mut self, read: Option<Vec<Ongoing>>) {
-        if let Some(ongoing) = read {
+    // The one way the snapshot's backlog, findings and ongoing notes reach the board, so a project's board never holds another project's.
+    fn take_lists(&mut self, backlog: Backlog, found: Vec<crate::found::Item>, ongoing: Option<Vec<Ongoing>>) {
+        self.backlog = backlog;
+        self.found = found;
+        if let Some(ongoing) = ongoing {
             self.ongoing = ongoing;
         }
+        self.keep_to_project();
+    }
+
+    fn keep_to_project(&mut self) {
+        if self.project.is_none() {
+            return;
+        }
+        let areas = &self.areas;
+        let in_repo = |address: &str| address.rsplit_once('@').is_some_and(|(_, repo)| areas.repos.as_ref().is_some_and(|repos| repos.iter().any(|kept| kept == repo)));
+        self.backlog.entries.retain(|entry| areas.holds(&entry.area));
+        self.found.retain(|item| areas.holds(&item.repo));
+        self.ongoing.retain(|note| areas.holds(&note.area) || note.task.iter().chain(&note.also).any(|address| in_repo(address)));
     }
 
     fn selected_ongoing(&self) -> Option<Ongoing> {
@@ -1366,6 +1381,11 @@ fn of_project(project: Option<&str>, tasks: &[Item], questions: Vec<crate::messa
     questions.into_iter().filter(ours).collect()
 }
 
+// A project whose file is gone keeps no repo, so its board shows nothing rather than everything.
+fn project_repos(name: &str) -> Vec<String> {
+    crate::lead::state_dir().ok().and_then(|state| crate::projects::load(&state, name)).map(|project| project.repos).unwrap_or_default()
+}
+
 pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
     if std::env::var_os(RESTART_STATE).is_some() {
         crate::sh::adopt_children();
@@ -1377,7 +1397,9 @@ pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
     spawn_ci_watcher(refresh.clone());
     let mut app = App::new(sources, backlog::load(), overlay, refresh);
     let helper = !runs_routines(overlay, project.as_deref());
+    app.areas.repos = project.as_deref().map(project_repos);
     app.project = project;
+    app.keep_to_project();
     app.away = permit::away_since().is_some();
     let (update_notices, recheck) = spawn_update_checker();
     app.recheck = Some(recheck);
@@ -1475,8 +1497,7 @@ pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
                         if let Ok(sources) = config::sources() {
                             app.sources = sources;
                         }
-                        app.backlog = snapshot.backlog;
-                        app.found = crate::lead::state_dir().map(|state| crate::found::open_in(&state)).unwrap_or_default();
+                        app.take_lists(snapshot.backlog, crate::lead::state_dir().map(|state| crate::found::open_in(&state)).unwrap_or_default(), snapshot.ongoing);
                         app.reread_item_card();
                         if app.sources.contains(&Source::Local) {
                             app.tell_new_drafts();
@@ -1495,7 +1516,6 @@ pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
                         app.fixed = snapshot.fixed.filter(|fixed| fixed.last > app.fixed_seen);
                         app.fixed_changed();
                         app.usage = snapshot.usage;
-                        app.take_ongoing(snapshot.ongoing);
                         app.lead_chat = snapshot.lead_chat;
                         app.restart_auto = snapshot.restart_auto;
                         app.machine_lines = snapshot.machine;
@@ -1729,6 +1749,28 @@ mod tests {
         let kept = of_project(Some("shop"), &app.tasks, questions.clone());
         assert_eq!(kept.iter().map(|question| question.from.as_str()).collect::<Vec<_>>(), ["shop.lead", subtasks::address_of(&cart).as_str()]);
         assert_eq!(of_project(None, &app.tasks, questions).len(), 4, "the main board asks everything");
+    }
+
+    #[test]
+    fn a_projects_board_keeps_only_its_repos_backlog_findings_and_notes() {
+        let entry = |title: &str, area: &str| Entry { source: "vault".to_string(), title: title.to_string(), priority: "high".to_string(), area: area.to_string(), reference: format!("Projects/{title}.md"), ..Entry::default() };
+        let found = |id: &str, repo: &str| crate::found::Item { id: id.to_string(), line: String::new(), repo: repo.to_string(), sources: Vec::new(), count: 1, first_at: 0, last_at: 0, state: crate::found::State::Open, outcome: None, raised: false };
+        let note = |key: &str, area: &str, task: Option<&str>| Ongoing { key: key.to_string(), title: key.to_string(), area: area.to_string(), task: task.map(str::to_string), ..Ongoing::default() };
+        let backlog = || Backlog { updated: None, vault: Default::default(), entries: vec![entry("cart", "shop"), entry("checkout", "storefront"), entry("ios", "kebbie"), entry("asked", "kebbie")] };
+        let findings = || vec![found("f1", "shop"), found("f2", "kebbie")];
+        let notes = || Some(vec![note("Projects/pay.md", "storefront", None), note("Projects/half.md", "web", Some("half@shop")), note("Projects/other.md", "kebbie", Some("other@kebbie"))]);
+        let mut app = test_app(Vec::new());
+        app.project = Some("shop".to_string());
+        app.areas.repos = Some(vec!["shop".to_string()]);
+        app.areas.take(vec![crate::areas::Area { repo: Some(PathBuf::from("/src/shop")), key: "Areas/storefront.md".to_string(), stem: "storefront".to_string(), summary: String::new(), open: Vec::new(), backlog: Vec::new(), log: Vec::new(), git: None, actions: Vec::new(), errors: Vec::new(), sandbox: true }]);
+        app.take_lists(backlog(), findings(), notes());
+        assert_eq!(app.backlog.entries.iter().map(|kept| kept.title.as_str()).collect::<Vec<_>>(), ["cart", "checkout"], "the project's repo and its vault area, nothing else");
+        assert_eq!(app.found.iter().map(|kept| kept.id.as_str()).collect::<Vec<_>>(), ["f1"]);
+        assert_eq!(app.ongoing.iter().map(|kept| kept.key.as_str()).collect::<Vec<_>>(), ["Projects/pay.md", "Projects/half.md"], "a note in its area, or one a task in its repo holds");
+        assert_eq!(app.backlog_len(), 5);
+        let mut main = test_app(Vec::new());
+        main.take_lists(backlog(), findings(), notes());
+        assert_eq!((main.backlog.entries.len(), main.found.len(), main.ongoing.len()), (4, 2, 3), "the main board keeps everything");
     }
 
     #[test]

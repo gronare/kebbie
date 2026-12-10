@@ -318,7 +318,7 @@ mod tests {
         let board = include_str!("mod.rs");
         let applied = &board[board.find("Ok(snapshot) => {").unwrap()..];
         let applied = &applied[..applied.find("Err(error) => app.error").unwrap()];
-        assert!(applied.contains("app.backlog = snapshot.backlog;") && !applied.contains("backlog::load()"), "the board's own thread takes the read backlog and reads none");
+        assert!(applied.contains("app.take_lists(snapshot.backlog,") && !applied.contains("backlog::load()"), "the board's own thread takes the read backlog and reads none");
     }
 
     #[test]

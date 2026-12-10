@@ -152,6 +152,7 @@ pub struct Page {
     pub hits: Vec<(Rect, Hit)>,
     sources: Vec<Source>,
     runs: Runs<After>,
+    pub repos: Option<Vec<String>>,
 }
 
 fn spawn_refresher() -> (Receiver<Result<Areas>>, Sender<()>) {
@@ -170,6 +171,12 @@ fn spawn_refresher() -> (Receiver<Result<Areas>>, Sender<()>) {
 
 fn lead_pane() -> Option<String> {
     herdr::agents().ok()?.into_iter().find(|agent| agent["name"] == "lead").and_then(|agent| agent["pane_id"].as_str().map(str::to_string))
+}
+
+// A project's board lists only the areas of the project's repos; the main board lists every area.
+fn of_repos(repos: Option<&[String]>, list: Vec<Area>) -> Vec<Area> {
+    let Some(repos) = repos else { return list };
+    list.into_iter().filter(|area| area.repo_name().is_some_and(|name| repos.contains(&name))).collect()
 }
 
 fn tasks_in<'a>(tasks: &'a [Item], area: &Area) -> Vec<&'a Item> {
@@ -259,7 +266,7 @@ impl Page {
     pub fn new(sources: Vec<Source>) -> Self {
         Self {
             areas: Vec::new(), synced: None, tasks: Vec::new(), loaded: false, error: None, selected: None, focus: Focus::List, action: 0,
-            mode: Mode::Normal, updates: None, hits: Vec::new(), sources, runs: Runs::default(),
+            mode: Mode::Normal, updates: None, hits: Vec::new(), sources, runs: Runs::default(), repos: None,
         }
     }
 
@@ -311,7 +318,7 @@ impl Page {
             while let Ok(update) = updates.try_recv() {
                 match update {
                     Ok(found) => {
-                        self.areas = found.list;
+                        self.areas = of_repos(self.repos.as_deref(), found.list);
                         self.synced = found.synced;
                         self.error = None;
                     }
@@ -343,6 +350,20 @@ impl Page {
 
     fn current(&self) -> Option<Area> {
         self.ordered().get(self.position()).map(|(index, _)| self.areas[*index].clone())
+    }
+
+    // On a project's board a backlog item, note or finding belongs when its area is one of the project's repos or the vault area of one.
+    pub fn holds(&self, area: &str) -> bool {
+        self.repos.as_ref().is_none_or(|repos| repos.iter().any(|repo| repo == area) || self.areas.iter().any(|kept| kept.stem == area))
+    }
+
+    #[cfg(test)]
+    pub fn take(&mut self, list: Vec<Area>) {
+        let (sender, receiver) = mpsc::channel();
+        let (wakeup, _) = mpsc::channel();
+        sender.send(Ok(Areas { list, synced: None })).unwrap();
+        self.updates = Some((receiver, wakeup));
+        self.tick(false);
     }
 
     fn area(&self, stem: &str) -> Option<Area> {
@@ -1013,6 +1034,22 @@ mod tests {
         page.mode = Mode::Input { purpose: Purpose::TaskName("a".to_string()), label: String::new(), buffer: "fix-".to_string() };
         assert!(page.paste("/var/x.png"));
         assert!(matches!(&page.mode, Mode::Input { buffer, .. } if buffer == "fix-/var/x.png"));
+    }
+
+    #[test]
+    fn a_projects_areas_page_lists_and_selects_only_the_areas_of_its_repos() {
+        let in_repo = |stem: &str, repo: &str| Area { repo: Some(PathBuf::from(format!("/src/{repo}"))), ..area(&format!("Areas/{stem}.md"), stem) };
+        let every = vec![in_repo("kebbie", "kebbie"), in_repo("homelab", "homelab-gitops"), area("Areas/notes.md", "notes"), in_repo("storefront", "shop")];
+        let mut page = Page::new(Vec::new());
+        page.repos = Some(vec!["shop".to_string()]);
+        page.take(every.clone());
+        assert_eq!(page.areas.iter().map(|kept| kept.stem.as_str()).collect::<Vec<_>>(), ["storefront"]);
+        assert_eq!(page.current().map(|current| current.stem), Some("storefront".to_string()), "the selection falls back to the project's own area");
+        assert!(page.holds("shop") && page.holds("storefront") && !page.holds("kebbie") && !page.holds("notes"));
+        let mut main = Page::new(Vec::new());
+        main.take(every);
+        assert_eq!(main.areas.len(), 4, "the main board lists every area");
+        assert!(main.holds("kebbie"));
     }
 
     #[test]
