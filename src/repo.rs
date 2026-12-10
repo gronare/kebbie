@@ -140,6 +140,9 @@ pub fn default_branch(repo: &Path) -> Result<String> {
     let refs: Vec<(&str, &str)> = listed.lines().map(|line| line.split_once('\t').unwrap_or((line, ""))).collect();
     let head = refs.iter().find(|(name, target)| *name == "refs/remotes/origin/HEAD" && !target.is_empty()).map(|(_, target)| target.to_string());
     let listed_ref = |candidate: &str| refs.iter().any(|(name, _)| name.strip_prefix("refs/remotes/") == Some(candidate));
+    if refs.is_empty() && git(repo, &["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/origin"]).unwrap_or_default().is_empty() {
+        return Err(format!("{} has no first commit on origin yet: push one to its default branch", repo.display()));
+    }
     head.or_else(|| ["origin/main", "origin/master"].into_iter().find(|candidate| listed_ref(candidate)).map(str::to_string))
         .ok_or_else(|| format!("Cannot tell {}'s default branch; run: git remote set-head origin -a", repo.display()))
 }
@@ -428,7 +431,7 @@ pub fn checkout_named(name: &str) -> Option<PathBuf> {
 }
 
 // A repo is named by its folder, so the clone lands next to your other checkouts and never outside them.
-fn folder_name(name: &str) -> Result<&str> {
+pub fn folder_name(name: &str) -> Result<&str> {
     let plain = !name.is_empty() && !name.starts_with(['.', '-']) && !name.contains(['/', '\\']) && !name.chars().any(char::is_control);
     if plain { Ok(name) } else { Err(format!("--repo \"{name}\" is not a repo's folder name: name the checkout's folder, as in --repo api")) }
 }
@@ -743,7 +746,7 @@ mod tests {
         assert!(main_checkout(&dir).is_err(), "outside a repo there is no main checkout");
         assert!(branch_exists(&main, "billing") && !branch_exists(&main, "search"));
         assert_eq!(ahead_behind(&on_branch, "main").unwrap(), (0, 0));
-        assert!(default_branch(&main).is_err(), "no origin, no default branch, and the error says how to set one");
+        assert!(default_branch(&main).unwrap_err().contains("has no first commit on origin yet"), "a repo with nothing on origin is told to push its first commit");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

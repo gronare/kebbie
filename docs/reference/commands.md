@@ -241,7 +241,7 @@ A task started with `kebbie start --project <name>` answers to its project's lea
 
 The project lead asks the user with `kebbie ask` from its own address, the spec as a plan to approve (`kebbie ask --plan vault:Projects/<project>.md`); the answer reaches it as a message. Each open question the plan leaves to you comes first, one at a time, as `kebbie ask --open-question <number> …`: kebbie refuses the spec while one of them waits for your answer, and lists them with their numbers, so the lead cannot settle one itself or list its own proposal as a decision taken. Only your answer to that question counts, on the board or the phone, even after the question closed. The project's board shows only the questions of its lead and its tasks; the main board shows every question.
 
-A project's name is lower-case letters, digits and `-`. Each repo must have a first commit on its default branch on origin, since the project's tasks start from it; a repo kebbie has no checkout of is cloned as `kebbie start --repo` does. A task can neither start nor close a project: you do, or the lead on your word.
+A project's name is lower-case letters, digits and `-`. A project's tasks start from each repo's default branch on origin; a repo kebbie has no checkout of is cloned as `kebbie start --repo` does. A repo that is not there yet, or has no first commit on origin, still starts the project: `kebbie project start` and `kebbie project <name>` list it under `to create`, and no task starts there until its first commit is on origin, so creating it can be the project's first step. A task can neither start nor close a project: you do, or the lead on your word.
 
 ### `kebbie recipe [task] ["<recipe>: <why>"]`
 

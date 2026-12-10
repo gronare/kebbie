@@ -166,7 +166,7 @@ pub struct Start<'a> {
 
 const START_USAGE: &str = "kebbie project start <name> \"<goal>\" --repo <repo> …, or kebbie project start <name> --from vault:<note> --repo <repo> … to start from a plan you wrote";
 
-// A project starts from a goal or from a plan in the vault; each repo must be one kebbie can start a task in, since the project's work is tasks there.
+// A project starts from a goal or from a plan in the vault; a repo not there yet, or with no first commit on origin, is kept to create, as building it can be the project's first step.
 pub fn start(state: &Path, wanted: &Start, now: u64, repo_ready: &dyn Fn(&str) -> Result<String>, read_note: &dyn Fn(&str) -> Option<String>) -> Result<Project> {
     check_name(wanted.name)?;
     if load(state, wanted.name).is_some() {
@@ -183,7 +183,7 @@ pub fn start(state: &Path, wanted: &Start, now: u64, repo_ready: &dyn Fn(&str) -
     if wanted.repos.is_empty() {
         return Err(format!("Name the project's repos with --repo: {START_USAGE}"));
     }
-    let repos = wanted.repos.iter().map(|repo| repo_ready(repo)).collect::<Result<Vec<_>>>()?;
+    let repos = wanted.repos.iter().map(|repo| crate::repo::folder_name(repo).map(|_| repo_ready(repo).unwrap_or_else(|_| repo.to_string()))).collect::<Result<Vec<_>>>()?;
     let questions = from.map(|from| crate::project_questions::kept_at_start(from, read_note)).transpose()?;
     let project = Project { name: wanted.name.to_string(), goal: goal.unwrap_or_default().to_string(), from: from.map(str::to_string), repos, started: now, questions };
     save(state, &project)?;
@@ -212,7 +212,16 @@ pub fn listed(state: &Path) -> String {
     format!("Open projects:\n{}", projects.iter().map(line).collect::<Vec<_>>().join("\n"))
 }
 
-pub fn shown(state: &Path, name: &str) -> Result<String> {
+// Each repo no task can start in yet, with what it lacks, read anew each time so a repo created since shows as ready.
+pub fn to_create(project: &Project, repo_ready: &dyn Fn(&str) -> Result<String>) -> Vec<String> {
+    project.repos.iter().filter_map(|repo| repo_ready(repo).err()).collect()
+}
+
+fn to_create_said(missing: &[String]) -> String {
+    format!("{}; no task starts in a repo until its first commit is on origin", missing.join(" · "))
+}
+
+pub fn shown(state: &Path, name: &str, repo_ready: &dyn Fn(&str) -> Result<String>) -> Result<String> {
     let project = load(state, name).ok_or_else(|| format!("No open project {name}; kebbie project lists them"))?;
     let mut lines = vec![format!("Project {}", project.name)];
     if !project.goal.is_empty() {
@@ -222,6 +231,10 @@ pub fn shown(state: &Path, name: &str) -> Result<String> {
         lines.push(format!("  from   {from}"));
     }
     lines.push(format!("  repos  {}", project.repos.join(" · ")));
+    let missing = to_create(&project, repo_ready);
+    if !missing.is_empty() {
+        lines.push(format!("  to create  {}", to_create_said(&missing)));
+    }
     lines.push(format!("  lead   {}", project.lead_address()));
     if let Some(questions) = &project.questions {
         lines.push(format!("  open questions for you  {}", open_questions(questions)));
@@ -229,7 +242,7 @@ pub fn shown(state: &Path, name: &str) -> Result<String> {
     Ok(lines.join("\n"))
 }
 
-pub fn started_said(project: &Project) -> String {
+pub fn started_said(project: &Project, repo_ready: &dyn Fn(&str) -> Result<String>) -> String {
     let mut said = crate::notice::Notice::new(crate::notice::Tone::Done, format!("Project {} started", project.name));
     if !project.goal.is_empty() {
         said = said.detail("goal", &project.goal);
@@ -240,7 +253,12 @@ pub fn started_said(project: &Project) -> String {
     if let Some(questions) = &project.questions {
         said = said.detail("open questions for you", open_questions(questions));
     }
-    said.detail("repos", project.repos.join(" · ")).detail("lead", project.lead_address()).to_string()
+    said = said.detail("repos", project.repos.join(" · "));
+    let missing = to_create(project, repo_ready);
+    if !missing.is_empty() {
+        said = said.detail("to create", to_create_said(&missing));
+    }
+    said.detail("lead", project.lead_address()).to_string()
 }
 
 fn open_questions(questions: &[String]) -> String {
@@ -255,8 +273,8 @@ fn opened(state: &Path, project: &Project) -> String {
 }
 
 fn repo_ready(name: &str) -> Result<String> {
-    let repo = crate::repo::locate(name)?;
-    crate::repo::default_branch(&repo).map_err(|error| format!("{name}: a project's tasks start from the default branch on origin, so push a first commit to it before the project starts ({error})"))?;
+    let repo = crate::repo::locate(name).map_err(|_| format!("{name} has no checkout yet: create it beside your other repos' remote with a first commit on its default branch, and kebbie clones it"))?;
+    crate::repo::default_branch(&repo).map_err(|error| format!("{name}: {error}"))?;
     Ok(crate::repo::name_of(&repo))
 }
 
@@ -268,15 +286,15 @@ pub fn command(words: &[String], from: Option<&str>, repos: &[&str]) -> Result<S
             may_run(&crate::permit::caller(), "kebbie project start")?;
             let goal = words[2..].join(" ");
             let project = start(&state, &Start { name, goal: Some(goal.as_str()), from, repos }, crate::messages::now(), &repo_ready, &crate::questions::vault_text)?;
-            Ok(format!("{}\n{}", started_said(&project), opened(&state, &project)))
+            Ok(format!("{}\n{}", started_said(&project, &repo_ready), opened(&state, &project)))
         }
         (Some("open"), Some(name)) => load(&state, name).ok_or_else(|| format!("No open project {name}; kebbie project lists them")).map(|project| opened(&state, &project)),
         (Some("close"), Some(name)) => may_run(&crate::permit::caller(), "kebbie project close").and_then(|_| close(&state, name)).map(|project| {
             let shut = crate::project_lead::shut(&project.lead_address()).err().map(|error| format!(" Its Space stays open: {error}")).unwrap_or_default();
             format!("Closed the project {}.{shut}", project.name)
         }),
-        (Some("show"), Some(name)) => shown(&state, name),
-        (Some(name), None) if !["start", "open", "close", "show"].contains(&name) => shown(&state, name),
+        (Some("show"), Some(name)) => shown(&state, name, &repo_ready),
+        (Some(name), None) if !["start", "open", "close", "show"].contains(&name) => shown(&state, name, &repo_ready),
         _ => Err(format!("{START_USAGE}; kebbie project lists the open projects, kebbie project show <name> shows one, kebbie project open <name> opens its lead's Space again, kebbie project close <name> closes it")),
     }
 }
@@ -286,7 +304,19 @@ mod tests {
     use super::*;
 
     fn ready(name: &str) -> Result<String> {
-        if name == "empty" { Err("empty: no default branch on origin".to_string()) } else { Ok(name.to_string()) }
+        if name == "empty" { Err("empty has no first commit on origin yet".to_string()) } else { Ok(name.to_string()) }
+    }
+
+    #[test]
+    fn a_project_starts_before_its_new_repo_has_a_first_commit_and_shows_it_to_create() {
+        let state = crate::sh::test_dir("projects-new-repo");
+        let shop = start_in(&state, "shop", None, Some("vault:Projects/shop-plan.md"), &["api", "empty"]).unwrap();
+        assert_eq!(shop.repos, ["api", "empty"], "a repo with no first commit yet is the project's to create");
+        let to_create = "to create  empty has no first commit on origin yet; no task starts in a repo until its first commit is on origin";
+        assert!(shown(&state, "shop", &ready).unwrap().contains(to_create) && started_said(&shop, &ready).contains("empty has no first commit on origin yet"));
+        assert!(!shown(&state, "shop", &|name| Ok(name.to_string())).unwrap().contains("to create"), "once it has its first commit the repo reads as ready");
+        let real = include_str!("projects.rs");
+        assert!(!real[..real.find("#[cfg(test)]").unwrap()].contains("repo_ready(repo)).collect::<Result"), "no repo's readiness refuses a start");
     }
 
     fn start_in(state: &Path, name: &str, goal: Option<&str>, from: Option<&str>, repos: &[&str]) -> Result<Project> {
@@ -302,7 +332,7 @@ mod tests {
         assert_eq!(billing.from.as_deref(), Some("vault:Projects/billing-plan.md"));
         let open = listed(&state);
         assert!(open.find("billing").unwrap() < open.find("shop").unwrap() && open.contains("A shop that sells") && open.contains("vault:Projects/billing-plan.md"), "{open}");
-        assert!(shown(&state, "shop").unwrap().contains("lead   shop.lead"));
+        assert!(shown(&state, "shop", &ready).unwrap().contains("lead   shop.lead"));
         assert_eq!(close(&state, "shop").unwrap().name, "shop");
         assert!(!listed(&state).contains("shop") && load(&state, "shop").is_none());
         assert!(close(&state, "shop").unwrap_err().contains("No open project shop"));
@@ -315,9 +345,9 @@ mod tests {
         let shop = start(&state, &Start { name: "shop", goal: None, from: Some("vault:Projects/shop-plan.md"), repos: &["web"] }, 7, &ready, &|key| (key == "Projects/shop-plan.md").then(|| plan.to_string())).unwrap();
         assert_eq!(load(&state, "shop").unwrap().questions, Some(vec!["Ship abroad?".to_string()]));
         assert_eq!(shop.questions, Some(vec!["Ship abroad?".to_string()]));
-        assert!(shown(&state, "shop").unwrap().contains("open questions for you  1. Ship abroad?") && started_said(&shop).contains("1. Ship abroad?"), "the user sees which questions the lead must ask");
+        assert!(shown(&state, "shop", &ready).unwrap().contains("open questions for you  1. Ship abroad?") && started_said(&shop, &ready).contains("1. Ship abroad?"), "the user sees which questions the lead must ask");
         let none = start(&state, &Start { name: "plain", goal: None, from: Some("vault:Projects/plain.md"), repos: &["web"] }, 7, &ready, &|_| Some("## Goal\nA shop.\n".to_string())).unwrap();
-        assert!(started_said(&none).contains("none: the plan has no unticked box"), "a plan whose questions kebbie found none of says so");
+        assert!(started_said(&none, &ready).contains("none: the plan has no unticked box"), "a plan whose questions kebbie found none of says so");
         let unread = start(&state, &Start { name: "cart", goal: None, from: Some("vault:Projects/gone.md"), repos: &["web"] }, 7, &ready, &|_| None).unwrap_err();
         assert!(unread.contains("could not read vault:Projects/gone.md") && load(&state, "cart").is_none(), "{unread}");
         assert_eq!(start_in(&state, "goal", Some("A goal"), None, &["web"]).unwrap().questions, None);
@@ -399,7 +429,7 @@ mod tests {
         assert!(start_in(&state, "shop", None, None, &["api"]).unwrap_err().contains("needs its goal or the plan"));
         assert!(start_in(&state, "shop", None, Some("Projects/plan.md"), &["api"]).unwrap_err().contains("--from names a note in the vault"));
         assert!(start_in(&state, "shop", Some("goal"), None, &[]).unwrap_err().contains("--repo"));
-        assert!(start_in(&state, "shop", Some("goal"), None, &["api", "empty"]).unwrap_err().contains("no default branch"));
+        assert!(start_in(&state, "shop", Some("goal"), None, &["api", "../api"]).unwrap_err().contains("not a repo's folder name"));
         assert!(load(&state, "shop").is_none(), "a refused start leaves no project behind");
         start_in(&state, "shop", Some("goal"), None, &["api"]).unwrap();
         assert!(start_in(&state, "shop", Some("again"), None, &["api"]).unwrap_err().contains("open already"));
