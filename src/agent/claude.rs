@@ -953,7 +953,7 @@ mod tests {
     }
 
     // Commands the skills address to the lead, the user or the reviewer, those that run inside the sandbox (done, docs, help), and run and job run, whose place in a sandboxed task is undecided (Projects/kebbie-run-on-i-sandladad-task.md in the vault).
-    const NOT_A_TASKS_SHELL: [&str; 20] = ["done", "docs", "backlog", "start", "move", "status", "obstacles", "obstacles decide", "recipe", "park", "messages", "issues", "update", "doctor", "routes", "help", "evidence", "job suggest", "job run", "run"];
+    const NOT_A_TASKS_SHELL: [&str; 19] = ["done", "docs", "backlog", "start", "move", "status", "obstacles", "obstacles decide", "recipe", "park", "messages", "issues", "update", "doctor", "routes", "help", "job suggest", "job run", "run"];
 
     // A machine with task.sandbox off runs every kebbie command fine, so a command missing from TASK_COMMANDS shows only here or on another install.
     #[test]
@@ -969,7 +969,7 @@ mod tests {
         for (file, command) in &told {
             assert!(leaves(command) || user_only(command) || NOT_A_TASKS_SHELL.contains(&command.as_str()), "{file} tells an agent to run kebbie {command}: add it to TASK_COMMANDS if a task runs it, since inside the sandbox it cannot read kebbie's config or state, or to NOT_A_TASKS_SHELL if only the lead, the user or the reviewer does");
         }
-        for command in ["report", "ask", "obstacle", "found", "tell", "peers", "routine ok", "link", "backlog add", "backlog --search", "backlog template", "backlog filed", "areas"] {
+        for command in ["report", "ask", "obstacle", "found", "tell", "peers", "evidence", "routine ok", "link", "backlog add", "backlog --search", "backlog template", "backlog filed", "areas"] {
             assert!(told.iter().any(|(_, seen)| seen == command), "{command} is no longer in the task's instructions; drop it from TASK_COMMANDS");
         }
         for command in NOT_A_TASKS_SHELL {

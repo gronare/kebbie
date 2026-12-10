@@ -514,6 +514,8 @@ The reviewer is the review profile `review.profile` names, the built-in `reviewe
 
 The test runs kebbie recorded for the task, newest first: each one's result, the command, when it ran, how long it took, its exit code, and the commit it ran on. `--json` gives each run's fields with `shown` and `current`.
 
+A task's own `kebbie evidence` runs outside its sandbox, as its other task commands do. Run inside it (with `cd`, a pipe, a redirect or `$(…)`), or with a record of runs it cannot read, it fails and says so, rather than answering that no run is recorded.
+
 | Mark | Means |
 | --- | --- |
 | `✓` | It passed on the code the branch holds now. |

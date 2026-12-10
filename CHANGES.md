@@ -12,6 +12,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### Fixed
 
 - A task that steps its branch back with git reset --keep to test an earlier commit, and returns to the top, keeps each later commit under its own subtask, instead of the board piling them onto the first open one.
+- kebbie evidence in a sandboxed task lists the task's recorded test runs, where it answered "No test run recorded"; when it cannot read kebbie's record, it says so and fails.
 - A project started from a plan puts each open question the plan leaves to you, its unticked boxes, to you before its spec: kebbie refuses the project lead's spec until you answered every one, so the lead no longer settles them itself or lists its own proposal as a decision taken.
 - A closed task's Space that stayed open, because closing it failed or the close was cut off, now closes: the keeper closes it within a minute, closing the task again closes it, and a new task takes that free worktree instead of making another.
 - A fix task the fault watcher queues has no daily limit, so it starts once nothing ahead of it is in the way, never days later.

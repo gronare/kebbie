@@ -729,6 +729,18 @@ fn never_ran(run: &Run) -> bool {
     run.why == QUEUED || run.why == LOW_DISK
 }
 
+// A record kebbie cannot read, or one a sandbox hides, is refused rather than answered as no run.
+fn record_readable(state: &Path, address: &str, confined: bool) -> Result<()> {
+    if confined {
+        return Err(format!("kebbie cannot read the test runs it recorded for {address}: this shell runs in the task's sandbox, which hides kebbie's state in {}", state.display()));
+    }
+    let path = file(state, address);
+    match fs::File::open(&path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(format!("kebbie cannot read the test runs it recorded for {address} in {}: {error}", path.display())),
+        _ => Ok(()),
+    }
+}
+
 fn all_runs_in(state: &Path, address: &str) -> Vec<Run> {
     fs::read_to_string(file(state, address)).unwrap_or_default().lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok()).filter_map(|value| Run::from_json(&value)).filter(|run| !never_ran(run)).collect()
@@ -1365,8 +1377,10 @@ fn duration(ms: u64) -> String {
 
 pub fn print(cwd: &Path, name: Option<&str>, as_json: bool) -> Result<String> {
     let task = task_at(cwd, name)?;
-    settle(&state_dir()?, &task.address, &listed_in(&task.path), crate::messages::now());
-    let runs = runs_in(&state_dir()?, &task.address);
+    let state = state_dir()?;
+    record_readable(&state, &task.address, crate::sandbox::confined())?;
+    settle(&state, &task.address, &listed_in(&task.path), crate::messages::now());
+    let runs = runs_in(&state, &task.address);
     if as_json {
         let items: Vec<Value> = runs.iter().rev().map(|run| {
             let mut value = run.to_json();
@@ -1908,6 +1922,22 @@ mod tests {
         fs::write(&ran_first, format!("test result: ok. 3 passed; 0 failed\n{line}\n")).unwrap();
         assert_eq!(settled(&Run { command: "cargo test 2>&1 | tail -3; cargo clippy".to_string(), says: Some(Exit::Silent(OTHER)), ..background.clone() }, &End { ended: true, exit: Some(75), output: Some(ran_first) }, &list).result, Outcome::Passed, "in the background too a result line that counts tests outranks a queue line");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_record_kebbie_cannot_read_is_refused_never_shown_as_no_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let state = crate::sh::test_dir("evidence-unread");
+        assert!(record_readable(&state, "billing@app", false).is_ok(), "no record yet is no run");
+        assert!(record_readable(&state, "billing@app", true).unwrap_err().contains("sandbox"), "a sandbox hides the record, so its absence says nothing");
+        save(&state, "billing@app", &Run { command: "cargo test".to_string(), result: Outcome::Passed, ..Run::default() }).unwrap();
+        assert!(record_readable(&state, "billing@app", false).is_ok());
+        fs::set_permissions(file(&state, "billing@app"), fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::File::open(file(&state, "billing@app")).is_err() {
+            assert!(record_readable(&state, "billing@app", false).unwrap_err().contains("cannot read the test runs"), "a refused read is no empty record");
+        }
+        fs::set_permissions(file(&state, "billing@app"), fs::Permissions::from_mode(0o600)).unwrap();
+        fs::remove_dir_all(state).unwrap();
     }
 
     #[test]
