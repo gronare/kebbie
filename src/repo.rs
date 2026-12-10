@@ -470,6 +470,25 @@ mod tests {
     }
 
     #[test]
+    fn kebbies_reads_of_a_worktree_never_write_its_index_so_a_rebase_there_never_meets_its_lock() {
+        let dir = crate::sh::test_dir("reads-take-no-lock");
+        assert!(std::process::Command::new("git").args(["init", "-q", "-b", "main"]).current_dir(&dir).status().unwrap().success());
+        std::fs::write(dir.join("a"), "a").unwrap();
+        git(&dir, &["add", "a"]).unwrap();
+        git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "a"]).unwrap();
+        let base = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        std::fs::File::options().write(true).open(dir.join("a")).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+        let index = || std::fs::read(dir.join(".git/index")).unwrap();
+        let before = index();
+        assert_eq!(changed_count(&dir).unwrap(), 0);
+        assert!(uncommitted(&dir).unwrap().is_empty());
+        assert_eq!(git(&dir, &["diff", "--name-only", &base]).unwrap(), "", "the review split and the overlap check diff so");
+        assert_eq!(crate::sh::run_untrimmed("git", &["status", "--porcelain", "-z"], Some(&dir)).unwrap(), "", "the board's detail reads status so");
+        assert!(before == index(), "a read refreshed the index, which takes index.lock and stops a rebase running in the worktree");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn the_main_checkout_is_found_without_git_where_git_finds_it() {
         let dir = crate::sh::test_dir("main-of");
         let (main, worktree, plain) = (dir.join("app"), dir.join("wt1.app"), dir.join("plain"));

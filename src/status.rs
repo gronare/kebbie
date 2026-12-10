@@ -2773,6 +2773,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_refresh_leaves_a_tasks_index_as_it_was_so_a_rebase_there_never_meets_index_lock() {
+        use crate::tasks::test_support::*;
+        let (dir, origin, slot, _) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        std::fs::write(slot.path.join("draft"), "draft").unwrap();
+        std::fs::File::options().write(true).open(slot.path.join("d")).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+        let index = crate::repo::git_dir_of(&slot.path).unwrap().join("index");
+        let before = std::fs::read(&index).unwrap();
+        let (_, items, _) = refreshed(&dir, &state);
+        assert_eq!(items.iter().find(|item| item.name == "billing").and_then(|item| item.git.as_ref()).map(|git| git.changed), Some(1), "the untouched d is not counted, the draft is");
+        assert!(before == std::fs::read(&index).unwrap(), "a refresh wrote the index, taking index.lock from whatever git runs in the worktree");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
     fn a_refresh_reads_commits_again_only_once_head_or_the_default_branch_moves_and_the_working_tree_every_time() {
         use crate::tasks::test_support::*;
         let (dir, origin, slot, upstream) = task_with_a_commit("billing");
