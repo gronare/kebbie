@@ -1,11 +1,20 @@
+use std::path::{Path, PathBuf};
+
 use crate::hooks::{Answer, Payload};
 
-const REASON: &str = "A task never pushes: kebbie refuses git push in a task's shell in every form. The user pushes from the board, or the lead with kebbie push for a task the user gave push permission; report ready when the work is done.";
+const REASON: &str = "A task never pushes: kebbie refuses git push in a task's shell in every form but one, a plain git push whose every destination is a repository in the task's own temp folder, such as a probe's bare origin. The user pushes from the board, or the lead with kebbie push for a task the user gave push permission; report ready when the work is done.";
 const COMPUTED_REMOVAL: &str = "kebbie refuses rm, rmdir and unlink on a path the shell computes ($VAR, $(…) or backticks): Claude Code would stop on a permission prompt only the user can answer. Leave a probe's folder in the task's temp folder, which kebbie clears when the task ends, or remove it by the literal path the probe printed.";
 const REMOVERS: [&str; 3] = ["rm", "rmdir", "unlink"];
 const SHELLS: [&str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "fish"];
 const WRAPPERS: [&str; 13] = ["env", "command", "exec", "nohup", "time", "nice", "sudo", "doas", "xargs", "timeout", "stdbuf", "caffeinate", "builtin"];
 const PUSHING: [&str; 4] = ["push", "send-pack", "http-push", "receive-pack"];
+// The options of git push that neither run a program nor name another destination.
+const PLAIN_PUSH: [&str; 27] = [
+    "-u", "--set-upstream", "-f", "--force", "--force-with-lease", "--force-if-includes", "--tags", "--follow-tags", "--all", "--branches", "--mirror", "-d", "--delete", "--prune",
+    "-n", "--dry-run", "-q", "--quiet", "-v", "--verbose", "--porcelain", "--no-verify", "--verify", "--atomic", "--progress", "--no-progress", "--no-thin",
+];
+// Commands that change what a later git on the same line reads: its directory, its environment or its aliases.
+const SHIFTING: [&str; 10] = ["cd", "pushd", "popd", "export", "unset", "set", "source", ".", "alias", "declare"];
 // git's global options that take the next word as their value when written without `=`.
 const GIT_VALUED: [&str; 8] = ["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"];
 
@@ -186,9 +195,93 @@ fn pushes_program(words: &[String]) -> bool {
     name == "git" && pushes_git(words) || PUSHING.iter().any(|command| name == format!("git-{command}"))
 }
 
-// Whether a shell command line runs git push, in the forms a shell reaches it by: behind env, command or a shell's -c, after git's own options, or through an alias set on the command line.
-pub fn pushes(line: &str) -> bool {
-    simple_commands(line).iter().any(|command| pushes_program(&command.words))
+// Whether a shell command line runs git push, in the forms a shell reaches it by (behind env, command or a shell's -c, after git's own options, through an alias set on the command line), to anywhere but a repository inside own, the task's temp folder; a push the guard cannot fully read counts as leaving it.
+pub fn pushes_out(line: &str, cwd: Option<&Path>, own: Option<&Path>) -> bool {
+    let commands = simple_commands(line);
+    let pushing: Vec<&Simple> = commands.iter().filter(|command| pushes_program(&command.words)).collect();
+    if pushing.is_empty() {
+        return false;
+    }
+    let (Some(cwd), Some(own)) = (cwd, own.and_then(|own| own.canonicalize().ok())) else { return true };
+    let shifts = commands.iter().any(|command| command.words.is_empty() || command.words.first().is_some_and(|first| SHIFTING.contains(&base(first))));
+    shifts || !pushing.iter().all(|command| stays_in(command, cwd, &own))
+}
+
+// Whether one push is a plain git push, from a directory the line names literally, whose every destination resolves inside own.
+fn stays_in(command: &Simple, cwd: &Path, own: &Path) -> bool {
+    let words = &command.words;
+    if !command.before.is_empty() || base(&words[0]) != "git" || words.iter().any(|word| word.contains(['$', '`'])) {
+        return false;
+    }
+    let mut dir = cwd.to_path_buf();
+    let mut rest = &words[1..];
+    while rest.first().is_some_and(|word| word == "-C") {
+        let Some(next) = rest.get(1) else { return false };
+        dir = dir.join(next);
+        rest = &rest[2..];
+    }
+    if rest.first().map(String::as_str) != Some("push") {
+        return false;
+    }
+    let mut positional = Vec::new();
+    let mut options_end = false;
+    for word in &rest[1..] {
+        if options_end || !word.starts_with('-') {
+            positional.push(word.as_str());
+        } else if word == "--" {
+            options_end = true;
+        } else if !PLAIN_PUSH.contains(&word.split_once('=').map_or(word.as_str(), |(option, _)| option)) {
+            return false;
+        }
+    }
+    let Some(repository) = positional.first().map(|word| word.to_string()).or_else(|| implicit_remote(&dir)) else { return false };
+    let destinations = destinations(&dir, &repository);
+    !destinations.is_empty() && destinations.iter().all(|url| local_path(url, &dir).is_some_and(|path| path.starts_with(own)))
+}
+
+// The remote a bare git push goes to, by the config git reads for it.
+fn implicit_remote(dir: &Path) -> Option<String> {
+    let branch = crate::repo::git(dir, &["symbolic-ref", "--short", "-q", "HEAD"]).ok()?;
+    let config = |key: String| crate::repo::git(dir, &["config", "--get", &key]).ok().filter(|value| !value.is_empty());
+    config(format!("branch.{branch}.pushRemote")).or_else(|| config("remote.pushDefault".to_string())).or_else(|| config(format!("branch.{branch}.remote"))).or_else(|| Some("origin".to_string()))
+}
+
+// Every URL git push sends to for a repository argument: a remote's push URLs, or the argument itself rewritten as git rewrites it.
+fn destinations(dir: &Path, repository: &str) -> Vec<String> {
+    if let Ok(urls) = crate::repo::git(dir, &["remote", "get-url", "--push", "--all", repository]) {
+        return urls.lines().map(str::to_string).filter(|url| !url.is_empty()).collect();
+    }
+    if crate::repo::git(dir, &["rev-parse", "--git-dir"]).is_err() {
+        return Vec::new();
+    }
+    let rules = crate::repo::git(dir, &["config", "-z", "--get-regexp", r"^url\."]).unwrap_or_default();
+    vec![rewritten(repository, &rules)]
+}
+
+// A URL after git's url.<base>.pushInsteadOf, else url.<base>.insteadOf: the longest matching prefix wins; rules is git config -z --get-regexp output.
+fn rewritten(url: &str, rules: &str) -> String {
+    let parsed: Vec<(&str, &str, &str)> = rules.split('\0').filter_map(|entry| {
+        let (key, prefix) = entry.split_once('\n')?;
+        let (base, kind) = key.strip_prefix("url.")?.rsplit_once('.')?;
+        Some((base, kind, prefix))
+    }).collect();
+    let longest = |kind: &str| parsed.iter().filter(|(_, found, prefix)| found.eq_ignore_ascii_case(kind) && url.starts_with(prefix)).max_by_key(|(_, _, prefix)| prefix.len()).map(|(base, _, prefix)| format!("{base}{}", &url[prefix.len()..]));
+    longest("pushinsteadof").or_else(|| longest("insteadof")).unwrap_or_else(|| url.to_string())
+}
+
+// The real path of a URL git reaches on this machine's file system, or None for one it reaches over a network.
+fn local_path(url: &str, dir: &Path) -> Option<PathBuf> {
+    let path = url.strip_prefix("file://").unwrap_or(url);
+    if path.contains("://") || path.split('/').next().is_some_and(|first| first.contains(':')) {
+        return None;
+    }
+    dir.join(path).canonicalize().ok()
+}
+
+// The task's temp folder, kebbie's per-task folder the shell's TMPDIR names, or None outside a task.
+fn own_tmp() -> Option<PathBuf> {
+    let tmp = PathBuf::from(std::env::var_os("TMPDIR")?).canonicalize().ok()?;
+    (tmp.parent() == Some(crate::tasks::task_tmp_root().as_path())).then_some(tmp)
 }
 
 // Whether a shell command line removes a path the shell expands first, which Claude Code cannot check and so puts to the user.
@@ -205,7 +298,7 @@ pub(crate) fn answer(payload: &Payload, cluster: crate::kube_guard::Cluster) -> 
     let shell = payload.tool_name().is_none_or(|tool| tool == "Bash" || tool == "exec_command" || tool == "shell");
     let Some(command) = payload.command().filter(|_| shell) else { return Answer::Silent };
     let within = crate::kube_guard::within(payload.cwd());
-    let refusal = if pushes(command) {
+    let refusal = if pushes_out(command, payload.cwd(), own_tmp().as_deref()) {
         Some(REASON.to_string())
     } else if removes_computed(command) {
         Some(COMPUTED_REMOVAL.to_string())
@@ -232,7 +325,7 @@ mod tests {
             "git --config-env=alias.x=VAR x", "git subtree push --prefix=lib origin main", "xargs git push < remotes", "git pu\\sh", "g''it push", "git \"push\"",
             "cd /src/app\ngit push", "true | sh -c 'git push'",
         ] {
-            assert!(pushes(line), "{line:?} gets through");
+            assert!(pushes_out(line, None, None), "{line:?} gets through");
             let decision: Value = serde_json::from_str(&hook(&json!({ "tool_name": "Bash", "tool_input": { "command": line } }).to_string(), crate::kube_guard::Cluster::None)).unwrap();
             assert_eq!(decision["hookSpecificOutput"]["permissionDecision"], "deny", "{line:?}");
         }
@@ -242,7 +335,8 @@ mod tests {
     fn the_roles_claim_only_what_the_task_settings_enforce() {
         let task = include_str!("../roles/task.md");
         let lead = include_str!("../roles/lead.md");
-        assert!(task.contains("Your shell has no GitHub token or git credential login, and kebbie refuses `git push` from it in every form") && lead.contains("A task's own shell has no GitHub token or git credential login and kebbie refuses `git push` from it in every form"));
+        assert!(task.contains("Your shell has no GitHub token or git credential login, and kebbie refuses `git push` from it in every form but a plain push to a repository in your temp folder") && lead.contains("A task's own shell has no GitHub token or git credential login and kebbie refuses `git push` from it in every form but a plain push to a repository in its own temp folder"));
+        assert!(task.contains("its origin takes a plain `git push` from the probe"), "the probes section says how a probe fills its origin");
         assert!(task.contains("an ops task keeps the user's ssh agent for its ssh to other machines") && lead.contains("an ops task keeping the user's ssh agent for its ssh to other machines"));
         let settings: Value = serde_json::from_str(&crate::agent::claude::settings("/k", "billing@app", None, None)).unwrap();
         assert!(settings["hooks"]["PreToolUse"].as_array().unwrap().iter().any(|entry| entry["matcher"] == "Bash" && entry["hooks"][0]["command"] == "'/k' hook push-guard"), "the guard the roles name runs on every shell command");
@@ -251,6 +345,48 @@ mod tests {
         }
         let ops: Value = serde_json::from_str(&crate::agent::Agent::Claude.task_settings("/k", "billing@app", None, &crate::profiles::built_in(crate::profiles::OPS).unwrap(), false)).unwrap();
         assert!(ops["env"].get(crate::push_block::SSH_AGENT).is_none() && ops["env"]["GH_TOKEN"] == "" && ops["hooks"]["PreToolUse"][0]["hooks"][0]["command"] == "'/k' hook push-guard --own-cluster", "an unsandboxed ops task keeps the ssh agent, drops the token and meets the guard: {ops}");
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git").args(args).current_dir(dir).stderr(std::process::Stdio::null()).status().unwrap();
+        assert!(status.success(), "git {args:?} in {}", dir.display());
+    }
+
+    #[test]
+    fn a_push_reaches_only_a_repository_in_the_tasks_own_temp_folder() {
+        let scratch = std::env::temp_dir().join(format!("kebbie-push-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let (own, outside) = (scratch.join("own"), scratch.join("outside.git"));
+        std::fs::create_dir_all(&own).unwrap();
+        git_in(&scratch, &["init", "-q", "--bare", "outside.git"]);
+        git_in(&own, &["init", "-q", "--bare", "o.git"]);
+        git_in(&own, &["clone", "-q", "o.git", "c"]);
+        git_in(&own, &["clone", "-q", "o.git", "rewritten"]);
+        let clone = own.join("c");
+        git_in(&clone, &["remote", "add", "out", outside.to_str().unwrap()]);
+        git_in(&own.join("rewritten"), &["config", &format!("url.{}.pushInsteadOf", outside.display()), own.join("o.git").to_str().unwrap()]);
+        std::os::unix::fs::symlink(&outside, own.join("link.git")).unwrap();
+        let o = own.join("o.git");
+        for line in [
+            "git push origin main".to_string(), "git push -u origin HEAD:main".to_string(), "git push".to_string(), "git push --force-with-lease=main origin main".to_string(),
+            format!("git -C {} push origin main", clone.display()), "git push ../o.git main".to_string(), format!("git push file://{} main", o.display()),
+            "git status && git push origin main".to_string(), "git commit -m x; git push origin --tags".to_string(), "git push -- origin main".to_string(),
+        ] {
+            assert!(!pushes_out(&line, Some(&clone), Some(&own)), "{line:?} to the probe's own origin is refused");
+        }
+        assert!(!pushes_out(&format!("git -C {} push origin main", clone.display()), Some(Path::new("/")), Some(&own)), "-C names the clone from anywhere");
+        for line in [
+            "git push out main", "git push ../link.git main", "git push origin main; git push out main", "git push git@github.com:a/b.git main", "git push https://github.com/a/b main",
+            "git push origin main && git -C ../rewritten push", "cd /src/app && git push origin main", "pushd /src/app; git push origin", "export GIT_DIR=/src/app/.git; git push origin",
+            "GIT_DIR=/src/app/.git git push origin", "env git push origin", "git -c remote.origin.pushurl=/src/app push origin", "git push --receive-pack=evil origin main", "git push --exec=evil origin",
+            "git push --repo=out", "git push $REMOTE main", "git push \"$(cat r)\" main", "git send-pack ../o.git main", "git-push origin", "git -c alias.up=push up origin", "git push nosuch main",
+        ] {
+            assert!(pushes_out(line, Some(&clone), Some(&own)), "{line:?} gets through");
+        }
+        assert!(pushes_out("git push", Some(&own.join("rewritten")), Some(&own)), "a pushInsteadOf that sends origin outside is followed");
+        assert!(pushes_out("git push origin main", Some(&clone), None) && pushes_out("git push origin main", None, Some(&own)), "outside a task, or with no directory, every push is refused");
+        assert!(pushes_out("git push origin main", Some(&clone), Some(&own.join("c").join("sub"))), "a temp folder that does not exist holds nothing");
+        std::fs::remove_dir_all(&scratch).unwrap();
     }
 
     #[test]
@@ -276,7 +412,7 @@ mod tests {
             "echo git push", "grep -r 'git push' docs", "git config --get remote.origin.pushurl", "cargo test push", "git branch push-fix", "git checkout -b push", "git show HEAD:push.rs",
             "kebbie report --state ready --next 'review, then push' 'Done'", "git worktree list", "rg \"git push\" src", "git -C /src/app log", "npm run push-docs", "git remote -v",
         ] {
-            assert!(!pushes(line), "{line:?} is refused");
+            assert!(!pushes_out(line, None, None), "{line:?} is refused");
             assert_eq!(hook(&json!({ "tool_name": "Bash", "tool_input": { "command": line } }).to_string(), crate::kube_guard::Cluster::None), "", "{line:?}");
         }
         assert_eq!(hook(&json!({ "tool_name": "Edit", "tool_input": { "file_path": "/src/a.rs", "command": "git push" } }).to_string(), crate::kube_guard::Cluster::None), "", "only shell commands");
