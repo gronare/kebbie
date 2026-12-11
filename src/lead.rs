@@ -182,23 +182,51 @@ pub fn in_claude_memory(home: &Path, file: &Path) -> bool {
     parts.next().is_some() && parts.next().is_some_and(|part| part.as_os_str() == "memory")
 }
 
-// The files a shell command writes, with $HOME read as the home folder, which the write check leaves unresolved.
-fn shell_written(command: &str, cwd: &Path) -> Vec<PathBuf> {
+// The files a shell command writes or removes, with $HOME read as the home folder, which the write check leaves unresolved.
+fn shell_changes(command: &str, cwd: &Path) -> Vec<(PathBuf, crate::shell_write::Change)> {
     let command = std::env::var("HOME").map_or_else(|_| command.to_string(), |home| command.replace("${HOME}", &home).replace("$HOME", &home));
-    crate::shell_write::written(&command, cwd)
+    crate::shell_write::changes(&command, cwd)
 }
 
 pub fn memory_hook(input: &str) -> String {
     memory_answer(crate::agent::claude::home().as_deref(), input)
 }
 
+const MEMORY_REFUSED: &str = "The lead keeps no memory of its own, so kebbie refuses a new or changed rule there: a lesson about how kebbie or a lead works belongs in kebbie, so every lead after you has it. Save it as a kebbie issue with kebbie issue add by the skill kebbie:propose-change, and a fact about the user's machines or setup goes into the vault. On the user's word you may take an old rule out: delete its file with rm, and edit its line out of MEMORY.md, leaving every other line as it stands.";
+
+// A removal and an edit that only leaves whole lines out pass, so an old rule can go on the user's word while no rule comes in.
 pub fn memory_answer(home: Option<&Path>, input: &str) -> String {
     let payload = crate::hooks::Payload::parse(input);
+    let Some(home) = home else { return String::new() };
     let file = payload.tool_input()["file_path"].as_str().or_else(|| payload.tool_input()["notebook_path"].as_str()).map(Path::new);
-    let written = payload.command().map(|command| shell_written(command, payload.cwd().unwrap_or(Path::new("/")))).unwrap_or_default();
-    let into_memory = home.is_some_and(|home| file.is_some_and(|file| in_claude_memory(home, file)) || written.iter().any(|file| in_claude_memory(home, file)));
-    let refused = into_memory.then(|| "The lead keeps no memory of its own: a lesson about how kebbie or a lead works belongs in kebbie, so every lead after you has it. Save it as a kebbie issue with kebbie issue add by the skill kebbie:propose-change, and a fact about the user's machines or setup goes into the vault.".to_string());
-    crate::hooks::Answer::deny_if(refused).render()
+    let refused = match file {
+        Some(file) if in_claude_memory(home, file) => !leaves_lines_out(file, payload.tool_name(), payload.tool_input()),
+        _ => payload.command().is_some_and(|command| shell_changes(command, payload.cwd().unwrap_or(Path::new("/"))).iter().any(|(path, change)| *change == crate::shell_write::Change::Write && in_claude_memory(home, path))),
+    };
+    crate::hooks::Answer::deny_if(refused.then(|| MEMORY_REFUSED.to_string())).render()
+}
+
+fn leaves_lines_out(file: &Path, tool: Option<&str>, input: &Value) -> bool {
+    let Ok(before) = fs::read_to_string(file) else { return false };
+    let after = match tool {
+        Some("Write") => input["content"].as_str().map(str::to_string),
+        Some("Edit") => edited(&before, input),
+        Some("MultiEdit") => input["edits"].as_array().and_then(|edits| edits.iter().try_fold(before.clone(), |text, edit| edited(&text, edit))),
+        _ => None,
+    };
+    after.is_some_and(|after| fewer_lines(&before, &after))
+}
+
+fn edited(text: &str, edit: &Value) -> Option<String> {
+    let old = edit["old_string"].as_str().filter(|old| !old.is_empty() && text.contains(old))?;
+    let new = edit["new_string"].as_str()?;
+    Some(if edit["replace_all"] == true { text.replace(old, new) } else { text.replacen(old, new, 1) })
+}
+
+// Every line after is a whole line from before, in its order, and at least one is gone.
+fn fewer_lines(before: &str, after: &str) -> bool {
+    let mut kept = before.lines();
+    after.lines().count() < before.lines().count() && after.lines().all(|line| kept.any(|old| old == line))
 }
 
 // Claude Code never remembers trust for the home directory, so the lead gets a directory of its own.
@@ -987,6 +1015,40 @@ mod tests {
     }
 
     #[test]
+    fn the_lead_can_take_an_old_rule_out_of_its_memory_but_never_put_one_in() {
+        let claude = crate::sh::test_dir("lead-memory-removal").join(".claude");
+        let folder = claude.join("projects/-lead/memory");
+        fs::create_dir_all(&folder).unwrap();
+        let index = folder.join("MEMORY.md");
+        fs::write(&index, "- [No servers](no-servers.md) — tasks never start a server\n- [Short](short.md) — short replies\n").unwrap();
+        fs::write(folder.join("no-servers.md"), "Tasks never start a server themselves.\n").unwrap();
+        let answer = |tool: &str, input: serde_json::Value| memory_answer(Some(&claude), &serde_json::json!({ "hook_event_name": "PreToolUse", "tool_name": tool, "cwd": "/tmp", "tool_input": input }).to_string());
+        let ran = |command: String| answer("Bash", serde_json::json!({ "command": command }));
+        let (rule, index_path) = (folder.join("no-servers.md").display().to_string(), index.display().to_string());
+        assert_eq!(ran(format!("rm {rule}")), "", "deleting an old rule file");
+        assert_eq!(ran(format!("rm -f {rule} && cat {index_path}")), "");
+        assert_eq!(ran(format!("unlink {rule}")), "");
+        assert_eq!(ran(format!("rm -rf {}", folder.display())), "", "clearing the whole folder");
+        assert_eq!(answer("Edit", serde_json::json!({ "file_path": index_path, "old_string": "- [No servers](no-servers.md) — tasks never start a server\n", "new_string": "" })), "", "taking a line out of the index");
+        assert_eq!(answer("MultiEdit", serde_json::json!({ "file_path": index_path, "edits": [{ "old_string": "- [Short](short.md) — short replies\n", "new_string": "" }] })), "");
+        assert_eq!(answer("Write", serde_json::json!({ "file_path": index_path, "content": "- [Short](short.md) — short replies\n" })), "", "the index written back with a line left out");
+        for command in [format!("rm {rule} && echo x > {rule}"), format!("cp notes.md {}/", folder.display()), format!("mv /tmp/a.md {rule}"), format!("sed -i '/servers/d' {index_path}")] {
+            assert!(ran(command.clone()).contains("\"deny\""), "{command}");
+        }
+        for (tool, input) in [
+            ("Edit", serde_json::json!({ "file_path": index_path, "old_string": "tasks never start a server", "new_string": "tasks always start a server" })),
+            ("Edit", serde_json::json!({ "file_path": index_path, "old_string": "\n- [Short](short.md) — short ", "new_string": "\n- [Short](short.md) — " })),
+            ("Edit", serde_json::json!({ "file_path": index_path, "old_string": "", "new_string": "- [New](new.md) — a new rule\n" })),
+            ("Write", serde_json::json!({ "file_path": index_path, "content": "- [Short](short.md) — short replies\n- [New](new.md) — a new rule\n" })),
+            ("Write", serde_json::json!({ "file_path": folder.join("new.md").display().to_string(), "content": "" })),
+            ("NotebookEdit", serde_json::json!({ "notebook_path": index_path, "new_source": "" })),
+        ] {
+            let refused = answer(tool, input.clone());
+            assert!(refused.contains("\"deny\"") && refused.contains("rm"), "{tool} {input}: {refused}");
+        }
+    }
+
+    #[test]
     fn a_board_started_after_the_build_is_renewed_when_it_runs_another_kebbie_than_the_installed_one() {
         let dir = crate::sh::test_dir("renew-exe");
         let (installed, elsewhere) = (dir.join("new/target/release/kebbie"), dir.join("old/target/release/kebbie"));
@@ -1167,7 +1229,7 @@ mod tests {
         let skill = include_str!("../skills/propose-change/SKILL.md");
         for (sources, vault, propose, watcher) in [(vec![], false, true, false), (vec![Source::Local], false, true, true), (vec![Source::Vault], true, false, true), (vec![Source::Linear, Source::Local], true, true, false)] {
             let role = role_text_with(include_str!("../roles/lead.md"), "/opt/kebbie/kebbie", &sources, vault, FaultRoles { propose, watcher }, "English");
-            for needed in ["**Ask on the board**: every question to the user goes on the board, as a task's question (the task asks with `kebbie ask`) or under Open questions on a backlog item", "Ask in this chat only a task's own prompt, under Claude's own prompts in a task", "**Answer first**: a turn the user's question started is the answer. Start, queue, drop or change nothing in it", "**Answer short**: the answer to what the user asked, in 1 to 3 lines", "leave out queue lists, recaps, file lines and internal ids (backlog refs, task names) unless the user asks for them", "## Leftover work", "keeping no archive tag or branch of it", "- **Faults the user points out**: when the user says something is wrong in", "A lesson about how kebbie or a lead works never goes into your own memory, which kebbie refuses you", "ask nothing first, so they never have to ask twice", "- **Closing your own work**: work you carry outside a kebbie task (a machine, keys, config, triage) has its vault note closed by you in the same turn it is done, and what is left of it becomes a new backlog item", "- **Messages for you**: what is for you reaches you as messages", "run `kebbie next` and answer from it in 1 to 3 lines", "never as text on the board", "Pass each finding on as the reviewer wrote it, adding no design of your own, and only to the repo half it is about (`kebbie tell <task>@<repo>`)", "How the fix is committed is the rules skill's call: ask for no commit shape it does not"] {
+            for needed in ["**Ask on the board**: every question to the user goes on the board, as a task's question (the task asks with `kebbie ask`) or under Open questions on a backlog item", "Ask in this chat only a task's own prompt, under Claude's own prompts in a task", "**Answer first**: a turn the user's question started is the answer. Start, queue, drop or change nothing in it", "**Answer short**: the answer to what the user asked, in 1 to 3 lines", "leave out queue lists, recaps, file lines and internal ids (backlog refs, task names) unless the user asks for them", "## Leftover work", "keeping no archive tag or branch of it", "- **Faults the user points out**: when the user says something is wrong in", "A lesson about how kebbie or a lead works never goes into your own memory, where kebbie refuses you a new or changed rule", "A rule your memory still holds from before goes when the user says so: delete its file and take its line out of `MEMORY.md`, which kebbie lets through", "ask nothing first, so they never have to ask twice", "- **Closing your own work**: work you carry outside a kebbie task (a machine, keys, config, triage) has its vault note closed by you in the same turn it is done, and what is left of it becomes a new backlog item", "- **Messages for you**: what is for you reaches you as messages", "run `kebbie next` and answer from it in 1 to 3 lines", "never as text on the board", "Pass each finding on as the reviewer wrote it, adding no design of your own, and only to the repo half it is about (`kebbie tell <task>@<repo>`)", "How the fix is committed is the rules skill's call: ask for no commit shape it does not"] {
                 assert!(role.contains(needed), "{sources:?} vault {vault} propose {propose}: {needed}");
             }
             assert_eq!(role.contains("in that same turn, before anything else and asking nothing first, report it with `kebbie fault \"<their words, verbatim>\"`") && role.contains("Its verdict comes back to you as a message whatever it is, an ignore with its reason too") && role.contains("kebbie closes the issue as fixed and asks you to confirm: reproduce the fault as the user met it") && role.contains("Start no fix task of your own for a fault in kebbie") && role.contains("`The fault watcher could not weigh case` hands you the user's words"), watcher, "the fault watcher's rule stands only with the watcher on: {sources:?}");

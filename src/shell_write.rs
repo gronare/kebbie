@@ -190,31 +190,34 @@ fn operands<'a>(args: &'a [String], valued: &[&str]) -> Vec<&'a String> {
 }
 
 // The files a program clearly writes: cp, mv, install and ln into it, tee, sed -i, git apply and patch, and what rm, mkdir, touch, mv and dd change.
-fn command_writes(words: &[String], cwd: &Path, found: &mut Vec<PathBuf>) {
+fn command_writes(words: &[String], cwd: &Path, found: &mut Vec<(PathBuf, Change)>) {
     let start = words.iter().position(|word| (!word.contains('=') || word.starts_with('-')) && !matches!(word.as_str(), "sudo" | "env" | "command" | "nohup" | "time" | "exec"));
     let Some(start) = start else { return };
     let program = Path::new(&words[start]).file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
     let args = &words[start + 1..];
-    let mut add = |word: &str, base: &Path| found.extend(resolve(word, base));
+    let mut change = |word: &str, base: &Path, how: Change| found.extend(resolve(word, base).map(|path| (path, how)));
     match program.as_str() {
-        "tee" => options_end(args).for_each(|file| add(file, cwd)),
+        "tee" => options_end(args).for_each(|file| change(file, cwd, Change::Write)),
         "cp" | "mv" | "install" | "ln" => {
             let target = args.iter().position(|word| word == "-t").and_then(|at| args.get(at + 1)).cloned()
                 .or_else(|| args.iter().find_map(|word| word.strip_prefix("--target-directory=").map(str::to_string)));
             let operands = operands(args, &["-t", "-S", "-m", "-o", "-g", "--suffix"]);
             if program == "mv" {
-                operands.iter().for_each(|file| add(file, cwd));
+                operands.iter().for_each(|file| change(file, cwd, Change::Write));
             }
             match target {
-                Some(target) => add(&target, cwd),
-                None if operands.len() >= 2 => add(operands[operands.len() - 1], cwd),
+                Some(target) => change(&target, cwd, Change::Write),
+                None if operands.len() >= 2 => change(operands[operands.len() - 1], cwd, Change::Write),
                 None => {}
             }
         }
-        "rm" | "rmdir" | "unlink" | "mkdir" | "touch" | "truncate" => {
-            operands(args, &["-m", "-r", "-t", "-d", "-s", "-A"]).iter().for_each(|file| add(file, cwd));
+        "rm" | "rmdir" | "unlink" => {
+            operands(args, &["-m", "-r", "-t", "-d", "-s", "-A"]).iter().for_each(|file| change(file, cwd, Change::Removal));
         }
-        "dd" => args.iter().filter_map(|word| word.strip_prefix("of=")).for_each(|file| add(file, cwd)),
+        "mkdir" | "touch" | "truncate" => {
+            operands(args, &["-m", "-r", "-t", "-d", "-s", "-A"]).iter().for_each(|file| change(file, cwd, Change::Write));
+        }
+        "dd" => args.iter().filter_map(|word| word.strip_prefix("of=")).for_each(|file| change(file, cwd, Change::Write)),
         "sed" => {
             let in_place = args.iter().any(|word| word.starts_with("--in-place") || (word.starts_with('-') && !word.starts_with("--") && word.contains('i')));
             if !in_place {
@@ -232,7 +235,7 @@ fn command_writes(words: &[String], cwd: &Path, found: &mut Vec<PathBuf>) {
                     operands.push(word);
                 }
             }
-            operands.iter().skip(usize::from(!scripted)).for_each(|file| add(file, cwd));
+            operands.iter().skip(usize::from(!scripted)).for_each(|file| change(file, cwd, Change::Write));
         }
         "git" => {
             let mut dir = cwd.to_path_buf();
@@ -248,7 +251,7 @@ fn command_writes(words: &[String], cwd: &Path, found: &mut Vec<PathBuf>) {
                     }
                     "apply" => {
                         if !rest.any(|word| matches!(word.as_str(), "--check" | "--stat" | "--numstat" | "--summary")) {
-                            add(".", &dir);
+                            change(".", &dir, Change::Write);
                         }
                         return;
                     }
@@ -262,14 +265,25 @@ fn command_writes(words: &[String], cwd: &Path, found: &mut Vec<PathBuf>) {
                 return;
             }
             let dir = args.iter().position(|word| word == "-d").and_then(|at| args.get(at + 1)).and_then(|dir| resolve(dir, cwd)).unwrap_or_else(|| cwd.to_path_buf());
-            add(".", &dir);
+            change(".", &dir, Change::Write);
         }
         _ => {}
     }
 }
 
-// Every file a Bash command clearly writes, resolved against the folder each part runs in; anything unclear ($VAR, a glob, a cd this cannot follow) reads as no write, since the sandbox's file guard is a guard rail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Change {
+    Write,
+    Removal,
+}
+
+// Every file a Bash command clearly writes, a removal among them, resolved against the folder each part runs in; anything unclear ($VAR, a glob, a cd this cannot follow) reads as no write, since the sandbox's file guard is a guard rail.
 pub fn written(command: &str, cwd: &Path) -> Vec<PathBuf> {
+    changes(command, cwd).into_iter().map(|(path, _)| path).collect()
+}
+
+// What written reads, each path with whether the command removes it (rm, rmdir, unlink) or writes it.
+pub fn changes(command: &str, cwd: &Path) -> Vec<(PathBuf, Change)> {
     let mut found = Vec::new();
     let mut cwd = cwd.to_path_buf();
     let mut words: Vec<String> = Vec::new();
@@ -282,7 +296,7 @@ pub fn written(command: &str, cwd: &Path) -> Vec<PathBuf> {
                 if words.first().is_none_or(|first| first != "[[")
                     && let Some(Token::Word(target)) = tokens.peek()
                 {
-                    found.extend(resolve(target, &cwd));
+                    found.extend(resolve(target, &cwd).map(|path| (path, Change::Write)));
                 }
                 tokens.next();
             }
