@@ -123,6 +123,7 @@ A task row shows its commits, uncommitted and untracked files, and how far it is
 | `you:` | Your next step, from the task's last report. |
 | `waiting for a build slot, 2nd` | Its build waits in the machine's [build queue](configuration.md#builds): it is second in line, and kebbie tells its Claude when its turn comes. |
 | `web` | While its dev server runs: the server's address as a link. |
+| `test` | The page the task named to test (`kebbie report --test-url`), its whole address as a link, whether or not the dev server runs. |
 | `push waits for tests · you` | A push waits for the task's Claude to test the files the default branch changed under it. `· lead` when the lead pushed. kebbie pushes once the task reports ready with the same commits. |
 
 #### A task in subtasks
@@ -473,7 +474,7 @@ A question that asks first, as reset, drop and done do, takes `y` to go ahead an
 
 A task counts as pushed once every commit is on the default branch and kebbie watches its CI or saw it land.
 
-- `1`–`9`: the links are listed by what each is: the running dev server, each CI run, a mock, a pull request or another address its report, its card or a question it asked you since it started names, and its vault note, which opens in Obsidian. The highlighted link's whole address shows on the description line. Where the board has no browser, as over ssh, it says the address instead.
+- `1`–`9`: the links are listed by what each is: the page the task named to test, first, the running dev server, each CI run, a mock, a pull request or another address its report, its card or a question it asked you since it started names, and its vault note, which opens in Obsidian. The highlighted link's whole address shows on the description line. Where the board has no browser, as over ssh, it says the address instead.
 - `e`: the result shows when it is done. A conflict goes to its Claude, as with [`kebbie land`](commands.md#kebbie-land-name).
 - `p`: `y` or `p` in the push window puts the task in its repo's push line, which rebases it onto the default branch and pushes it when its turn comes, at once when the line is empty. Taking it out does not work for a fix for red CI, whose commits are on the default branch already (`C` dismisses that). `e` is not offered while a task is in the line.
 - `M` puts its commits on the main checkout's local default branch, unpushed, after the tasks staged before it, and the row says `on local main · waiting for your push`. Taking them off leaves the other staged tasks. To put on, the repo sets `worktree.stage_on_main`, it has commits, Claude is not mid-turn, it is not waiting for the reviewer and has no CI watch. To take off: always. See [`kebbie try`](commands.md#kebbie-try-name).

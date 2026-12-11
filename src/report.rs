@@ -13,7 +13,7 @@ use crate::tasks;
 
 pub const STATES: [&str; 4] = ["needs-you", "ready", "working", "blocked"];
 
-const USAGE: &str = "kebbie report --state needs-you|ready|working|blocked --next \"<what the user should do next, or nothing>\" [--card <file>, with ready] [--after <task[@repo]>, with ready] [--after-push \"<what you verify once the push lands>\", with ready] [--verify-after-push \"<what the user checks once the change is out, and where>\", with ready] [--red-cause \"<the line that fails and why>\", with ready] \"<where the task stands>\"";
+const USAGE: &str = "kebbie report --state needs-you|ready|working|blocked --next \"<what the user should do next, or nothing>\" [--card <file>, with ready] [--after <task[@repo]>, with ready] [--after-push \"<what you verify once the push lands>\", with ready] [--verify-after-push \"<what the user checks once the change is out, and where>\", with ready] [--red-cause \"<the line that fails and why>\", with ready] [--test-url <the page to test, http://… or /path on the dev server>] \"<where the task stands>\"";
 const CHECK_LIMIT: usize = 300;
 
 pub fn parse(state: Option<&str>, next: Option<&str>, card: bool, summary: &str) -> Result<(Report, String)> {
@@ -45,7 +45,7 @@ fn question_goes_through_ask(report: &Report, asked: impl FnOnce() -> bool) -> R
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<&str>, after: &[&str], after_push: Option<&str>, verify_after_push: Option<&str>, red_cause: Option<&str>, summary: &str) -> Result<String> {
+pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<&str>, after: &[&str], after_push: Option<&str>, verify_after_push: Option<&str>, red_cause: Option<&str>, test_url: Option<&str>, summary: &str) -> Result<String> {
     let (mut report, summary) = parse(state, next, card.is_some(), summary)?;
     let check = check_goes_with(&report.state, after_push)?;
     let verify = crate::verify_after::goes_with(&report.state, verify_after_push, USAGE, CHECK_LIMIT)?;
@@ -58,6 +58,11 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
     report.head = crate::repo::git(cwd, &["rev-parse", "HEAD"]).ok();
     let me = peers::me(cwd).filter(|me| me != LEAD_LABEL).ok_or_else(|| peers::not_its_session(cwd).unwrap_or_else(|| "kebbie report runs in a task's worktree".to_string()))?;
     report.after = push_after(&report.state, &me, after)?;
+    let worktree = git(cwd, &["rev-parse", "--show-toplevel"]).map(PathBuf::from).unwrap_or_else(|_| cwd.to_path_buf());
+    let test_url = test_url.map(|given| crate::test_url::resolve(given, main_checkout(cwd).ok().and_then(|repo| crate::status::running_url(&repo, &worktree)).as_deref())).transpose()?;
+    if let Some(url) = &test_url {
+        crate::test_url::save(&state_dir()?, &me, url)?;
+    }
     if crate::routines::routine_of(&me).is_none() {
         question_goes_through_ask(&report, || crate::questions::open_now(&messages::load()).iter().any(|question| question.from == me || crate::questions::kebbies_about(question, &me)))?;
     }
@@ -109,6 +114,9 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
     }
     if let Some(from_main) = &from_main {
         kept.push_str(&from_main.taken());
+    }
+    if let Some(url) = &test_url {
+        kept.push_str(&format!(" The board and the phone link the page to test: {url}."));
     }
     if let Some(check) = &check {
         save_check(&state, &me, check)?;
@@ -1044,7 +1052,7 @@ mod tests {
         std::fs::write(&transcript, format!("{}\n", serde_json::json!({ "type": "queue-operation", "operation": "enqueue", "content": content }))).unwrap();
         let run = crate::evidence::Run { command: "cargo test".to_string(), runner: "cargo test".to_string(), why: "still running in the background".to_string(), background: "bg1".to_string(), transcript: transcript.to_string_lossy().into_owned(), sha: head.clone(), code: head, ..crate::evidence::Run::default() };
         crate::evidence::save(&state, &address, &run).unwrap();
-        let refused = report(&slot.path, Some("ready"), Some("push and close"), None, &[], None, None, None, "refunds done").unwrap_err();
+        let refused = report(&slot.path, Some("ready"), Some("push and close"), None, &[], None, None, None, None, "refunds done").unwrap_err();
         assert!(refused.contains("Your latest test run is red: `cargo test` failed"), "the run that ended red holds the report: {refused}");
         let _ = std::fs::remove_file(crate::evidence::file(&state, &address));
         let _ = std::fs::remove_dir_all(scratch);

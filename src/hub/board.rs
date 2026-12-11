@@ -108,6 +108,8 @@ fn link(label: &str, url: &str) -> Option<Link> {
         (LinkKind::Pr, format!("Pull request{more}"))
     } else if let Some(more) = named.strip_prefix("mock") {
         (LinkKind::Mock, format!("Mockup{more}"))
+    } else if let Some(more) = named.strip_prefix("page to test") {
+        (LinkKind::Dev, format!("Page to test{more}"))
     } else if let Some(more) = named.strip_prefix("dev server") {
         (LinkKind::Dev, format!("Dev server{more}"))
     } else {
@@ -799,6 +801,16 @@ pub(crate) mod tests {
             (LinkKind::Pr, "Pull request", "https://github.com/acme/shop/pull/42"),
             (LinkKind::Note, "Vault note", "obsidian://open?file=Projects%2Frefunds.md"),
         ], "the dev server on localhost opens nowhere on the phone, so it stays here");
+    }
+
+    #[test]
+    fn the_page_a_task_named_to_test_reaches_the_phone_when_the_phone_can_open_it() {
+        let mut item = asking("refunds", "shop");
+        item.test_url = Some("https://wt2.shop.dev/orders/12/refund".to_string());
+        let links = &build(&[item.clone()], &[], Vec::new(), None, &Seen::default()).items[0].links;
+        assert_eq!(links.first().map(|link| (link.kind, link.label.as_str(), link.url.as_str())), Some((LinkKind::Dev, "Page to test", "https://wt2.shop.dev/orders/12/refund")));
+        item.test_url = Some("http://localhost:3002/orders/12/refund".to_string());
+        assert!(build(&[item], &[], Vec::new(), None, &Seen::default()).items[0].links.iter().all(|link| !link.url.contains("localhost")), "a page on this machine opens nowhere on the phone");
     }
 
     #[test]

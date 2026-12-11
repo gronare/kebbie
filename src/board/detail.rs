@@ -152,6 +152,11 @@ fn wrapped_field(label: &str, text: &str, color: Color, width: usize, max_lines:
         .map(|(index, part)| field(if index == 0 { label } else { "" }, vec![Span::styled(part, style(color))])).collect()
 }
 
+// The page the task named to test, whole, whether or not its dev server runs now.
+pub(super) fn test_line(item: &Item, width: usize) -> Vec<Line<'static>> {
+    item.test_url.as_deref().map(|url| url_lines("test", Vec::new(), url, width)).unwrap_or_default()
+}
+
 // The running dev server's address, whole.
 pub(super) fn server_line(item: &Item, configured: bool, name: &str, width: usize) -> Option<Vec<Line<'static>>> {
     if !item.server {
@@ -310,7 +315,7 @@ pub(super) fn named_urls(item: &Item, card: Option<&report::Card>) -> Vec<String
     let mut urls: Vec<String> = Vec::new();
     for word in text.split(|character: char| character.is_whitespace() || "()<>[]\"'`".contains(character)) {
         let url = word.trim_end_matches(['.', ',', ';', ':', '!', '?']);
-        if (url.starts_with("https://") || url.starts_with("http://")) && url.len() > 8 && !urls.iter().any(|seen| seen == url) && item.url.as_deref() != Some(url) {
+        if (url.starts_with("https://") || url.starts_with("http://")) && url.len() > 8 && !urls.iter().any(|seen| seen == url) && item.url.as_deref() != Some(url) && item.test_url.as_deref() != Some(url) {
             urls.push(url.to_string());
         }
     }
@@ -326,6 +331,7 @@ pub(super) fn unfolded_lines(app: &mut App, item: &Item, width: usize) -> Vec<Li
     let made = item.queued.as_ref().map_or(String::new(), |queued| format!(", made from {} when it starts", queued.base));
     lines.push(field("branch", vec![Span::styled(format!("{branch}{place}{made}"), style(SUBTEXT))]));
     lines.extend(server_line(item, detail.dev_server, &detail.server_name, width).unwrap_or_default());
+    lines.extend(test_line(item, width));
     lines.extend(worker_line(item, detail.dev_worker, &detail.worker_name));
     lines.extend(ci_lines(item, width));
     for url in named_urls(item, detail.card.as_ref().map(|(card, _)| card)).into_iter().take(4) {
@@ -345,7 +351,7 @@ pub(super) fn task_links(app: &App, item: &Item) -> Vec<(String, String)> {
 
 // The board's task links from what the task holds, its card and its note, so the phone gets the same set.
 pub(crate) fn task_urls(item: &Item, card: Option<&report::Card>, note: Option<&str>) -> Vec<(String, String)> {
-    let mut links: Vec<(String, String)> = Vec::new();
+    let mut links: Vec<(String, String)> = item.test_url.iter().map(|url| (crate::test_url::LABEL.to_string(), url.clone())).collect();
     if item.server && let Some(url) = &item.url {
         links.push(("Open the dev server".to_string(), url.clone()));
     }
@@ -430,6 +436,7 @@ pub(super) fn panel_lines(app: &mut App, item: &Item, width: usize) -> (Vec<Line
         lines.push(field("claude", vec![Span::styled(format!("not running in its Space · {} restarts it", keys::key(Act::Go)), style(MUTED))]));
     }
     lines.extend(server_line(item, detail.dev_server, &detail.server_name, width).unwrap_or_default());
+    lines.extend(test_line(item, width));
     lines.extend(worker_line(item, detail.dev_worker, &detail.worker_name));
     lines.extend(ci_lines(item, width));
     if item.git.as_ref().is_some_and(|git| git.ahead > 0) || item.verdict.is_some() || item.review.is_some() {
@@ -548,6 +555,21 @@ mod tests {
     use crate::board::images::{Graphics, spawn_decoder};
     use crate::board::push::push_lines;
     use crate::board::widgets::{BLUE, GREEN, MUTED, PEACH, RED, YELLOW};
+
+    #[test]
+    fn the_page_a_task_named_to_test_is_its_first_link_and_a_line_of_its_own() {
+        let mut item = served("refunds");
+        assert_eq!(task_urls(&item, None, None).first().map(|(label, _)| label.as_str()), Some("Open the dev server"), "without a page named, the row links the dev server's root only");
+        item.test_url = Some("https://wt2.web.test/orders/12/refund".to_string());
+        item.report.as_mut().unwrap().text = "done, try https://wt2.web.test/orders/12/refund".to_string();
+        assert_eq!(task_urls(&item, None, None)[..2], [
+            ("Open the page to test".to_string(), "https://wt2.web.test/orders/12/refund".to_string()),
+            ("Open the dev server".to_string(), "https://wt2.web.test".to_string()),
+        ], "the page to test leads, once, and the root stays");
+        assert_eq!(test_line(&item, 60).iter().map(Line::to_string).collect::<Vec<_>>(), ["test    https://wt2.web.test/orders/12/refund"]);
+        item.server = false;
+        assert_eq!(task_urls(&item, None, None)[0].1, "https://wt2.web.test/orders/12/refund", "the page stays linked while the server is off");
+    }
 
     #[test]
     fn a_link_the_task_asked_the_user_about_stays_among_its_links_after_the_answer() {

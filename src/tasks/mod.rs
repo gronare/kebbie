@@ -231,11 +231,11 @@ mod tests {
         assert_eq!(phase(), Some(Phase::NeedsYou(Why::Unreported)));
         prompt("go on");
         assert_eq!(phase(), Some(Phase::Working), "the user's own prompt does");
-        let refused = crate::report::report(&slot.path, Some("ready"), Some("push and close"), None, &[], None, None, None, "refunds done").unwrap_err();
+        let refused = crate::report::report(&slot.path, Some("ready"), Some("push and close"), None, &[], None, None, None, None, "refunds done").unwrap_err();
         assert!(refused.contains("Not reported ready") && refused.contains("fourth: no body"), "a commit without a body is refused before kebbie hears the report: {refused}");
         assert_eq!(phase(), Some(Phase::Working), "the refused report moves nothing");
         git(&slot.path, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "--amend", "-m", "Add refunds\n\nThe billing page lists refunds now."]).unwrap();
-        crate::report::report(&slot.path, Some("ready"), Some("push and close"), None, &[], None, None, None, "refunds done").unwrap();
+        crate::report::report(&slot.path, Some("ready"), Some("push and close"), None, &[], None, None, None, None, "refunds done").unwrap();
         assert_eq!(crate::rules_check::shown_in(&state, &address, "abc", |_| true), Some(crate::rules_check::Shown::Checking), "the ready report asks for the rules check");
         assert_eq!(crate::assessment::word_in(&state, &address), Some(crate::assessment::Word::Assessing), "and whether the work needs a review");
         assert!(crate::trusted_spawn::SPAWNED.with(|spawned| spawned.borrow().is_empty()), "and starts nothing from the task's own process");
@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(phase(), Some(Phase::Ready { head: Some(git(&slot.path, &["rev-parse", "HEAD"]).unwrap()) }));
         prompt(&crate::messages::delivered("kebbie", "kebbie was updated"));
         assert!(matches!(phase(), Some(Phase::Ready { .. })), "an update notice leaves it ready");
-        crate::report::report(&slot.path, Some("working"), Some("nothing"), None, &[], None, None, None, "one more test").unwrap();
+        crate::report::report(&slot.path, Some("working"), Some("nothing"), None, &[], None, None, None, None, "one more test").unwrap();
         assert_eq!(phase(), Some(Phase::Working));
         crate::questions::ask(&slot.path, (&["A: one", "B: two"], Some("1"), None), None, None, (&[], &slot.path), "Which queue?").unwrap();
         assert_eq!(phase(), Some(Phase::NeedsYou(Why::Question)));
@@ -291,7 +291,7 @@ mod tests {
         assert_eq!(crate::questions::holding(&crate::questions::open_now(&messages), &address), None, "the keeper's threads reach the task while the mock waits on the user");
         let prompt = |text: &str| crate::report::hook(&serde_json::json!({ "hook_event_name": "UserPromptSubmit", "cwd": slot.path, "prompt": text }).to_string());
         prompt(&crate::messages::delivered("kebbie", "The user commented in your mock: 1 thread new or changed"));
-        crate::report::report(&slot.path, Some("needs-you"), Some("review the mock again: the totals moved to the top"), None, &[], None, None, None, "mock revised").unwrap();
+        crate::report::report(&slot.path, Some("needs-you"), Some("review the mock again: the totals moved to the top"), None, &[], None, None, None, None, "mock revised").unwrap();
         let open = crate::messages::load();
         assert!(crate::questions::open_now(&open).iter().any(|question| question.id == id), "a turn on kebbie's thread that ends needs-you leaves the mock waiting, with its row");
         test_support::cleanup(dir, origin, &slot);

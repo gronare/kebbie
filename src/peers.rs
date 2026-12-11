@@ -598,7 +598,7 @@ mod tests {
         std::fs::create_dir_all(tmp.join("scratch")).unwrap();
         let cwd = worktree_in(&tmp.join("scratch"), || vec![dir.clone()]);
         assert_eq!(cwd, slot.path, "the temp folder stands for the worktree");
-        crate::report::report(&cwd, Some("ready"), Some("push and close"), None, &[], None, None, None, "refunds done").unwrap();
+        crate::report::report(&cwd, Some("ready"), Some("push and close"), None, &[], None, None, None, None, "refunds done").unwrap();
         let state = crate::lead::state_dir().unwrap();
         crate::assessment::forget_in(&state, &address("refunds", &name_of(&dir)));
         let _ = std::fs::remove_dir_all(&tmp);

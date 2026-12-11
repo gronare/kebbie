@@ -125,6 +125,7 @@ mod vault_found;
 mod vault_machines;
 mod vault_snapshot;
 mod vault_watch;
+mod test_url;
 mod verify_after;
 mod verify_weigh;
 mod when;
@@ -610,7 +611,7 @@ impl Arguments {
                 arguments.positionals.extend(input.by_ref());
                 break;
             }
-            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--mock", "--open-question", "--image", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note", "--project"].contains(&argument.as_str()) {
+            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--mock", "--open-question", "--image", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--test-url", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note", "--project"].contains(&argument.as_str()) {
                 arguments.values.push((argument, input.next().unwrap_or_default()));
             } else if argument.starts_with('-') {
                 arguments.flags.push(argument);
@@ -826,7 +827,7 @@ fn run(arguments: &Arguments) -> Result<String> {
             if forced { messages::tell_forced(to, Some(&text)) } else { messages::tell(&cwd, to, &text) }
         }
         Some("release") => messages::tell_forced(name.ok_or("kebbie release needs the task whose held messages go through")?, None),
-        Some("report") => report::report(&cwd, arguments.value("--state"), arguments.value("--next"), typed_file(&typed, arguments.value("--card")).as_deref(), &arguments.values_of("--after"), arguments.value("--after-push"), arguments.value("--verify-after-push"), arguments.value("--red-cause"), &arguments.rest(1).join(" ")),
+        Some("report") => report::report(&cwd, arguments.value("--state"), arguments.value("--next"), typed_file(&typed, arguments.value("--card")).as_deref(), &arguments.values_of("--after"), arguments.value("--after-push"), arguments.value("--verify-after-push"), arguments.value("--red-cause"), arguments.value(test_url::FLAG), &arguments.rest(1).join(" ")),
         Some("obstacle") if arguments.flag("--investigate") => obstacle::run(&cwd),
         Some("obstacle") => arguments.only("obstacle", &["--on"]).and_then(|_| obstacle::raise(&cwd, arguments.value("--on"), &arguments.rest(1).join(" "))),
         Some("obstacles") if name == Some("decide") => {
@@ -1201,6 +1202,12 @@ mod tests {
         assert!(asked.only("ask", &["--option", "--recommend", "--image"]).is_ok());
         let refused = arguments(&["ask", "--picture", "strip.png", "Which look?"]).only("ask", &["--option", "--recommend", "--image"]).unwrap_err();
         assert!(refused.contains("does not know --picture"), "{refused}");
+    }
+
+    #[test]
+    fn a_reports_page_to_test_is_a_value_of_its_flag_and_never_joins_the_summary() {
+        let report = super::Arguments::from(["report", "--state", "ready", "--test-url", "/orders/12/refund", "refunds done"].iter().map(|word| word.to_string()));
+        assert_eq!((report.value(crate::test_url::FLAG), report.rest(1)), (Some("/orders/12/refund"), &["refunds done".to_string()][..]));
     }
 
     #[test]

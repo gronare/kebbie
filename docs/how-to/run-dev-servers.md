@@ -15,7 +15,7 @@ Start a task's dev server and worker from the board, each on the worktree's own 
 3. Select the task on the board.
 4. Press `w`.
 
-The server starts in a `server` tab of the task's Space with `PORT` set, and a `web` line under the task links to it.
+The server starts in a `server` tab of the task's Space with `PORT` set, and a `web` line under the task links to it. The page the task names to test, with `kebbie report --test-url /orders/12/refund`, gets a `test` line of its own and is the task's first link.
 
 - If you want to stop it, press `w` again.
 - If you want the worker, press `b`. It starts and stops the same way.

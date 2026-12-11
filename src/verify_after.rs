@@ -157,13 +157,13 @@ mod tests {
         let (_dir, _origin, slot, _) = crate::tasks::test_support::task_with_a_commit("mockpage");
         let state = crate::lead::state_dir().unwrap();
         let me = crate::peers::me(&slot.path).unwrap();
-        let mock = crate::report::report(&slot.path, Some("ready"), Some("push"), None, &[], None, Some("leave three comments on https://claude.ai/artifact/RErucJT4jA8miCTtAw5iJn"), None, "done").unwrap_err();
+        let mock = crate::report::report(&slot.path, Some("ready"), Some("push"), None, &[], None, Some("leave three comments on https://claude.ai/artifact/RErucJT4jA8miCTtAw5iJn"), None, None, "done").unwrap_err();
         assert!(mock.contains("mockup") && mock.contains("probe"), "{mock}");
         let check = "Öppna en planfråga med en mocklänk i telefonen: mockens länk står som första länkrad under frågan, ovanför svaren.";
         crate::verify_weigh::weigh(&state, &me, &slot.path, check, crate::verify_weigh::Entry::AfterPush).unwrap();
         let weighed = crate::verify_weigh::pending(&state, &me).remove(0);
         crate::verify_weigh::settle(&state, &me, &weighed, crate::verify_weigh::Verdict::Task { reason: "no plan question with a mock link waits for the user".to_string() });
-        let again = crate::report::report(&slot.path, Some("ready"), Some("push"), None, &[], None, Some(check), None, "done").unwrap_err();
+        let again = crate::report::report(&slot.path, Some("ready"), Some("push"), None, &[], None, Some(check), None, None, "done").unwrap_err();
         assert!(again.contains("no plan question with a mock link waits for the user") && again.contains("probe"), "{again}");
     }
 
@@ -190,8 +190,8 @@ mod tests {
         let state = crate::lead::state_dir().unwrap();
         let address = crate::peers::address("billing", &crate::repo::name_of(&dir));
         crate::repo::git(&slot.path, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "--amend", "-m", "Add refunds\n\nThe billing page lists refunds now."]).unwrap();
-        assert!(crate::report::report(&slot.path, Some("working"), Some("nothing"), None, &[], None, Some("the refunds page loads"), None, "refunds").unwrap_err().contains("goes with --state ready"));
-        let said = crate::report::report(&slot.path, Some("ready"), Some("push and close"), None, &[], None, Some("the refunds page loads"), None, "refunds done").unwrap();
+        assert!(crate::report::report(&slot.path, Some("working"), Some("nothing"), None, &[], None, Some("the refunds page loads"), None, None, "refunds").unwrap_err().contains("goes with --state ready"));
+        let said = crate::report::report(&slot.path, Some("ready"), Some("push and close"), None, &[], None, Some("the refunds page loads"), None, None, "refunds done").unwrap();
         assert!(said.contains("kebbie asks them once the push is out") && said.contains("reader weighs"), "{said}");
         assert!(crate::kebbie_questions::load(&state).iter().all(|asked| asked.address != address), "nothing is asked before the push");
         let gh = state.join("gh-green");
@@ -288,16 +288,16 @@ mod tests {
         crate::repo::git(&slot.path, &["push", "--quiet", "origin", &format!("HEAD:{}", upstream.trim_start_matches("origin/"))]).unwrap();
         crate::repo::git(&dir, &["fetch", "--quiet", "origin"]).unwrap();
         let asked = || crate::kebbie_questions::load(&state).into_iter().filter(|asked| asked.address == address).map(|asked| asked.kind).collect::<Vec<_>>();
-        crate::report::report(&slot.path, Some("ready"), Some("nothing"), None, &[], None, Some("the refunds page loads"), None, "refunds out").unwrap();
+        crate::report::report(&slot.path, Some("ready"), Some("nothing"), None, &[], None, Some("the refunds page loads"), None, None, "refunds out").unwrap();
         assert_eq!(asked(), [Kind::Solved]);
         let phase = || crate::phase::load(&state, &address).map(|record| record.phase);
         assert_eq!(phase(), Some(Phase::NeedsYou(Why::Verify)));
-        crate::report::report(&slot.path, Some("ready"), Some("nothing"), None, &[], None, None, None, "still out").unwrap();
+        crate::report::report(&slot.path, Some("ready"), Some("nothing"), None, &[], None, None, None, None, "still out").unwrap();
         assert_eq!(phase(), Some(Phase::NeedsYou(Why::Verify)), "a ready report while the user's verification waits keeps the row on it");
         assert_eq!(asked(), [Kind::Solved]);
         crate::kebbie_questions::forget(&address);
         reopen(&state, &address);
-        crate::report::report(&slot.path, Some("ready"), Some("nothing"), None, &[], None, Some("the refunds page loads"), None, "nothing to fix").unwrap();
+        crate::report::report(&slot.path, Some("ready"), Some("nothing"), None, &[], None, Some("the refunds page loads"), None, None, "nothing to fix").unwrap();
         assert!(asked().is_empty(), "after Something is wrong, only the push of a fix asks again, and nothing asks to close it meanwhile");
         forget(&state, &address);
         crate::tasks::test_support::cleanup(dir, origin, &slot);

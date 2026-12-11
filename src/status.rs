@@ -185,6 +185,7 @@ pub struct Item {
     pub server: bool,
     pub worker: bool,
     pub url: Option<String>,
+    pub test_url: Option<String>,
     pub name: String,
     pub title: Option<String>,
     pub place: String,
@@ -263,7 +264,7 @@ impl Item {
     fn queued_from(shown: tasks::WaitShown, configured: Option<&str>) -> Item {
         let tasks::WaitShown { wait, after, names, waiting, title, base, at } = shown;
         Item {
-            review: None, verdict: None, second: None, rules: None, permit: None, follows: false, bypass: false, profile: Some(crate::profiles::chosen(wait.profile.as_deref(), None, configured).to_string()), server: false, worker: false, url: None,
+            review: None, verdict: None, second: None, rules: None, permit: None, follows: false, bypass: false, profile: Some(crate::profiles::chosen(wait.profile.as_deref(), None, configured).to_string()), server: false, worker: false, url: None, test_url: None,
             name: wait.task.clone(), title, place: name_of(&wait.repo), repo: Some(wait.repo.clone()), path: None, workspace: None, agent: None, git: None,
             report: None, question: None, asked: String::new(), ci: None, recover: None, routine: None, push_waits: None,
             queued: Some(Queued { after, blocked: wait.blocked.clone(), waiting, names, base, at, backlog: wait.backlog.is_some(), notes: wait.notes.clone() }),
@@ -862,6 +863,7 @@ impl Item {
         shown["parked_until"] = self.parked.map_or(Value::Null, |parked| parked.until.map_or(json!(tasks::UNPARKED), |at| json!(at)));
         shown["waits_on"] = self.waits_on.as_ref().map_or(Value::Null, |waits| waits.after.iter().map(|(address, state)| json!({ "address": address, "state": state })).collect());
         shown["blocks"] = json!(self.blocks);
+        shown["test_url"] = json!(self.test_url);
         shown
     }
 
@@ -1295,6 +1297,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 server,
                 worker: tokens["worker"].is_string(),
                 url: if server { running_url(repo, &slot.path) } else { None },
+                test_url: state.as_deref().and_then(|state| crate::test_url::load(state, &address)),
                 place: name_of(repo),
                 repo: Some(repo.clone()),
                 path: Some(slot.path.clone()),
@@ -1378,6 +1381,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
             server: false,
             worker: false,
             url: None,
+            test_url: None,
             name: agent.title.clone(),
             title: None,
             place: label,
@@ -1463,7 +1467,7 @@ pub(crate) mod tests {
 
     pub(crate) fn task(status: Option<&str>, report: Option<&str>, ahead: usize) -> Item {
         let mut item = Item {
-            review: None, verdict: None, second: None, rules: None, permit: None, follows: false, bypass: false, profile: Some(crate::profiles::TASK.to_string()), server: false, worker: false, url: None, name: "billing".to_string(), title: None, place: "web".to_string(), repo: None, path: None, workspace: None,
+            review: None, verdict: None, second: None, rules: None, permit: None, follows: false, bypass: false, profile: Some(crate::profiles::TASK.to_string()), server: false, worker: false, url: None, test_url: None, name: "billing".to_string(), title: None, place: "web".to_string(), repo: None, path: None, workspace: None,
             agent: status.map(|status| Agent { pane: "w1:p1".to_string(), status: status.to_string(), title: String::new(), context: None, answer: answer_in_space(crate::agent::Agent::Claude), kind: crate::agent::Agent::Claude }),
             git: Some(Git { upstream: "origin/main".to_string(), ahead, behind: 0, changed: 0, uncommitted: 0, approved: true, approved_by: None, head: None, error: None, uncommitted_files: Vec::new(), push_to: None }),
             report: report.map(|state| Message {

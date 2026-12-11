@@ -295,6 +295,20 @@ mod tests {
     }
 
     #[test]
+    fn the_page_to_test_is_drawn_whole_on_its_own_line() {
+        let page = "https://wt2.web.test/orders/12/refund?tab=lines";
+        let mut item = served("search-filters");
+        item.test_url = Some(page.to_string());
+        let mut app = test_app(vec![item]);
+        with_detail(&mut app);
+        for (width, rows) in [(170, 1), (60, 2)] {
+            let (screen, buffer) = render(&mut app, width, 50);
+            assert!(screen.iter().any(|row| row.contains("test    https://wt2.web.test/orders")), "{}", screen.join("\n"));
+            assert_whole_link(&buffer, page, rows, &format!("the test line at {width} columns"));
+        }
+    }
+
+    #[test]
     fn a_ci_run_url_is_drawn_whole_over_rows_and_a_cut_next_step_links_the_whole_url() {
         let mut item = served("search-filters");
         let run = crate::ci::Run { id: 42, name: "CI".to_string(), workflow: "CI".to_string(), status: "in_progress".to_string(), conclusion: String::new(), url: LONG.to_string() };
