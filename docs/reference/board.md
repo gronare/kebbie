@@ -511,6 +511,7 @@ For an older Claude Code, or when the inbox refuses a message, kebbie types it i
 
 - It types into a Claude's input box only when the box is empty. While you have a draft there, a message to that Claude waits and goes in once the box is clear.
 - After typing, kebbie checks the conversation for it. When Claude has not taken it, kebbie presses Enter again after 5, 10 and 20 seconds, and after 40 seconds the board says it was not delivered.
+- kebbie reads every conversation of that Claude's folder written since it typed, not only the one herdr names for the pane, so a session Claude Code's background service hosts is checked in its own conversation. This holds for inbox messages too.
 
 ### On the Backlog page
 

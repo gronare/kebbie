@@ -281,6 +281,7 @@ impl Typed {
 struct Place {
     pane: String,
     transcript: Option<PathBuf>,
+    folder: Option<PathBuf>,
     agent: Agent,
     running: bool,
     blocked: bool,
@@ -288,22 +289,40 @@ struct Place {
 
 fn place(target: &str) -> Place {
     let agents = herdr::agents().unwrap_or_default();
-    let Some(agent) = agents.iter().find(|agent| agent["pane_id"] == target || agent["name"] == target) else { return Place { pane: target.to_string(), transcript: None, agent: Agent::Claude, running: false, blocked: false } };
+    let Some(agent) = agents.iter().find(|agent| agent["pane_id"] == target || agent["name"] == target) else { return Place { pane: target.to_string(), transcript: None, folder: None, agent: Agent::Claude, running: false, blocked: false } };
     let pane = agent["pane_id"].as_str().unwrap_or(target).to_string();
     let session = agent["agent_session"]["value"].as_str().filter(|id| !id.is_empty());
     let cwd = agent["cwd"].as_str().map(Path::new);
     let kind = Agent::of(agent).unwrap_or(Agent::Claude);
     let transcript = session.zip(kind.home()).and_then(|(session, home)| kind.session_transcript(&home, cwd, session));
-    Place { pane, transcript, agent: kind, running: true, blocked: agent["agent_status"] == "blocked" }
+    let folder = cwd.filter(|_| kind == Agent::Claude).zip(kind.home()).map(|(cwd, home)| kind.transcripts_dir(&home, cwd));
+    Place { pane, transcript, folder, agent: kind, running: true, blocked: agent["agent_status"] == "blocked" }
+}
+
+impl Place {
+    fn transcripts_since(&self, since_ms: u64) -> Option<String> {
+        transcripts_since(self.transcript.as_deref(), self.folder.as_deref(), since_ms)
+    }
+}
+
+// herdr learns a pane's session from Claude's SessionStart hook, which a session Claude Code's background daemon hosts runs with the pane of whoever started the daemon, or none; so every conversation of the pane's folder written since is read beside the one herdr names.
+fn transcripts_since(named: Option<&Path>, folder: Option<&Path>, since_ms: u64) -> Option<String> {
+    let since = UNIX_EPOCH + Duration::from_millis(since_ms.saturating_sub(2000));
+    let written = |path: &PathBuf| std::fs::metadata(path).and_then(|meta| meta.modified()).is_ok_and(|at| at >= since);
+    let others = folder.and_then(|folder| std::fs::read_dir(folder).ok()).into_iter().flatten().flatten().map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "jsonl") && Some(path.as_path()) != named)
+        .filter(written);
+    let texts: Vec<String> = named.map(Path::to_path_buf).into_iter().chain(others).filter_map(|path| std::fs::read_to_string(path).ok()).collect();
+    (!texts.is_empty()).then(|| texts.join("\n"))
 }
 
 pub fn transcript_of(target: &str) -> Option<PathBuf> {
     place(target).transcript
 }
 
-// Whether the agent in this pane has taken the text since it was typed, by its transcript; false when there is none to read.
+// Whether the agent in this pane has taken the text since it was typed, by its transcripts; false when there is none to read.
 pub fn taken_by(target: &str, text: &str, since_ms: u64) -> bool {
-    place(target).transcript.and_then(|file| std::fs::read_to_string(file).ok()).is_some_and(|transcript| taken_in(&transcript, text, since_ms))
+    place(target).transcripts_since(since_ms).is_some_and(|transcript| taken_in(&transcript, text, since_ms))
 }
 
 #[derive(Debug, PartialEq)]
@@ -314,12 +333,12 @@ pub enum Outcome {
 }
 
 pub fn advance(typed: &mut Typed) -> Outcome {
-    let Place { pane, transcript, agent, blocked, .. } = place(&typed.target);
-    let transcript = transcript.and_then(|file| std::fs::read_to_string(file).ok());
+    let place = place(&typed.target);
+    let transcript = place.transcripts_since(typed.at_ms);
     if typed.inbox {
-        return advance_inbox(typed, transcript.as_deref(), now_ms(), blocked);
+        return advance_inbox(typed, transcript.as_deref(), now_ms(), place.blocked);
     }
-    let mut live = Live { target: typed.target.clone(), pane, transcript: None, agent };
+    let mut live = Live { target: typed.target.clone(), pane: place.pane, transcript: None, folder: None, since_ms: typed.at_ms, agent: place.agent };
     let shown = live.read();
     let taken = live.settled_taken(typed, &shown, transcript.as_deref(), now_ms());
     let (outcome, press) = move_on(typed, &shown, taken, now_ms());
@@ -363,13 +382,15 @@ struct Live {
     target: String,
     pane: String,
     transcript: Option<PathBuf>,
+    folder: Option<PathBuf>,
+    since_ms: u64,
     agent: Agent,
 }
 
 impl Live {
     fn at(target: &str) -> (Live, bool) {
-        let Place { pane, transcript, agent, running, .. } = place(target);
-        (Live { target: target.to_string(), pane, transcript, agent }, running)
+        let Place { pane, transcript, folder, agent, running, .. } = place(target);
+        (Live { target: target.to_string(), pane, transcript, folder, since_ms: now_ms(), agent }, running)
     }
 }
 
@@ -382,7 +403,7 @@ impl InputBox for Live {
         if self.transcript.is_none() {
             self.transcript = place(&self.target).transcript;
         }
-        self.transcript.as_ref().and_then(|file| std::fs::read_to_string(file).ok())
+        transcripts_since(self.transcript.as_deref(), self.folder.as_deref(), self.since_ms)
     }
     fn working(&mut self) -> bool {
         herdr::agents().unwrap_or_default().iter().any(|agent| agent["pane_id"] == self.pane.as_str() && agent["agent_status"] == "working")
@@ -1058,4 +1079,36 @@ mod tests {
         assert!(gone.enters.is_empty());
         let _ = std::fs::remove_dir_all(&state);
     }
+
+    #[test]
+    fn a_message_the_lead_took_into_a_conversation_herdr_does_not_name_is_taken_not_reported_undelivered() {
+        let folder = crate::sh::test_dir("typing-folder");
+        let text = "[from kebbie] the rules check for fault-x is due";
+        let at_ms = now_ms();
+        let stamp = |ms: u64| { let secs = ms / 1000; let (days, rest) = (secs / 86_400, secs % 86_400); let (y, m, d) = crate::when::civil(days as i64); format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", rest / 3600, rest / 60 % 60, rest % 60) };
+        let named = folder.join("stale.jsonl");
+        std::fs::write(&named, json!({ "type": "user", "timestamp": stamp(at_ms - 3_600_000), "message": { "content": "an older turn" } }).to_string()).unwrap();
+        let live = [json!({ "type": "queue-operation", "operation": "enqueue", "timestamp": stamp(at_ms + 500) }), json!({ "type": "user", "timestamp": stamp(at_ms + 20_000), "message": { "content": text } })];
+        std::fs::write(folder.join("live.jsonl"), live.iter().map(Value::to_string).collect::<Vec<_>>().join("\n")).unwrap();
+        let mut typed = Typed { at_ms, ..typed_for(text) };
+        let given_up = at_ms + GIVE_UP * 1000 + 1000;
+        let herdr_named_only = std::fs::read_to_string(&named).ok();
+        assert!(!taken(Agent::Claude, herdr_named_only.as_deref(), &Draft::Empty, text, at_ms, true), "the conversation herdr names lacks it, as for a lead whose session the background daemon hosts");
+        let read = transcripts_since(Some(&named), Some(&folder), at_ms);
+        let taken_now = taken(Agent::Claude, read.as_deref(), &Draft::Empty, text, at_ms, true);
+        assert_eq!(move_on(&mut typed, &Draft::Empty, taken_now, given_up), (Outcome::Taken, false), "the folder's live conversation shows it taken");
+        let mut held = Typed { at_ms, ..typed_for("[from kebbie] a message nobody took") };
+        let shown = Draft::Typed(held.text.clone());
+        let still_held = taken(Agent::Claude, read.as_deref(), &shown, &held.text, at_ms, true);
+        assert_eq!(move_on(&mut held, &shown, still_held, given_up), (Outcome::NotDelivered, false), "a box still holding the text at 40 s is still not delivered");
+        assert_eq!(transcripts_since(None, Some(&folder), at_ms + 3_600_000), None, "a conversation not written since the text was typed is not read");
+        assert_eq!(transcripts_since(None, None, at_ms), None);
+        let source = include_str!("typing.rs");
+        for reader in ["pub fn advance(", "pub fn taken_by(", "fn transcript(&mut self) -> Option<String> {"] {
+            let body = source.split(reader).nth(1).unwrap().split("\n    }\n").next().unwrap().split("\n}").next().unwrap();
+            assert!(body.contains("transcripts_since("), "{reader} reads only the conversation herdr names");
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
 }
