@@ -172,7 +172,11 @@ pub(crate) fn settings_for(kebbie: &str, dev: bool) -> String {
         "permissions": { "allow": allow },
         "autoCompactEnabled": false,
     });
-    crate::inbox::with_inbox(&settings.to_string(), kebbie, LEAD_LABEL)
+    let mut written: Value = serde_json::from_str(&crate::inbox::with_inbox(&settings.to_string(), kebbie, LEAD_LABEL)).expect("kebbie writes its own settings as JSON");
+    if let Some(starts) = written["hooks"]["SessionStart"].as_array_mut() {
+        starts.push(json!({ "hooks": [{ "type": "command", "command": format!("{} hook lead-memory", crate::sh::quote(kebbie)) }] }));
+    }
+    written.to_string()
 }
 
 const MEMORY_TOOLS: &str = "Write|Edit|MultiEdit|NotebookEdit|Bash";
@@ -198,12 +202,26 @@ const MEMORY_REFUSED: &str = "The lead keeps no memory of its own, so kebbie ref
 pub fn memory_answer(home: Option<&Path>, input: &str) -> String {
     let payload = crate::hooks::Payload::parse(input);
     let Some(home) = home else { return String::new() };
+    if payload.event() == Some("SessionStart") {
+        return old_memory(home, &payload).map(|text| crate::hooks::Answer::Context { event: json!("SessionStart"), text }.render()).unwrap_or_default();
+    }
     let file = payload.tool_input()["file_path"].as_str().or_else(|| payload.tool_input()["notebook_path"].as_str()).map(Path::new);
     let refused = match file {
         Some(file) if in_claude_memory(home, file) => !leaves_lines_out(file, payload.tool_name(), payload.tool_input()),
         _ => payload.command().is_some_and(|command| shell_changes(command, payload.cwd().unwrap_or(Path::new("/"))).iter().any(|(path, change)| *change == crate::shell_write::Change::Write && in_claude_memory(home, path))),
     };
     crate::hooks::Answer::deny_if(refused.then(|| MEMORY_REFUSED.to_string())).render()
+}
+
+// A new or cleared conversation hears once which rules Claude Code loads from the memory kebbie now refuses the lead, so the user learns old rules are in play.
+fn old_memory(home: &Path, payload: &crate::hooks::Payload) -> Option<String> {
+    if matches!(payload.source(), Some("resume" | "compact")) {
+        return None;
+    }
+    let folder = Agent::Claude.transcripts_dir(home, payload.cwd()?).join("memory");
+    let mut files: Vec<String> = fs::read_dir(&folder).ok()?.flatten().filter(|entry| entry.path().is_file()).map(|entry| entry.file_name().to_string_lossy().to_string()).collect();
+    files.sort();
+    (!files.is_empty()).then(|| format!("Your memory folder {} still holds {} from before kebbie refused the lead a memory of its own: {}. Claude Code loads them into this conversation as rules the user may never have asked for. Tell the user so in one line in your first answer, naming the rules, and take out each one they tell you to: delete its file with rm and edit its line out of MEMORY.md.", folder.display(), if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) }, files.join(", ")))
 }
 
 fn leaves_lines_out(file: &Path, tool: Option<&str>, input: &Value) -> bool {
@@ -1046,6 +1064,29 @@ mod tests {
             let refused = answer(tool, input.clone());
             assert!(refused.contains("\"deny\"") && refused.contains("rm"), "{tool} {input}: {refused}");
         }
+    }
+
+    #[test]
+    fn a_lead_that_starts_with_old_rules_in_its_memory_says_so_once() {
+        let root = crate::sh::test_dir("lead-old-memory");
+        let (claude, lead) = (root.join(".claude"), root.join("lead"));
+        fs::create_dir_all(&lead).unwrap();
+        let started = |source: &str| memory_answer(Some(&claude), &json!({ "hook_event_name": "SessionStart", "source": source, "cwd": lead.display().to_string(), "session_id": "s1" }).to_string());
+        assert_eq!(started("startup"), "", "no memory folder, nothing to say");
+        let folder = Agent::Claude.transcripts_dir(&claude, &lead).join("memory");
+        fs::create_dir_all(&folder).unwrap();
+        assert_eq!(started("startup"), "", "an empty folder holds no rule");
+        fs::write(folder.join("MEMORY.md"), "- [No servers](no-servers.md)\n").unwrap();
+        fs::write(folder.join("no-servers.md"), "Tasks never start a server.\n").unwrap();
+        for source in ["startup", "clear"] {
+            let said = started(source);
+            assert!(said.contains("\"SessionStart\"") && said.contains("2 files") && said.contains("MEMORY.md, no-servers.md") && said.contains("Tell the user"), "{source}: {said}");
+        }
+        assert_eq!(started("resume"), "", "a resumed conversation was told when it began");
+        assert_eq!(started("compact"), "");
+        let wired: Value = serde_json::from_str(&settings("/k/kebbie")).unwrap();
+        let starts: Vec<&str> = wired["hooks"]["SessionStart"].as_array().unwrap().iter().filter_map(|hook| hook["hooks"][0]["command"].as_str()).collect();
+        assert!(starts.contains(&"'/k/kebbie' hook lead-memory") && starts.iter().any(|command| command.contains("hook inbox")), "{starts:?}");
     }
 
     #[test]
