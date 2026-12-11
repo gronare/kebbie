@@ -60,6 +60,7 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
     report.after = push_after(&report.state, &me, after)?;
     let worktree = git(cwd, &["rev-parse", "--show-toplevel"]).map(PathBuf::from).unwrap_or_else(|_| cwd.to_path_buf());
     let test_url = test_url.map(|given| crate::test_url::resolve(given, main_checkout(cwd).ok().and_then(|repo| crate::status::running_url(&repo, &worktree)).as_deref())).transpose()?;
+    crate::test_url::named_when_ready(report.state == "ready", test_url.is_some(), crate::test_url::load(&state_dir()?, &me).is_some(), report.state == "ready" && crate::test_url::server_running(&worktree))?;
     if let Some(url) = &test_url {
         crate::test_url::save(&state_dir()?, &me, url)?;
     }
