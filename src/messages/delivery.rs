@@ -113,6 +113,20 @@ fn deliver(dir: &Path, session: &Session, text: &str, type_into: TypeInto, sessi
 
 // A task with a question open waits for its answer: a message typed into it would start a turn and drop the question, so only the answer itself (about that question) reaches it.
 pub const QUESTION_HOLD: &str = "waits for the user's answer to its question";
+pub const READY_HOLD: &str = "is ready, and kebbie's notice asks nothing of it, so it goes with the next message that does";
+
+// A task whose latest report is ready waits on the user, so kebbie's notice waits too rather than waking it for nothing.
+fn ready(messages: &[Message], address: &str) -> bool {
+    address != LEAD_LABEL && super::latest_reports(messages).get(address).and_then(|report| report.report.as_ref()).is_some_and(|report| report.state == "ready")
+}
+
+fn quiet_notice(message: &Message, messages: &[Message]) -> bool {
+    message.held && message.kind.as_deref() == Some(NOTICE_KIND) && ready(messages, &message.to)
+}
+
+fn wakes(messages: &[Message], address: &str) -> bool {
+    messages.iter().any(|message| message.held && message.to == address && !quiet_notice(message, messages))
+}
 
 pub fn question_hold(about: Option<&str>, open_question: Option<&str>) -> Option<&'static str> {
     open_question.filter(|id| about != Some(*id)).map(|_| QUESTION_HOLD)
@@ -193,6 +207,10 @@ pub(super) fn flush_typing_in(dir: &Path, sessions: &[Session], type_into: TypeI
         }
         let Some(session) = sessions.iter().find(|session| session.address == message.to) else { continue };
         let open_question = questions::holding(&open, &session.address);
+        if quiet_notice(message, &messages) && !wakes(&messages, &session.address) {
+            note_why(dir, message, READY_HOLD)?;
+            continue;
+        }
         if let Some(why) = question_hold(message.about.as_deref(), open_question).or_else(|| reach_hold(dir, session, session_of)) {
             note_why(dir, message, why)?;
             continue;
@@ -362,12 +380,15 @@ pub(super) fn send_reaching_in(dir: &Path, from: &str, recipients: &[&Session], 
         let messages = load_in(dir);
         let open = questions::open_now(&messages);
         let question = open.iter().find(|question| question.from == session.address);
-        let earlier_held = messages.iter().any(|message| message.held && message.to == session.address);
+        let earlier_held = wakes(&messages, &session.address);
         let answering = question.is_some_and(|question| about == Some(question.id.as_str()));
+        let quiet: Vec<&Message> = messages.iter().filter(|message| message.to == session.address && quiet_notice(message, &messages)).collect();
+        let typed = quiet.iter().map(|notice| typed_form(notice)).chain([typed_text(from, &session.address, text)]).collect::<Vec<_>>().join("\n\n");
         let outcome = match question_hold(about, questions::holding(&open, &session.address)) {
             Some(reason) => Err(reason),
             None if earlier_held && !answering => Err("still has earlier messages held"),
-            None => match deliver(dir, session, &typed_text(from, &session.address, text), type_into, session_of) {
+            None if kind == Some(NOTICE_KIND) && ready(&messages, &session.address) => Err(READY_HOLD),
+            None => match deliver(dir, session, &typed, type_into, session_of) {
                 Err(DRAFT_HOLD) if typed_into.contains(&session.address) => Err(EARLIER_TYPING),
                 Ok(via) => {
                     if via != Via::Inbox {
@@ -391,12 +412,18 @@ pub(super) fn send_reaching_in(dir: &Path, from: &str, recipients: &[&Session], 
             record["kind"] = json!(kind);
         }
         append_in(dir, &record, ROTATE_BYTES)?;
+        if let Ok(via) = outcome {
+            for notice in &quiet {
+                append_in(dir, &json!({ "id": notice.id, "at": now(), "state": "delivered", "via": via.word() }), ROTATE_BYTES)?;
+            }
+        }
         if let Some(question) = question.filter(|_| answering) {
             append_in(dir, &json!({ "id": question.id, "at": now(), "state": "answered" }), ROTATE_BYTES)?;
         }
         report.push(match outcome {
             Ok(_) => format!("Told {}.", session.address),
             Err(QUESTION_HOLD) => format!("{0} {QUESTION_HOLD}; held until the user answers it, or the user or the lead runs kebbie release {0}.", session.address),
+            Err(READY_HOLD) => format!("{} {READY_HOLD}.", session.address),
             Err(reason) => format!("{} {reason}; held, and delivered when it is free.", session.address),
         });
     }

@@ -723,6 +723,31 @@ fn kebbies_notice_behind_a_draft_waits_as_a_notice() {
 }
 
 #[test]
+fn kebbies_notice_to_a_ready_task_waits_and_goes_with_the_next_message_that_asks_something() {
+    let dir = state("ready-notice");
+    write_log(&dir, &[json!({ "id": "r1", "at": 1, "from": "billing@web", "to": LEAD_LABEL, "text": "fixed", "state": "logged", "report": { "state": "ready", "next": "push" } })]);
+    let typed = std::cell::RefCell::new(Vec::new());
+    let mut type_into = |_: &str, text: &str, _: &str| { typed.borrow_mut().push(text.to_string()); Ok(Via::Typed) };
+    let task = session(Some("w1:p1"), Some("idle"));
+    let said = notice_locked_in(&dir, &task, "kebbie was updated", std::slice::from_ref(&task), &mut type_into).unwrap();
+    assert_eq!(said, [format!("billing@web {READY_HOLD}.")]);
+    append_in(&dir, &json!({ "id": "n2", "at": 3, "from": "kebbie", "to": "billing@web", "text": "You were resumed with the role of kebbie 0.45.0", "state": "held", "kind": NOTICE_KIND }), ROTATE_BYTES).unwrap();
+    flush_held_in(&dir, std::slice::from_ref(&task), &mut type_into, &|_, _| false, &|_, _| true).unwrap();
+    assert!(typed.borrow().is_empty(), "nothing wakes a ready task for a notice: {:?}", typed.borrow());
+    let told = send_locked_in(&dir, "kebbie", &[&task], "CI failed for abc", std::slice::from_ref(&task), None, None, &mut type_into).unwrap();
+    assert_eq!(told, ["Told billing@web."]);
+    let woke = typed.borrow().clone();
+    assert_eq!(woke.len(), 1, "one wake: {woke:?}");
+    assert!(woke[0].contains("kebbie was updated") && woke[0].contains("You were resumed") && woke[0].ends_with("CI failed for abc"), "{}", woke[0]);
+    assert!(load_in(&dir).iter().all(|message| !message.held), "the notices went with it");
+    write_log(&dir, &[json!({ "id": "r2", "at": 1, "from": "billing@web", "to": LEAD_LABEL, "text": "building", "state": "logged", "report": { "state": "working", "next": "nothing" } })]);
+    typed.borrow_mut().clear();
+    notice_locked_in(&dir, &task, "kebbie was updated", std::slice::from_ref(&task), &mut type_into).unwrap();
+    assert_eq!(typed.borrow().len(), 1, "a task at work hears it as before");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_tasks_end_drops_what_kebbie_held_for_it_so_a_later_task_by_that_name_never_gets_it() {
     let dir = state("ended");
     write_log(&dir, &[
