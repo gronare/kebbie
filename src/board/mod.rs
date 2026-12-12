@@ -99,7 +99,7 @@ use inbox::QuestionWindow;
 use input::Purpose;
 use link::Link;
 use message_log::{Fold, fold_file, load_fold, save_fold};
-use options::{busy, ongoing_entry};
+use options::{built_nothing, busy, ongoing_entry};
 use space::Process;
 use terminal::{init_terminal, restore_terminal};
 use threads::{DetailRequest, spawn_ci_watcher, spawn_detailer, spawn_refresher, spawn_restarter, spawn_routine_runner, spawn_update_checker};
@@ -128,7 +128,7 @@ enum Mode {
     Message(String),
     ConfirmDrop { path: PathBuf, name: String, force: bool, nudged: bool },
     ConfirmReset { path: PathBuf, name: String, nudged: bool },
-    ConfirmDone { path: PathBuf, name: String, nudged: bool },
+    ConfirmDone { path: PathBuf, name: String, discards: Vec<String>, nudged: bool },
     ConfirmDismiss { path: PathBuf, name: String, nudged: bool },
     ConfirmUnreviewed { item: Box<crate::status::Item>, path: PathBuf, nudged: bool },
     ConfirmQueued { name: String, about: String, now: bool, nudged: bool },
@@ -842,7 +842,7 @@ impl App {
             Mode::ItemCard(card) => self.handle_item_card(card, key, terminal),
             Mode::Comment { id, scroll, .. } => self.handle_comment_window(id, scroll, key, cancels),
             Mode::ConfirmReset { path, name, .. } => self.confirm_reset(path, name, key, cancels),
-            Mode::ConfirmDone { path, name, .. } => self.confirm_done(path, name, key, cancels),
+            Mode::ConfirmDone { path, name, discards, .. } => self.confirm_done(path, name, discards, key, cancels),
             Mode::ConfirmDismiss { path, name, .. } => self.confirm_dismiss(path, name, key, cancels),
             Mode::ConfirmUnreviewed { item, path, .. } => self.confirm_unreviewed(*item, path, key, cancels),
             Mode::ConfirmQueued { name, about, now, .. } => self.confirm_queued(name, about, now, key, cancels),
@@ -1223,7 +1223,15 @@ impl App {
                         let Some(path) = item.path.clone() else { return };
                         match act {
                             Act::Push => self.open_push(&item, path),
-                            Act::Done => self.mode = Mode::ConfirmDone { path, name: item.name, nudged: false },
+                            Act::Done if built_nothing(&item) => match crate::repo::changed_files(&path) {
+                                Ok(discards) if !discards.is_empty() => self.mode = Mode::ConfirmDone { path, name: item.name, discards, nudged: false },
+                                read => {
+                                    self.about("done", &item.name);
+                                    let why = read.err().unwrap_or_else(|| "git lists none now".to_string());
+                                    self.show(Notice::new(Tone::NotNow, "Not closed: kebbie could not read the changes it would discard").detail("why", why).next("Choose Done again once its row refreshes.").ok());
+                                }
+                            },
+                            Act::Done => self.mode = Mode::ConfirmDone { path, name: item.name, discards: Vec::new(), nudged: false },
                             _ => self.mode = Mode::ConfirmDrop { path, name: item.name, force: false, nudged: false },
                         }
                     }

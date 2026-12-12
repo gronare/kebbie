@@ -67,8 +67,17 @@ pub fn done(cwd: &Path, name: Option<&str>) -> Result<String> {
     done_landed(cwd, name, None)
 }
 
+// The board's Done on a task that built nothing: the uncommitted changes the user was shown, and only those, are discarded before it closes.
+pub fn done_discarding(cwd: &Path, name: Option<&str>, seen: &[String]) -> Result<String> {
+    close_with(cwd, name, None, Some(seen))
+}
+
 // landed: the commits a push already out named, which the branch no longer holds.
 pub fn done_landed(cwd: &Path, name: Option<&str>, landed: Option<&str>) -> Result<String> {
+    close_with(cwd, name, landed, None)
+}
+
+fn close_with(cwd: &Path, name: Option<&str>, landed: Option<&str>, discard: Option<&[String]>) -> Result<String> {
     let repo = main_checkout(cwd)?;
     let state = state_dir()?;
     let slot = match to_close(&repo, name, cwd, &state)? {
@@ -77,7 +86,7 @@ pub fn done_landed(cwd: &Path, name: Option<&str>, landed: Option<&str>) -> Resu
     };
     let address = peers::address(task_of(&slot), &name_of(&repo));
     let vault = crate::task_note::linked(&state, &address).and_then(|_| crate::vault_cli::detect());
-    close_task(cwd, name, vault.as_ref(), landed).map(|closed| closed.to_string())
+    close_task(cwd, name, vault.as_ref(), landed, discard).map(|closed| closed.to_string())
 }
 
 enum ToClose {
@@ -93,7 +102,7 @@ fn to_close(repo: &Path, name: Option<&str>, cwd: &Path, state: &Path) -> Result
     }
 }
 
-pub(super) fn close_task(cwd: &Path, name: Option<&str>, vault: Option<&crate::vault_cli::Cli>, landed: Option<&str>) -> Result<Notice> {
+pub(super) fn close_task(cwd: &Path, name: Option<&str>, vault: Option<&crate::vault_cli::Cli>, landed: Option<&str>, discard: Option<&[String]>) -> Result<Notice> {
     let repo = main_checkout(cwd)?;
     let found = match to_close(&repo, name, cwd, &state_dir()?)? {
         ToClose::Open(found) => found,
@@ -108,7 +117,7 @@ pub(super) fn close_task(cwd: &Path, name: Option<&str>, vault: Option<&crate::v
     let state = crate::lead::state_dir()?;
     let landed = landed.map(str::to_string).or_else(|| crate::ci::load(&state, &address).map(|watch| watch.pushed.commits).filter(|commits| !commits.is_empty()))
         .or_else(|| git(&slot.path, &["log", "--reverse", "--format=%h %s", &format!("{}..HEAD", crate::repo::tracking(&upstream))]).ok().filter(|commits| !commits.is_empty()));
-    let finished = finish_landed(&repo, &slot, &upstream, &crate::lead::state_dir()?, vault, landed.as_deref())?;
+    let finished = finish_landed(&repo, &slot, &upstream, &crate::lead::state_dir()?, vault, landed.as_deref(), discard)?;
     forget_closed(task_of(&slot), &repo, &state);
     let finished = name_open_halves(finished, task_of(&slot), &repo, &state, "done");
     Ok(match close_space(workspace) {
@@ -154,14 +163,14 @@ fn closed_before(repo: &Path, name: Option<&str>, state: &Path) -> Option<Notice
 
 #[cfg(test)]
 pub(super) fn finish(repo: &Path, slot: &Slot, upstream: &str, state: &Path, vault: Option<&crate::vault_cli::Cli>) -> Result<Notice> {
-    finish_landed(repo, slot, upstream, state, vault, None)
+    finish_landed(repo, slot, upstream, state, vault, None, None)
 }
 
-pub(super) fn finish_landed(repo: &Path, slot: &Slot, upstream: &str, state: &Path, vault: Option<&crate::vault_cli::Cli>, landed: Option<&str>) -> Result<Notice> {
+pub(super) fn finish_landed(repo: &Path, slot: &Slot, upstream: &str, state: &Path, vault: Option<&crate::vault_cli::Cli>, landed: Option<&str>, discard: Option<&[String]>) -> Result<Notice> {
     let task = task_of(slot);
-    if !is_clean(&slot.path)? {
-        return Notice::new(Tone::You, "Not closed: it has uncommitted changes").you("Commit them in its Space, or drop the task.").detail("task", task).err();
-    }
+    let built = !super::landed::made_nothing(&slot.path, upstream);
+    let outcome = if built { "its commits are on the default branch" } else { "it built nothing" };
+    let discarded = discard_unbuilt(slot, upstream, built, discard)?;
     if stashed(&slot.path, task) {
         return Notice::new(Tone::You, "Not closed: it has a stash").you("Apply and commit it in its Space, or drop it there with git stash drop.").detail("task", task).err();
     }
@@ -185,13 +194,13 @@ pub(super) fn finish_landed(repo: &Path, slot: &Slot, upstream: &str, state: &Pa
             Some(cli) => match crate::task_note::release_at_done(cli, state, &item, task, &name_of(repo)) {
                 crate::vault_cli::Released::Held(claim) => {
                     said.push(crate::task_note::held_text(&item, &claim, crate::backlog::today()));
-                    messages::to_lead(messages::ToLead::NoteUnsettled, &format!("{task} is done and its commits are on the default branch, but {} on {} has taken over its note {item}, so kebbie left the note open: settle it with the user.", claim.task, claim.machine))
+                    messages::to_lead(messages::ToLead::NoteUnsettled, &format!("{task} is done and {outcome}, but {} on {} has taken over its note {item}, so kebbie left the note open: settle it with the user.", claim.task, claim.machine))
                 }
                 crate::vault_cli::Released::Gone => {
                     said.push(crate::task_note::gone_text(&item));
-                    messages::to_lead(messages::ToLead::TaskEnded, &format!("{task} is done and its commits are on the default branch; its note {item} is gone from the vault, so there was nothing to close."))
+                    messages::to_lead(messages::ToLead::TaskEnded, &format!("{task} is done and {outcome}; its note {item} is gone from the vault, so there was nothing to close."))
                 }
-                crate::vault_cli::Released::Done => close_note(cli, task, &item, &mut said),
+                crate::vault_cli::Released::Done => close_note(cli, task, outcome, &item, &mut said),
             },
             None => messages::to_lead(messages::ToLead::NoteUnsettled, &crate::backlog::done_notice(task, &item)),
         };
@@ -201,9 +210,13 @@ pub(super) fn finish_landed(repo: &Path, slot: &Slot, upstream: &str, state: &Pa
     }
     said.extend(crate::vault_card::end(vault, state, &address));
     let main = upstream.trim_start_matches("origin/");
-    let mut closed = Notice::new(Tone::Done, format!("Closed: its work is on {main}")).next(format!("{} is free for the next task.", name_of(&slot.path)));
+    let headline = if built { format!("Closed: its work is on {main}") } else { "Closed: nothing was built".to_string() };
+    let mut closed = Notice::new(Tone::Done, headline).next(format!("{} is free for the next task.", name_of(&slot.path)));
     for note in said {
         closed = closed.detail("note", note);
+    }
+    if !discarded.is_empty() {
+        closed = closed.detail("discarded", discarded.join(", "));
     }
     if let Some(freed) = freed {
         closed = closed.detail("freed", freed);
@@ -211,15 +224,36 @@ pub(super) fn finish_landed(repo: &Path, slot: &Slot, upstream: &str, state: &Pa
     Ok(closed.detail("checkout", fast_forward_main(repo, upstream)?))
 }
 
-fn close_note(cli: &crate::vault_cli::Cli, task: &str, item: &str, said: &mut Vec<String>) -> Result<()> {
+// Uncommitted changes refuse a close, except on a task that never made a commit whose changes are exactly the ones the user saw and chose to discard.
+fn discard_unbuilt(slot: &Slot, upstream: &str, built: bool, seen: Option<&[String]>) -> Result<Vec<String>> {
+    let task = task_of(slot);
+    if is_clean(&slot.path)? {
+        return Ok(Vec::new());
+    }
+    let changes = crate::repo::changed_files(&slot.path)?;
+    if built || ahead_behind(&slot.path, upstream)?.0 > 0 {
+        return Notice::new(Tone::You, "Not closed: it has uncommitted changes").you("Commit them in its Space, or drop the task.").detail("task", task).err();
+    }
+    match seen {
+        None => Notice::new(Tone::You, "Not closed: nothing was built, but it has uncommitted changes").you("Close it with Done on the board, which names them and discards them, or commit them in its Space.").detail("task", task).detail("changes", changes.join(", ")).err(),
+        Some(seen) if seen != changes.as_slice() => Notice::new(Tone::NotNow, "Not closed: its uncommitted changes are not the ones you were shown").you("Choose Done again to see them as they are now.").detail("task", task).detail("changes", changes.join(", ")).err(),
+        Some(_) => {
+            git_writing(&slot.path, &["reset", "--quiet", "--hard"])?;
+            git_writing(&slot.path, &["clean", "-fdq"])?;
+            Ok(changes)
+        }
+    }
+}
+
+fn close_note(cli: &crate::vault_cli::Cli, task: &str, outcome: &str, item: &str, said: &mut Vec<String>) -> Result<()> {
     match crate::task_note::close(cli, item) {
         Ok(path) => {
             said.push(format!("closed ({path})"));
-            messages::to_lead(messages::ToLead::TaskEnded, &format!("{task} is done and its commits are on the default branch; kebbie closed its note {item}."))
+            messages::to_lead(messages::ToLead::TaskEnded, &format!("{task} is done and {outcome}; kebbie closed its note {item}."))
         }
         Err(error) => {
             said.push(format!("{item} could not be closed ({error})"));
-            messages::to_lead(messages::ToLead::NoteUnsettled, &format!("{task} is done and its commits are on the default branch, but kebbie could not close its note {item} ({error}): close it with the vault tools."))
+            messages::to_lead(messages::ToLead::NoteUnsettled, &format!("{task} is done and {outcome}, but kebbie could not close its note {item} ({error}): close it with the vault tools."))
         }
     }
 }
@@ -521,7 +555,7 @@ mod tests {
     fn done_drop_and_reset_forget_the_approval() {
         let source = include_str!("finish.rs");
         let body = |name: &str| { let start = source.find(&format!("\nfn {name}(")).or_else(|| source.find(&format!("\npub fn {name}("))).or_else(|| source.find(&format!("\npub(super) fn {name}("))).unwrap(); &source[start..start + source[start..].find("\n}\n").unwrap()] };
-        assert!(body("done").contains("done_landed(") && body("done_landed").contains("close_task(") && body("close_task").contains("forget_closed(") && body("forget_closed").contains("forget_approval("));
+        assert!(body("done").contains("done_landed(") && body("done_landed").contains("close_with(") && body("done_discarding").contains("close_with(") && body("close_with").contains("close_task(") && body("close_task").contains("forget_closed(") && body("forget_closed").contains("forget_approval("));
         assert!(body("discard").contains("forget_approval("));
         assert!(body("reset").contains("discard("));
         assert!(body("forget_closed").contains("review::forget(") && body("discard").contains("review::forget("), "a later task by the same name must not show this one's review");
@@ -571,6 +605,39 @@ mod tests {
     }
 
     #[test]
+    fn a_task_that_built_nothing_closes_by_discarding_only_the_changes_the_user_was_shown() {
+        let fake = crate::vault_cli::fake::Fake::new("finish-nothing");
+        fake.answer("task-close", r#"{"path":"Archive/billing.md"}"#);
+        let (dir, origin, built_slot, upstream) = task_with_a_commit("built");
+        let fresh = crate::tasks::pool::create_slot(&dir, "HEAD").unwrap();
+        git(&fresh.path, &["switch", "--quiet", "--create", "billing"]).unwrap();
+        let slot = find_task(&dir, Some("billing"), &dir).unwrap();
+        std::fs::write(slot.path.join("a"), "generated by setup").unwrap();
+        std::fs::write(slot.path.join("e"), "generated by setup").unwrap();
+        let state = state_of(&dir);
+        record_start(&started_file_in(&state, "billing", &dir).unwrap(), "Projects/billing.md").unwrap();
+        let refused = finish(&dir, &slot, &upstream, &state, Some(&fake.cli)).unwrap_err();
+        assert!(refused.contains("nothing was built") && refused.contains("a, e") && refused.contains("Done on the board"), "kebbie done alone discards nothing: {refused}");
+        let stale = finish_landed(&dir, &slot, &upstream, &state, Some(&fake.cli), None, Some(&["a".to_string()])).unwrap_err();
+        assert!(stale.contains("not the ones you were shown"), "a change the user was not shown is never discarded: {stale}");
+        assert_eq!(std::fs::read_to_string(slot.path.join("a")).unwrap(), "generated by setup");
+        let said = finish_landed(&dir, &slot, &upstream, &state, Some(&fake.cli), None, Some(&["a".to_string(), "e".to_string()])).unwrap().to_string();
+        assert!(said.contains("discarded: a, e") && said.contains("note: closed (Archive/billing.md)"), "{said}");
+        assert_eq!(fake.calls(), ["task close Projects/billing.md"], "its note is closed, never put back in the backlog beside the item the task filed");
+        assert!(said.contains("Closed: nothing was built"), "{said}");
+        assert!(find_task(&dir, Some("billing"), &dir).is_err(), "the worktree is freed");
+        std::fs::write(built_slot.path.join("a"), "work in progress").unwrap();
+        let unpushed = finish_landed(&dir, &built_slot, &upstream, &state, None, None, Some(&["a".to_string()])).unwrap_err();
+        assert!(unpushed.contains("Not closed: it has uncommitted changes"), "a task with commits of its own never has its changes discarded: {unpushed}");
+        git(&dir, &["update-ref", &format!("refs/remotes/{upstream}"), "built"]).unwrap();
+        let pushed = finish_landed(&dir, &built_slot, &upstream, &state, None, None, Some(&["a".to_string()])).unwrap_err();
+        assert!(pushed.contains("Not closed: it has uncommitted changes"), "nor once its commits are pushed and it works on: {pushed}");
+        assert_eq!(std::fs::read_to_string(built_slot.path.join("a")).unwrap(), "work in progress");
+        git(&dir, &["worktree", "remove", "--force", &fresh.path.to_string_lossy()]).unwrap();
+        cleanup(dir, origin, &built_slot);
+    }
+
+    #[test]
     fn done_clears_this_machines_claim_before_it_closes_and_leaves_a_note_another_machine_took_over() {
         let fake = crate::vault_cli::fake::Fake::new("finish-claim");
         fake.answer("task-release", r#"{"path":"Projects/billing.md","released":true,"claim":null}"#);
@@ -612,7 +679,7 @@ mod tests {
             cleanup(dir, origin, &slot);
         }
         let landed = include_str!("landed.rs");
-        assert!(landed.contains("close_task(repo, Some(task), vault.as_ref(), None)"), "a landed task closes through close_task and so clears its claim as done does");
+        assert!(landed.contains("close_task(repo, Some(task), vault.as_ref(), None, None)"), "a landed task closes through close_task and so clears its claim as done does");
     }
 
     #[test]
@@ -780,7 +847,7 @@ mod tests {
         let mut locked = writable.clone();
         locked.set_readonly(true);
         std::fs::set_permissions(&git_dir, locked).unwrap();
-        let cut_off = finish_landed(&dir, &slot, &upstream, &state, None, Some("abc1234 Bill in cents"));
+        let cut_off = finish_landed(&dir, &slot, &upstream, &state, None, Some("abc1234 Bill in cents"), None);
         std::fs::set_permissions(&git_dir, writable).unwrap();
         assert!(cut_off.is_err(), "the release stopped partway");
         let end = messages::load_in(&state).into_iter().rfind(|message| message.ended && message.to == peers::address("billing", &name_of(&dir)));

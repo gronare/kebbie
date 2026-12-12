@@ -10,7 +10,7 @@ use crate::status::{Group, Item};
 use super::{App, Column, Hit, Mode, Ongoing};
 use super::detail::task_links;
 use super::space::{Process, settings_of};
-use super::widgets::{Choice, Run, choice, menu_lines, modal, options_lines};
+use super::widgets::{Choice, Run, choice, menu_lines, modal, options_lines, plural};
 
 pub(super) fn task_choices(item: Option<&Item>, dev_server: Option<&str>, dev_worker: Option<&str>) -> Vec<Choice> {
     if let Some((now, drop)) = item.and_then(|item| item.start_now_means().zip(item.drop_means())) {
@@ -68,7 +68,8 @@ pub(super) fn task_choices(item: Option<&Item>, dev_server: Option<&str>, dev_wo
         }
         choices.push(match item.and_then(|item| item.git.as_ref()) {
             Some(git) if item.is_some_and(|item| item.landed.is_some()) => choice(Act::Done, "Done", &format!("its commits landed on {}: close it and free the worktree", trunk(git))),
-            Some(git) if git.ahead == 0 && git.uncommitted == 0 => choice(Act::Done, "Done", &format!("close it: everything is on {}, and the worktree is freed", trunk(git))),
+            Some(git) if git.ahead == 0 && git.changed == 0 => choice(Act::Done, "Done", &format!("close it: everything is on {}, and the worktree is freed", trunk(git))),
+            Some(git) if item.is_some_and(built_nothing) => choice(Act::Done, "Done", &format!("close it: nothing was built, its {} discarded and the worktree freed (asks first, naming them)", plural(git.changed, "uncommitted change") + if git.changed == 1 { " is" } else { " are" })),
             _ => choice(Act::Done, "Done", "already pushed elsewhere: close it and free the worktree"),
         });
     } else if let Some(accepted) = item.map(super::steps::accepted_run).filter(|accepted| *accepted > 0) {
@@ -107,7 +108,7 @@ pub(super) fn task_choices(item: Option<&Item>, dev_server: Option<&str>, dev_wo
         });
     }
     choices.push(choice(Act::Reset, "Reset", "stop it for good: its work goes, its backlog item comes back (asks first)"));
-    choices.push(choice(Act::Drop, "Drop", "throw the task away (asks first)"));
+    choices.push(choice(Act::Drop, "Drop", "end it as not done: its changes and commits go, and its note goes back to the backlog (asks first)"));
     choices
 }
 
@@ -118,6 +119,11 @@ pub(super) fn stage_choice(item: &Item, stages: bool) -> Option<Choice> {
     }
     let ready = item.git.as_ref().is_some_and(|git| git.ahead > 0) && !busy(item) && !item.awaiting_review() && item.ci.is_none();
     (stages && ready).then(|| choice(Act::Stage, "Put on local main to try it", "its commits go on the main checkout's main, unpushed, after any staged before it; it closes once you push main"))
+}
+
+// The branch never made a commit and its worktree holds changes, so Done discards them, and asks naming them.
+pub(super) fn built_nothing(item: &Item) -> bool {
+    item.landed.is_none() && item.ci.is_none() && item.git.as_ref().is_some_and(|git| git.made_nothing && git.ahead == 0 && git.changed > 0)
 }
 
 // Every commit is on the default branch and kebbie watches its CI or saw it land: nothing is left to rebase, tidy, push or keep rebased.
@@ -410,6 +416,16 @@ mod tests {
         let done = |item: &Item| task_choices(Some(item), None, None).into_iter().find(|choice| choice.act == Some(Act::Done)).unwrap().about;
         assert_eq!(done(&crate::status::tests::task(Some("idle"), None, 0)), "close it: everything is on main, and the worktree is freed", "a task kept open after its last push");
         assert_eq!(done(&crate::status::tests::task(Some("idle"), None, 2)), "already pushed elsewhere: close it and free the worktree");
+        let mut nothing = crate::status::tests::task(Some("idle"), None, 0);
+        nothing.git.as_mut().unwrap().changed = 3;
+        assert_eq!(done(&nothing), "already pushed elsewhere: close it and free the worktree", "a branch that made commits, pushed and kept open, never reads as having built nothing");
+        nothing.git.as_mut().unwrap().made_nothing = true;
+        assert!(built_nothing(&nothing));
+        assert_eq!(done(&nothing), "close it: nothing was built, its 3 uncommitted changes are discarded and the worktree freed (asks first, naming them)", "setup's files never leave a task that built nothing with drop as its only end");
+        nothing.landed = Some(crate::tasks::LandedUnsure::Turn);
+        assert!(!built_nothing(&nothing), "a task whose commits landed built something");
+        let drop = task_choices(Some(&crate::status::tests::task(Some("idle"), None, 0)), None, None).into_iter().find(|choice| choice.act == Some(Act::Drop)).unwrap().about;
+        assert!(drop.contains("not done") && drop.contains("back to the backlog"), "drop says what it does: {drop}");
     }
 
     fn watched(state: crate::ci::State, conclusion: &str) -> crate::ci::Watch {

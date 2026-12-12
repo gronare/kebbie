@@ -8,7 +8,7 @@ use ratatui::Frame;
 use crate::keys::Act;
 use crate::tasks;
 use super::{App, Hit, Mode};
-use super::widgets::{Choice, MUTED, confirm_lines, modal, options_lines, style};
+use super::widgets::{Choice, MUTED, confirm_lines, modal, options_lines, plural, style};
 
 impl App {
     pub(super) fn confirm_reset(&mut self, path: PathBuf, name: String, key: KeyEvent, cancels: bool) {
@@ -22,14 +22,19 @@ impl App {
         }
     }
 
-    pub(super) fn confirm_done(&mut self, path: PathBuf, name: String, key: KeyEvent, cancels: bool) {
+    pub(super) fn confirm_done(&mut self, path: PathBuf, name: String, discards: Vec<String>, key: KeyEvent, cancels: bool) {
         match key.code {
             KeyCode::Char('y') => {
                 self.about("done", &name);
-                self.task_in_background(&name, Some(path.clone().as_path()), "closing", format!("Closing {name}"), move || tasks::done(&path, None));
+                let label = format!("Closing {name}");
+                if discards.is_empty() {
+                    self.task_in_background(&name, Some(path.clone().as_path()), "closing", label, move || tasks::done(&path, None));
+                } else {
+                    self.task_in_background(&name, Some(path.clone().as_path()), "closing", label, move || tasks::done_discarding(&path, None, &discards));
+                }
             }
             _ if cancels => {}
-            _ => self.mode = Mode::ConfirmDone { path, name, nudged: true },
+            _ => self.mode = Mode::ConfirmDone { path, name, discards, nudged: true },
         }
     }
 
@@ -118,8 +123,15 @@ pub(super) fn draw_reset(frame: &mut Frame, name: &str, nudged: bool) {
     modal(frame, "reset".to_string(), confirm_lines(name, Some("Its changes and commits go, its Claude stops, its worktree is freed and its Space closes. The backlog item it came from returns."), "Reset this task?", nudged), 72);
 }
 
-pub(super) fn draw_done(frame: &mut Frame, name: &str, nudged: bool) {
-    modal(frame, "done".to_string(), confirm_lines(name, Some("Its commits are on the default branch already: its worktree is freed and its Space closes."), "Close this task as done?", nudged), 72);
+pub(super) fn draw_done(frame: &mut Frame, name: &str, discards: &[String], nudged: bool) {
+    modal(frame, "done".to_string(), confirm_lines(name, Some(&done_about(discards)), "Close this task as done?", nudged), 72);
+}
+
+fn done_about(discards: &[String]) -> String {
+    if discards.is_empty() {
+        return "Its commits are on the default branch already: its worktree is freed and its Space closes.".to_string();
+    }
+    format!("Nothing was built. Its {} {} discarded: {}. Its worktree is freed, its Space closes and its note is closed, not put back in the backlog.", plural(discards.len(), "uncommitted change"), if discards.len() == 1 { "is" } else { "are" }, tasks::and_list(discards))
 }
 
 pub(super) fn draw_dismiss(frame: &mut Frame, name: &str, nudged: bool) {
@@ -157,8 +169,10 @@ pub(super) fn draw_restart_lead(frame: &mut Frame, index: usize, why: &str) -> V
 
 pub(super) fn draw_drop(frame: &mut Frame, name: &str, force: bool, nudged: bool) {
     let question = if force { "Discard its changes and commits?" } else { "Drop this task?" };
-    modal(frame, "drop".to_string(), confirm_lines(name, None, question, nudged), 72);
+    modal(frame, "drop".to_string(), confirm_lines(name, Some(DROP_MEANS), question, nudged), 72);
 }
+
+pub(super) const DROP_MEANS: &str = "It ends as not done: its Claude stops, its worktree is freed, its Space closes and the note it started from goes back to the backlog. Use Done for a task whose work is finished.";
 
 #[cfg(test)]
 mod tests {
@@ -169,6 +183,15 @@ mod tests {
     use crate::board::test_support::*;
     use crate::board::Mode;
 
+
+    #[test]
+    fn done_on_a_task_that_built_nothing_names_the_changes_it_discards_and_the_note_it_closes() {
+        let about = super::done_about(&["Gemfile.lock".to_string(), "db/schema.rb".to_string()]);
+        assert!(about.starts_with("Nothing was built. Its 2 uncommitted changes are discarded: Gemfile.lock and db/schema.rb."), "{about}");
+        assert!(about.contains("not put back in the backlog"));
+        assert!(super::done_about(&[]).contains("on the default branch already"));
+        assert!(super::DROP_MEANS.contains("goes back to the backlog") && super::DROP_MEANS.contains("Done"), "the drop question says what a drop does");
+    }
     #[test]
     fn dismissing_a_red_ci_is_offered_only_on_a_red_ci_and_asks_first() {
         let mut item = crate::status::tests::task(Some("idle"), None, 1);
@@ -217,6 +240,29 @@ mod tests {
         let mut app = test_app(vec![held]);
         app.handle_normal(key(KeyCode::Char('p')));
         assert!(!matches!(app.mode, Mode::ConfirmUnreviewed { .. } | Mode::PushOpening { .. }), "a review still under way keeps refusing the push");
+    }
+
+    #[test]
+    fn d_on_a_task_that_built_nothing_asks_naming_the_changes_it_discards() {
+        let worktree = crate::sh::test_dir("built-nothing");
+        crate::repo::git(&worktree, &["init", "--quiet"]).unwrap();
+        crate::repo::git(&worktree, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "--allow-empty", "-m", "first"]).unwrap();
+        std::fs::write(worktree.join("Gemfile.lock"), "generated").unwrap();
+        let mut item = crate::status::tests::task(Some("idle"), Some("needs-you"), 0);
+        item.path = Some(worktree.clone());
+        item.git.as_mut().unwrap().changed = 1;
+        item.git.as_mut().unwrap().made_nothing = true;
+        let mut app = test_app(vec![item.clone()]);
+        app.handle_normal(key(KeyCode::Char('d')));
+        assert!(matches!(&app.mode, Mode::ConfirmDone { discards, .. } if discards == &["Gemfile.lock".to_string()]), "d asks, naming the file it discards");
+        let (rows, _) = render(&mut app, 120, 30);
+        let screen = rows.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(screen.contains("Nothing was built") && screen.contains("Gemfile.lock"), "{screen}");
+        std::fs::remove_file(worktree.join("Gemfile.lock")).unwrap();
+        let mut gone = test_app(vec![item]);
+        gone.handle_normal(key(KeyCode::Char('d')));
+        assert!(!matches!(gone.mode, Mode::ConfirmDone { .. }), "with nothing left to name, it never asks to discard");
+        std::fs::remove_dir_all(worktree).unwrap();
     }
 
     #[test]

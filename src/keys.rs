@@ -275,7 +275,7 @@ pub const TABLE: &[Binding] = &[
     Binding { act: Act::Tidy, on: &[Work], help: "tidy commits: its Claude reshapes them by the rules skill", hint: Hint::No },
     Binding { act: Act::Push, on: &[Work, Card], help: "push: its card and commits, all or the first few; joins its repo's push line, or leaves it when already in", hint: Hint::No },
     Binding { act: Act::Stage, on: &[Work], help: "put a ready task's commits on local main, unpushed, to try them from the main checkout (repos with worktree.stage_on_main); on a staged task, take them off again", hint: Hint::No },
-    Binding { act: Act::Done, on: &[Work, Card], help: "done: after you pushed elsewhere, or for a task with nothing to push (asks first)", hint: Hint::No },
+    Binding { act: Act::Done, on: &[Work, Card], help: "done: after you pushed elsewhere, or for a task with nothing to push; on one that built nothing it names and discards its uncommitted changes (asks first)", hint: Hint::No },
     Binding { act: Act::DismissCi, on: &[Work], help: "dismiss the red CI of a pushed task when the failure is not the code's: kept on record, and the task closes once its commits are on main (asks first)", hint: Hint::No },
     Binding { act: Act::RerunCi, on: &[Work], help: "re-run CI for a pushed task whose run failed or was cancelled: gh runs those runs again, and the task closes once they are green", hint: Hint::No },
     Binding { act: Act::Park, on: &[Work], help: "park the task until later (tomorrow, Monday, a date, or until you bring it back): it leaves its group, the lead's summaries and your notifications and keeps working; on a parked task, bring it back now", hint: Hint::No },

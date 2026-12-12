@@ -915,7 +915,7 @@ pub(super) fn deliver(repo: &Path, slot: &Slot, upstream: &str, through: Through
             tell_lead_pushed(&told);
             return Ok(said(Notice::new(Tone::Done, headline(false)).next(waits)).detail("checkout", follow_upstream(repo, upstream, &super::stage::load(state, repo))?).to_string());
         }
-        return Ok(match close_pushed(state, "push", told, |commits| close_task(repo, Some(&task), vault.as_ref(), Some(commits))) {
+        return Ok(match close_pushed(state, "push", told, |commits| close_task(repo, Some(&task), vault.as_ref(), Some(commits), None)) {
             Ok(closed) => {
                 let mut notice = said(Notice::new(Tone::Done, format!("{} and closed the task", headline(false))).next(closed.next.unwrap_or_default()));
                 notice.details.extend(closed.details);
@@ -1041,7 +1041,7 @@ pub fn after_ci(repo: &Path, task: &str, address: &str, told: &crate::ci::Pushed
         tell_lead_pushed(&landed);
         return Ok(waits);
     }
-    close_pushed(&state, "ci", landed, |commits| close_task(repo, Some(task), vault.as_ref(), Some(commits))).map(|closed| closed.detail("task", task).to_string())
+    close_pushed(&state, "ci", landed, |commits| close_task(repo, Some(task), vault.as_ref(), Some(commits), None)).map(|closed| closed.detail("task", task).to_string())
 }
 
 // The lead's notice is named before close runs, since the close forgets the task's title.

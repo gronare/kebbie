@@ -1372,7 +1372,7 @@ mod tests {
         let close = &source[source.find("\npub(super) fn close_task(").unwrap()..];
         let close = &close[..close.find("\n}\n").unwrap()];
         let finish = &source[source.find("\npub(super) fn finish_landed(").unwrap()..];
-        assert!(close.contains("finish_landed(&repo, &slot, &upstream, &crate::lead::state_dir()?, vault, landed.as_deref())") && close.contains("watch.pushed.commits") && finish.contains("messages::log_end_in(state, task, &name_of(repo), \"done\", landed, None)"), "done records the commits the push or its CI watch named");
+        assert!(close.contains("finish_landed(&repo, &slot, &upstream, &crate::lead::state_dir()?, vault, landed.as_deref(), discard)") && close.contains("watch.pushed.commits") && finish.contains("messages::log_end_in(state, task, &name_of(repo), \"done\", landed, None)"), "done records the commits the push or its CI watch named");
         fs::remove_dir_all(state).unwrap();
     }
 

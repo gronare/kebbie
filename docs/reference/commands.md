@@ -448,6 +448,8 @@ Mark the comment's reply as posted, which takes it off the board. Yours alone. S
 
 Close a task once every change on its branch is on the default branch, pushed as is, cherry-picked or squashed, and it has no uncommitted changes or stash. It closes its Space, deletes the branch (a task branch the worktree has left is kept while it has commits not on the default branch, and the closing line says so), frees the worktree, fast-forwards a clean main checkout and, with the vault, closes the task's note whatever it holds. Otherwise it names the missing commits.
 
+A task that built nothing, with no commit of its own, still closes as done when its worktree holds uncommitted changes, such as files its setup generated, but only from the board: Done names the changes, says they are discarded, and asks first. The close then discards exactly those changes and closes the task's note rather than putting it back in the backlog. `kebbie done` on such a task refuses and names the changes, and a task with commits of its own and uncommitted changes is refused either way.
+
 The task is recorded as done before its worktree is freed, so a close cut off partway, by a restart or an update, still counts as done for a task that waits for it. `kebbie done <name>` on a task closed as done, whole or cut off, says `Closed already` and clears what a cut-off close left, the Space it left on its free worktree among it, unless a task by that name is queued again. The keeper closes such a Space within a minute too, and a new task that takes the free worktree closes it first, so a closed task's Space never keeps its worktree from being reused. It needs the name: the freed worktree no longer holds the task. A branch git cannot delete is kept and named on the closing line; it never stops the close.
 
 You rarely need it. Every minute the keeper closes a task whose commits reached the default branch some other way than kebbie's push of that task: pushed with git, cherry-picked or rebased with conflict resolutions, squashed, or carried by another task's push.
@@ -482,7 +484,7 @@ One round of that check over every open task, as the keeper runs it every minute
 
 ### `kebbie drop [name] [--force]`
 
-Throw a task away. Refuses while it has uncommitted changes or unpushed commits, unless `--force`.
+Throw a task away: it ends as not done, and the note it was started from goes back to the backlog. Refuses while it has uncommitted changes or unpushed commits, unless `--force`. A task whose work is finished, a backlog item it filed among it, closes with `done` instead.
 
 ### `kebbie reset [name]`
 

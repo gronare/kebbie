@@ -39,7 +39,7 @@ pub(crate) use accept::commit_codes;
 pub(crate) use accept::open_commits;
 pub(crate) use approval::{ApprovedBy, approve, approved_at, awaits_check, fingerprint_at, record_approval, rules_check, rules_check_subject, rules_check_task, same_code, same_commits};
 pub(crate) use crate::agent::{Started, wait_for_prompt};
-pub(crate) use finish::{FORCE, done, done_landed, drop, drop_routine_ok, reset};
+pub(crate) use finish::{FORCE, done, done_discarding, done_landed, drop, drop_routine_ok, reset};
 pub(crate) use follow::{follow, follows, tick as follow_tick, toggle as toggle_follow};
 pub(crate) use history::{Commit, commits, draft_squash_message, reword, squash};
 pub(crate) use intent::{By as PushBy, Pending as PendingPush, Work as PushWork, after_red_ci, left as push_left, left_count as push_left_count, REPUSHES, pending as pending_push};
@@ -47,7 +47,7 @@ pub(crate) use left_spaces::{EVERY as LEFT_SPACES_EVERY, tick as left_spaces_tic
 pub(crate) use line::{complete as complete_pushes, heads as push_heads};
 pub(crate) use permitted::tick as push_permitted;
 pub(crate) use park::{all as parked_all, Parked, UNPARKED, load as park_of, morning_in as park_morning_in, park, park_address, unpark, unpark_address, until as park_until};
-pub(crate) use landed::{AfterCancel, EVERY as LANDED_EVERY, after_cancel, branch_runs, passed_later, Unsure as LandedUnsure, mark as landed_mark, tick as landed_tick, tick_cli as landed_tick_cli};
+pub(crate) use landed::{AfterCancel, EVERY as LANDED_EVERY, after_cancel, branch_runs, made_nothing, passed_later, Unsure as LandedUnsure, mark as landed_mark, tick as landed_tick, tick_cli as landed_tick_cli};
 pub(crate) use red_ci::{dismiss as dismiss_ci, dismissed as ci_dismissed, dismissed_in as ci_dismissed_in, outside as ci_outside, outside_reason as ci_outside_reason, over as red_ci_over};
 pub(crate) use launch::{Begun, Session, Start, awaits_first_prompt, begin, codex_restart_refusal, codex_resume_args, bypasses, follow_clear_in, latest_transcript, mark_awaits_prompt, new_session_id, not_the_tasks_session, on_profile, own_start_mode, plan_dir, speaks_for, kebbie_prompts, profile_of, cluster_at, record_session, recorded_agent, recorded_session_id, start, task_at, task_role, task_role_now, transcript};
 pub(crate) use plan::{Asked as SubtasksAsked, add_preparatory, investigator_added, noted_after as subtasks_noted_after, seen_in as subtasks_seen_in, subtasks};
@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn the_board_never_waits_on_the_vault_on_its_own_thread() {
         let board: String = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/board")).unwrap().map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap()).collect();
-        for call in ["tasks::done(", "tasks::reset(", "tasks::push(", "tasks::start(", "tasks::rebase("] {
+        for call in ["tasks::done(", "tasks::done_discarding(", "tasks::reset(", "tasks::push(", "tasks::start(", "tasks::rebase("] {
             for (at, _) in board.match_indices(call) {
                 let line = board[..at].rsplit('\n').next().unwrap_or_default();
                 assert!(line.contains("move ||") || line.contains("sender.send(") || line.contains("Arc::new(|path, through, keep_open, to|"), "{call} runs on the board's thread: {line}");

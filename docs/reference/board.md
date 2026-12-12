@@ -465,7 +465,7 @@ A question that asks first, as reset, drop and done do, takes `y` to go ahead an
 | `M` | Put on local main to try it; on a staged task, take it off again. | See below. |
 | `C` | Dismiss the CI of a pushed task: a red one whose failure is not the code's, a cancelled one you leave cancelled, one gh could not read, or a red one it inherited and waits on another push's fix for. Asks first. Yours alone. | The task's CI failed, was cancelled, is unknown or inherited a red. |
 | `G` | Re-run CI: gh runs the pushed commit's failed and cancelled runs again, and kebbie watches them as after a push, closing the task once they are green. | Every commit is on the default branch and its CI failed or was cancelled. |
-| `d` | Done: close a task you already pushed elsewhere and free its worktree. Asks first. | Claude is not mid-turn. |
+| `d` | Done: close a task you already pushed elsewhere, or one that built nothing, and free its worktree. Asks first; on a task that built nothing it names the uncommitted changes it discards. | Claude is not mid-turn. |
 | `a` | Let kebbie push it under your permission, or take that back. `done`, `drop` and `reset` take it back too. | It is a task, not pushed. |
 | `u` | Keep it rebased on main, or switch that off; `●` marks it on. | It is a task, not pushed. |
 | `Z` | Park it until later; on a parked task, bring it back now. | It is a task. |

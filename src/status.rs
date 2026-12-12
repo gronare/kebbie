@@ -140,6 +140,7 @@ pub struct Git {
     pub error: Option<String>,
     pub uncommitted_files: Vec<String>,
     pub push_to: Option<String>,
+    pub made_nothing: bool,
 }
 
 // How a prompt in the agent's own pane is answered, which the board shows while it waits there.
@@ -1293,7 +1294,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 path: Some(slot.path.clone()),
                 workspace,
                 agent,
-                git: Some(Git { upstream: upstream.clone(), ahead, behind, changed, uncommitted, approved, approved_by, head, error, uncommitted_files, push_to: shared_to.clone().or_else(|| rule.as_ref().map(|rule| push_to(repo, &upstream, rule, &task))) }),
+                git: Some(Git { upstream: upstream.clone(), ahead, behind, changed, uncommitted, approved, approved_by, head, error, uncommitted_files, push_to: shared_to.clone().or_else(|| rule.as_ref().map(|rule| push_to(repo, &upstream, rule, &task))), made_nothing: ahead == 0 && changed > 0 && tasks::made_nothing(&slot.path, &upstream) }),
                 report: reports.get(&address).map(|report| messages::shown_report(&log, report)),
                 question: questions.iter().find(|question| question.from == address).or_else(|| questions.iter().find(|question| crate::questions::kebbies_about(question, &address))).map(|question| (*question).clone()),
                 asked: asked_since_start(&log, &address),
@@ -1459,7 +1460,7 @@ pub(crate) mod tests {
         let mut item = Item {
             review: None, verdict: None, second: None, rules: None, permit: None, follows: false, bypass: false, profile: Some(crate::profiles::TASK.to_string()), server: false, worker: false, url: None, test_url: None, name: "billing".to_string(), title: None, place: "web".to_string(), repo: None, path: None, workspace: None,
             agent: status.map(|status| Agent { pane: "w1:p1".to_string(), status: status.to_string(), title: String::new(), context: None, answer: answer_in_space(crate::agent::Agent::Claude), kind: crate::agent::Agent::Claude }),
-            git: Some(Git { upstream: "origin/main".to_string(), ahead, behind: 0, changed: 0, uncommitted: 0, approved: true, approved_by: None, head: None, error: None, uncommitted_files: Vec::new(), push_to: None }),
+            git: Some(Git { upstream: "origin/main".to_string(), ahead, behind: 0, changed: 0, uncommitted: 0, approved: true, approved_by: None, head: None, error: None, uncommitted_files: Vec::new(), push_to: None, made_nothing: false }),
             report: report.map(|state| Message {
                 id: "1".to_string(), at: 0, from: "billing@web".to_string(), to: LEAD_LABEL.to_string(), text: "plan written".to_string(), held: false,
                 report: Some(Report { state: state.to_string(), next: "nothing".to_string(), head: None, after: Vec::new() }), ended: false, question: None, about: None, kind: None, landed: None, why: None, forced: false, fyi: false,

@@ -216,6 +216,14 @@ pub fn is_clean(path: &Path) -> Result<bool> {
     Ok(changed_count(path)? == 0)
 }
 
+// Every path git status shows: tracked changes and untracked files, sorted, so a list seen earlier compares equal while nothing changed.
+pub fn changed_files(path: &Path) -> Result<Vec<String>> {
+    let mut files: Vec<String> = git(path, &["diff", "--name-only", "HEAD"])?.lines().chain(git(path, &["ls-files", "--others", "--exclude-standard"])?.lines()).map(str::to_string).collect();
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
 // Tracked files with changes not committed yet; untracked files are not counted.
 pub fn uncommitted(path: &Path) -> Result<Vec<String>> {
     Ok(git(path, &["diff", "--name-only", "HEAD"])?.lines().map(str::to_string).collect())

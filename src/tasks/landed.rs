@@ -115,6 +115,11 @@ fn made(path: &Path, upstream: &str) -> Option<Made> {
     Some(Made { start, commits })
 }
 
+// The branch made no commit, so a push of it never happened: following main and cherry-picks are no work of its own.
+pub(crate) fn made_nothing(path: &Path, upstream: &str) -> bool {
+    made(path, &crate::repo::tracking(upstream)).is_some_and(|made| made.commits.is_empty())
+}
+
 // A branch rebased or reset onto main after its work landed keeps none of its commits, so those it made are looked for on main instead.
 pub(super) fn landed(path: &Path, upstream: &str) -> Result<bool> {
     let upstream = &crate::repo::tracking(upstream);
@@ -521,7 +526,7 @@ fn close_for_real(repo: &Path, task: &str) -> Result<Notice> {
     let state = crate::lead::state_dir()?;
     let address = peers::address(task, &name_of(repo));
     let vault = crate::task_note::linked(&state, &address).and_then(|_| crate::vault_cli::detect());
-    close_task(repo, Some(task), vault.as_ref(), None)
+    close_task(repo, Some(task), vault.as_ref(), None, None)
 }
 
 pub fn tick(state: &Path) -> Vec<String> {
