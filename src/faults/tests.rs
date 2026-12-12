@@ -103,7 +103,7 @@ fn a_fix_task_is_told_to_build_a_code_barrier_once_a_text_fix_did_not_hold() {
     let issue = Issue { id: "3f9a2c".to_string(), title: "The lead hands the user a command".to_string(), body: "What happened: x\nWhat I expected: y".to_string(), cause: Some("roles/lead.md".to_string()), barrier: Some("code".to_string()), history: vec!["files: src/lead.rs".to_string()], ..Issue::default() };
     let prompt = watch::fix_prompt(&issue, true, &["type sudo apt install mold (lead)".to_string()]);
     assert!(prompt.starts_with("The lead hands the user a command\n") && prompt.contains("kebbie issue 3f9a2c") && prompt.contains("- type sudo apt install mold (lead)") && prompt.contains("Files it names: src/lead.rs"), "{prompt}");
-    assert!(prompt.contains("reproduce the fault as it was met and see it happen") && prompt.contains("--after-push naming the check that reproduces it on the pushed build"), "{prompt}");
+    assert!(prompt.contains("reproduce the fault as it was met and see it happen") && prompt.contains("The regression test is the proof; only when the fault shows in the installed kebbie alone and no test reaches it, report ready with --after-push"), "{prompt}");
     assert!(prompt.contains("a text fix did not hold") && prompt.contains(watch::barrier_line("code")), "{prompt}");
     assert!(!watch::fix_prompt(&Issue { barrier: Some("role".to_string()), ..issue }, false, &[]).contains("did not hold"));
 }
