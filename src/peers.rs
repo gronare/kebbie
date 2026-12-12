@@ -277,14 +277,14 @@ fn prepare_line(agent: crate::agent::Agent, setup_skill: &str, command: Option<&
         let setup = command.map_or(String::new(), |command| format!(" It prepares the worktree with the repo's own command `{command}` (worktree.setup_command)."));
         if let Some(path) = crate::config::skill_path(setup_skill) {
             return match crate::config::quoted_file(&path) {
-                Ok(text) => format!("Before anything else, make this worktree runnable by the steps in `{}` (worktree.setup_skill), quoted below, without touching the main checkout, and leave a note in `{note}` on what you did.{setup}\n\n{text}\n\n", path.display()),
-                Err(error) => format!("Before anything else, make this worktree runnable without touching the main checkout: kebbie could not read worktree.setup_skill's file ({error}), so install its dependencies and create what it needs with the repo's own tools, and leave a note in `{note}` on what you did.{setup}"),
+                Ok(text) => format!("Before you build or run code here, make this worktree runnable by the steps in `{}` (worktree.setup_skill), quoted below, without touching the main checkout, and leave a note in `{note}` on what you did.{setup}\n\n{text}\n\n", path.display()),
+                Err(error) => format!("Before you build or run code here, make this worktree runnable without touching the main checkout: kebbie could not read worktree.setup_skill's file ({error}), so install its dependencies and create what it needs with the repo's own tools, and leave a note in `{note}` on what you did.{setup}"),
             };
         }
-        return format!("Before anything else, run the skill `{setup_skill}` and follow it: it makes this worktree runnable without touching the main checkout, and leaves a note in `{note}` on what it did.{setup}");
+        return format!("Before you build or run code here, run the skill `{setup_skill}` and follow it: it makes this worktree runnable without touching the main checkout, and leaves a note in `{note}` on what it did.{setup}");
     }
     let how = command.map_or("install its dependencies and create what it needs with the repo's own tools, never touching the main checkout".to_string(), |command| format!("run the repo's own setup command `{command}` from the worktree (worktree.setup_command)"));
-    format!("Before anything else, make this worktree runnable: {how}. Then write a short note in `{note}` on what you did.")
+    format!("Before you build or run code here, make this worktree runnable: {how}. Then write a short note in `{note}` on what you did.")
 }
 
 fn rules_line(rules_skill: &str) -> String {

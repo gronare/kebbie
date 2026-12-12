@@ -4,7 +4,7 @@ The skills the Claude Code plugin `kebbie@kebbie` ships, and the hooks kebbie gi
 
 | Skill | Run by | What it does |
 | --- | --- | --- |
-| `kebbie:set-up-worktree` | A task's Claude at the start of a task, or `/kebbie:set-up-worktree` | Makes the worktree runnable without touching the main checkout. The default `worktree.setup_skill`. |
+| `kebbie:set-up-worktree` | A task's Claude before it builds or runs code, or `/kebbie:set-up-worktree` | Makes the worktree runnable without touching the main checkout. The default `worktree.setup_skill`. |
 | `kebbie:work-rules` | A task's Claude when it commits, the reviewer, the lead, `tidy` | Commit rules. The default `task.rules_skill`. |
 | `kebbie:review` | The reviewer started by `kebbie review` | Reviews a task's branch independently and gives a verdict with located findings. |
 | `kebbie:keep-docs` | A task's Claude in a repo with `docs.required`, or when a review finding ends `(keep-docs)` | Updates the README and `docs/` in the same task as the change. |

@@ -6,6 +6,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### What's new
 
+- A task sets up its worktree only when it builds or runs code, so a research task starts on its question at once.
 - A task starts its own dev server with kebbie server, as w does; a sandboxed task asks you first on its row.
 - A fix task queued behind another starts once that one has pushed its whole branch, not after its CI, install and checks.
 - The fault watcher's fix tasks name a check after the push only when no test reaches the fault.
