@@ -10,16 +10,6 @@ use crate::keys::{self, Act};
 use crate::notice::{Notice, Tone};
 use super::App;
 
-// A tab of that name from an earlier run, with its shell back at the prompt, gets reused.
-fn idle_tab_pane(workspace: &str, label: &str) -> Option<String> {
-    let tabs: Vec<String> = herdr::tabs_in(workspace).ok()?.into_iter()
-        .filter(|tab| tab["label"] == label).filter_map(|tab| tab["tab_id"].as_str().map(str::to_string)).collect();
-    herdr::panes_in(workspace).ok()?.into_iter()
-        .filter(|pane| pane["tab_id"].as_str().is_some_and(|tab| tabs.iter().any(|candidate| candidate == tab)))
-        .filter_map(|pane| pane["pane_id"].as_str().map(str::to_string))
-        .find(|pane| matches!(herdr::foreground(pane), Ok(None)))
-}
-
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Process {
     Server,
@@ -66,20 +56,6 @@ impl Process {
 
 pub(super) fn settings_of(item: &Item) -> Option<config::Settings> {
     Some(config::resolve(Some(item.repo.as_deref()?)).ok()?.settings)
-}
-
-// export rather than a PORT= prefix, so the port reaches every part of a compound command; bash, zsh and fish all take it.
-fn server_command(command: &str, port: Option<u16>) -> String {
-    port.map_or_else(|| command.to_string(), |port| format!("export PORT={port}; {command}"))
-}
-
-fn busy_tab_pane(workspace: &str, label: &str) -> Option<String> {
-    let tabs: Vec<String> = herdr::tabs_in(workspace).ok()?.into_iter()
-        .filter(|tab| tab["label"] == label).filter_map(|tab| tab["tab_id"].as_str().map(str::to_string)).collect();
-    herdr::panes_in(workspace).ok()?.into_iter()
-        .filter(|pane| pane["tab_id"].as_str().is_some_and(|tab| tabs.iter().any(|candidate| candidate == tab)))
-        .filter_map(|pane| pane["pane_id"].as_str().map(str::to_string))
-        .find(|pane| matches!(herdr::foreground(pane), Ok(Some(_))))
 }
 
 // The review split's top pane runs kebbie review --view; its nvim pane below is no place to focus first.
@@ -151,13 +127,12 @@ impl App {
         })).flatten();
         let (workspace, path) = (workspace.clone(), path.clone());
         self.about(process.key(), &item.name);
-        self.task_in_background(&item.name, item.path.as_deref(), &format!("toggling its {}", process.key()), format!("Toggling {}'s {}", item.name, process.noun()), move || match busy_tab_pane(&workspace, &tab) {
-            Some(pane) => herdr::send_keys(&pane, &["ctrl+c"]).map(|_| Notice::new(Tone::Done, format!("Stopping {}", process.noun())).to_string()),
+        self.task_in_background(&item.name, item.path.as_deref(), &format!("toggling its {}", process.key()), format!("Toggling {}'s {}", item.name, process.noun()), move || match crate::dev_server::busy_tab_pane(&workspace, &tab) {
+            Some(pane) => crate::dev_server::stop(&pane).map(|_| Notice::new(Tone::Done, format!("Stopping {}", process.noun())).to_string()),
             None => {
                 let on = port.map(|port| format!(" on port {port}")).unwrap_or_default();
                 let at = url.map(|url| format!(" at {url}")).unwrap_or_default();
-                idle_tab_pane(&workspace, &tab).map(Ok).unwrap_or_else(|| herdr::create_tab(&workspace, &path, &tab))
-                    .and_then(|pane| herdr::run_in_pane(&pane, &server_command(&command, port)))
+                crate::dev_server::start(&workspace, &path, &tab, &command, port)
                     .map(|_| Notice::new(Tone::Done, format!("Started {}{on}{at}", process.noun())).detail("command", &command).detail("tab", &tab).to_string())
             }
         });
@@ -248,11 +223,5 @@ mod tests {
         let open = &source[source.find("fn open_review_in(").unwrap()..];
         let open = &open[..open.find("\n}\n").unwrap()];
         assert!(open.find("open_review_pane(workspace)").unwrap() < open.find("arg(\"split\")").unwrap(), "an open review is looked for before a split is made");
-    }
-
-    #[test]
-    fn w_exports_the_worktrees_port_only_when_one_is_recorded() {
-        assert_eq!(server_command("bin/dev", Some(3002)), "export PORT=3002; bin/dev");
-        assert_eq!(server_command("bin/dev", None), "bin/dev");
     }
 }

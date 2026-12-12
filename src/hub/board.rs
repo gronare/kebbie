@@ -407,8 +407,8 @@ fn plan(item: &status::Item, seen: &Seen) -> Plan {
 
 // kebbie's own questions on the task, at most the protocol's four, a stage named only while it waits on the user.
 fn kebbie_questions(address: &str, stages: Option<&[Stage]>, seen: &Seen) -> Option<Vec<KebbieQuestion>> {
-    let asked = seen.kebbie.get(address).filter(|asked| !asked.is_empty())?;
-    Some(asked.iter().rev().take(kebbie_hub_protocol::MAX_KEBBIE_QUESTIONS).rev().map(|asked| crate::kebbie_questions::wire(asked, stages.unwrap_or_default())).collect())
+    let wired: Vec<KebbieQuestion> = seen.kebbie.get(address)?.iter().filter_map(|asked| crate::kebbie_questions::wire(asked, stages.unwrap_or_default())).collect();
+    (!wired.is_empty()).then(|| wired[wired.len().saturating_sub(kebbie_hub_protocol::MAX_KEBBIE_QUESTIONS)..].to_vec())
 }
 
 // A task's latest obstacle as the phone shows it, with the decision on it; one decided in the lead's or the user's own words, which name no kind, stays off.

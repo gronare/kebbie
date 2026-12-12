@@ -22,6 +22,8 @@ A probe task is a worktree `wt1.<repo>` on a branch of a scratch repo in that te
 
 When the probe ends, the user's machine-wide state is exactly as it was before it ran. A probe's folder under your temp folder can stay, since kebbie clears that folder when the task ends; to remove one sooner, name the literal path the probe printed, as kebbie refuses an `rm` on a path the shell computes (`$VAR`, `$(…)`, backticks), which would stop you on a permission prompt only the user can answer.
 
+Your worktree's dev server, for work you check in a browser, is `{kebbie} server`: it starts the repo's `worktree.dev_server` in the server tab of your Space on your worktree's port, as the board's `w` does, and prints the address; `{kebbie} server --stop` stops it. herdr's pane commands belong to the user and kebbie, so this command is how your server runs. In a sandboxed task the server would run your worktree's code outside the sandbox, so the command puts the start to the user on your row and their answer reaches you as a message; work on meanwhile. When the repo has no dev server set, the command says so: ask the user for it.
+
 ## Your peers
 
 {peers}

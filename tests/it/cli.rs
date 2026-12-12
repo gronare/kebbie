@@ -676,6 +676,53 @@ fn away_mode_is_the_users_switch_and_the_lead_alone_decides_while_it_is_on() {
 }
 
 #[test]
+fn a_task_starts_and_stops_its_dev_server_in_its_spaces_server_tab_as_w_does_and_a_sandboxed_one_asks_the_user() {
+    let lab = Lab::new("server");
+    let (app, slot) = lab.task_fixture();
+    let slot_str = slot.to_str().unwrap();
+    let answers = lab.root.join("answers");
+    fs::write(answers.join("tab-list.json"), r#"{"result":{"tabs":[]}}"#).unwrap();
+    fs::write(answers.join("pane-list.json"), r#"{"result":{"panes":[]}}"#).unwrap();
+    fs::write(answers.join("tab-create.json"), r#"{"result":{"root_pane":{"pane_id":"p_server"}}}"#).unwrap();
+    for ok in ["pane-run", "pane-send-keys"] {
+        fs::write(answers.join(format!("{ok}.json")), r#"{"result":{}}"#).unwrap();
+    }
+    let runs = || lab.herdr_calls().into_iter().filter(|call| call[..2] == ["pane", "run"]).collect::<Vec<_>>();
+    let unset = lab.run(&["-C", slot_str, "server"]);
+    assert!(!unset.status.success() && stderr(&unset).contains("app has no dev server") && stderr(&unset).contains("kebbie ask"), "{}", stderr(&unset));
+    assert!(runs().is_empty(), "nothing runs without a dev_server");
+    let repos = lab.home.join(".config/kebbie/repos");
+    fs::create_dir_all(&repos).unwrap();
+    fs::write(repos.join("app.toml"), "[worktree]\ndev_server = \"npm run dev\"\n").unwrap();
+    fs::write(slot.join(".env"), "PORT=3002\n").unwrap();
+    let started = lab.run(&["-C", slot_str, "server"]);
+    assert!(started.status.success() && stdout(&started).starts_with("Started the dev server on port 3002 at http://localhost:3002"), "{}{}", stdout(&started), stderr(&started));
+    assert!(lab.herdr_calls().iter().any(|call| call[..2] == ["tab", "create"] && call.contains(&"w_task".to_string()) && call.contains(&"server".to_string()) && call.contains(&slot_str.to_string())), "a server tab in the task's own Space: {:?}", lab.herdr_calls());
+    assert_eq!(runs(), [["pane", "run", "p_server", "export PORT=3002; npm run dev"]], "the command w runs, on the worktree's port");
+    fs::write(answers.join("tab-list.json"), r#"{"result":{"tabs":[{"tab_id":"t_server","label":"server"}]}}"#).unwrap();
+    fs::write(answers.join("pane-list.json"), r#"{"result":{"panes":[{"pane_id":"p_server","tab_id":"t_server"}]}}"#).unwrap();
+    fs::write(answers.join("pane-process-info.json"), r#"{"result":{"process_info":{"shell_pid":1,"foreground_processes":[{"pid":2,"argv":["npm","run","dev"]}]}}}"#).unwrap();
+    let again = lab.run(&["-C", slot_str, "server"]);
+    assert!(again.status.success() && stdout(&again).contains("already runs at http://localhost:3002"), "{}", stdout(&again));
+    assert_eq!(runs().len(), 1, "a running server is left as it is");
+    let stopped = lab.run(&["-C", slot_str, "server", "--stop"]);
+    assert!(stopped.status.success() && stdout(&stopped).contains("Stopping the dev server"), "{}", stderr(&stopped));
+    assert!(lab.herdr_calls().iter().any(|call| *call == ["pane", "send-keys", "p_server", "ctrl+c"]), "{:?}", lab.herdr_calls());
+    fs::write(answers.join("pane-process-info.json"), r#"{"result":{"process_info":{"shell_pid":1,"foreground_processes":[]}}}"#).unwrap();
+    let marks = lab.state.join("sandboxed");
+    fs::create_dir_all(&marks).unwrap();
+    fs::write(marks.join(slot.canonicalize().unwrap().to_string_lossy().replace('%', "%25").replace('/', "%2F")), "").unwrap();
+    let sandboxed = lab.run(&["-C", slot_str, "server"]);
+    assert!(sandboxed.status.success() && stdout(&sandboxed).starts_with("Asked the user on your row"), "{}{}", stdout(&sandboxed), stderr(&sandboxed));
+    assert_eq!(runs().len(), 1, "a sandboxed task's server runs its own code outside the sandbox, so it waits for the user's Start");
+    let asked: serde_json::Value = serde_json::from_str(&fs::read_to_string(lab.state.join("kebbie-questions.json")).unwrap()).unwrap();
+    assert!(asked.as_array().unwrap().iter().any(|one| one["kind"] == "server" && one["address"] == "billing@app" && one["text"].as_str().unwrap().contains("npm run dev")), "{asked}");
+    let outside = lab.run(&["-C", app.to_str().unwrap(), "server"]);
+    assert!(!outside.status.success() && stderr(&outside).contains("kebbie server runs in a task's worktree"), "{}", stderr(&outside));
+    assert!(stdout(&lab.run(&["--help"])).contains("kebbie server [--stop]"));
+}
+
+#[test]
 fn a_task_reports_asks_and_messages_through_the_log_and_the_fake_herdr_sees_only_prompts() {
     let lab = Lab::new("talk");
     let (app, slot) = lab.task_fixture();
@@ -1516,11 +1563,11 @@ fn an_update_rewrites_codexs_rules_for_kebbie_and_only_on_a_machine_set_up_for_c
     let config = "model = \"gpt-6.1-sol\"\n";
     fs::write(codex.join("config.toml"), config).unwrap();
     let said = finish();
-    assert!(said.lines().any(|line| line == "Codex rules: 20 commands, rewrote ~/.codex/rules/kebbie.rules"), "{said}");
+    assert!(said.lines().any(|line| line == "Codex rules: 21 commands, rewrote ~/.codex/rules/kebbie.rules"), "{said}");
     let rules = fs::read_to_string(codex.join("rules/kebbie.rules")).unwrap();
     assert!(rules.contains("prefix_rule(pattern=[\"kebbie\", \"obstacle\"], decision=\"allow\")\n") && rules.contains("\"backlog\", \"--search\""), "{rules}");
     assert_eq!((fs::read_to_string(codex.join("rules/default.rules")).unwrap(), fs::read_to_string(codex.join("config.toml")).unwrap()), (default.to_string(), config.to_string()), "Codex's own rules and config stay");
-    assert!(finish().lines().any(|line| line == "Codex rules: 20 commands, up to date"));
+    assert!(finish().lines().any(|line| line == "Codex rules: 21 commands, up to date"));
 }
 
 #[test]

@@ -6,6 +6,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### What's new
 
+- A task starts its own dev server with kebbie server, as w does; a sandboxed task asks you first on its row.
 - A lead whose memory still holds rules from an earlier kebbie names them to you once as a conversation begins, so you know they are in play and can have them removed.
 - A task links the page to test on its row and on the phone, named with kebbie report --test-url.
 - A ready report while the task's dev server runs is refused until it names the page to test.

@@ -13,12 +13,15 @@ use crate::sh::Result;
 pub const ID_PREFIX: &str = "kq-";
 pub const VERIFY_KIND: &str = "kebbie-verify";
 pub const CLOSE_KIND: &str = "kebbie-close";
+pub const SERVER_KIND: &str = "kebbie-server";
+pub const SERVER_OPTIONS: [&str; 2] = ["Start", "Not now"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Verify,
     Solved,
     Close,
+    Server,
 }
 
 impl Kind {
@@ -27,6 +30,7 @@ impl Kind {
             Kind::Verify => "verify",
             Kind::Solved => "solved",
             Kind::Close => "close",
+            Kind::Server => "server",
         }
     }
 
@@ -38,6 +42,7 @@ impl Kind {
         match self {
             Kind::Verify | Kind::Solved => &VERIFY_OPTIONS,
             Kind::Close => &CLOSE_OPTIONS,
+            Kind::Server => &SERVER_OPTIONS,
         }
     }
 }
@@ -65,6 +70,7 @@ fn of_json(value: &Value) -> Option<Asked> {
         "verify" => Kind::Verify,
         "solved" => Kind::Solved,
         "close" => Kind::Close,
+        "server" => Kind::Server,
         _ => return None,
     };
     Some(Asked { id: value["id"].as_str()?.to_string(), address: value["address"].as_str()?.to_string(), kind, text: value["text"].as_str()?.to_string(), stage: value["stage"].as_str().map(str::to_string), at: value["at"].as_u64().unwrap_or_default() })
@@ -117,7 +123,7 @@ fn put(state: &Path, address: &str, kind: Kind, text: &str, stage: Option<&str>)
     }
     let asked = Asked { id: new_id(address, kind, &text, at), address: address.to_string(), kind, text, stage: stage.map(str::to_string), at };
     changed(state, |all| {
-        all.retain(|one| !(one.address == asked.address && one.kind == asked.kind && one.stage == asked.stage && (asked.stage.is_some() || matches!(one.kind, Kind::Close | Kind::Solved) || one.text == asked.text)));
+        all.retain(|one| !(one.address == asked.address && one.kind == asked.kind && one.stage == asked.stage && (asked.stage.is_some() || matches!(one.kind, Kind::Close | Kind::Solved | Kind::Server) || one.text == asked.text)));
         while all.iter().filter(|one| one.address == asked.address).count() >= MAX_KEBBIE_QUESTIONS {
             let Some(at) = all.iter().position(|one| one.address == asked.address) else { break };
             all.remove(at);
@@ -128,7 +134,9 @@ fn put(state: &Path, address: &str, kind: Kind, text: &str, stage: Option<&str>)
     if let Some(repo) = repo {
         crate::notify::send(&repo, &crate::notify::Notice::from(crate::notify::Event::Question, &asked.address, format!("{}: {}", asked.address, asked.text)));
     }
-    crate::hub::notices::send(&crate::hub::notices::About::Question { address: asked.address.clone(), text: asked.text.clone(), recommended: None }, None);
+    if kind != Kind::Server {
+        crate::hub::notices::send(&crate::hub::notices::About::Question { address: asked.address.clone(), text: asked.text.clone(), recommended: None }, None);
+    }
     Ok(asked)
 }
 
@@ -143,6 +151,11 @@ pub fn ask_solved(state: &Path, address: &str, text: &str) -> Result<Asked> {
 
 pub fn ask_close(state: &Path, address: &str, text: &str) -> Result<Asked> {
     put(state, address, Kind::Close, text, None)
+}
+
+// A sandboxed task's dev server runs its worktree's own code outside the sandbox, so it starts only on the user's Start.
+pub fn ask_serve(state: &Path, address: &str, text: &str) -> Result<Asked> {
+    put(state, address, Kind::Server, text, None)
 }
 
 // kebbie ask --verify from a task: a check only the user can make, asked beside the task's own question so the task builds on.
@@ -189,6 +202,7 @@ fn meanings(asked: &Asked, stages: &[Stage]) -> Vec<String> {
     let next = stage.and_then(|stage| stages.iter().skip_while(|one| one.id != stage.id).nth(1));
     match (asked.kind, stage) {
         (Kind::Close, _) => vec!["kebbie closes the task as done".to_string(), "The task stays open, and this question goes".to_string()],
+        (Kind::Server, _) => vec!["kebbie starts the task's dev server in the server tab of its Space, as w does".to_string(), "No server starts, and the task hears it".to_string()],
         (Kind::Verify, Some(stage)) => vec![
             match next {
                 Some(next) => format!("{} is met; {} can be pushed", stage.title, next.title),
@@ -202,11 +216,16 @@ fn meanings(asked: &Asked, stages: &[Stage]) -> Vec<String> {
     }
 }
 
-// The question as the phone gets it; a stage it names goes along only when the stage waits on the user's verification, as the protocol takes.
-pub fn wire(asked: &Asked, stages: &[Stage]) -> KebbieQuestion {
+// The question as the phone gets it; a stage it names goes along only when the stage waits on the user's verification, as the protocol takes. The protocol has no server question, so that one stays on the board.
+pub fn wire(asked: &Asked, stages: &[Stage]) -> Option<KebbieQuestion> {
     let options = asked.kind.labels().iter().zip(meanings(asked, stages)).enumerate().map(|(at, (label, meaning))| QuestionOption { label: label.to_string(), meaning, comment: asked.kind.verifies() && at == 2 }).collect();
     let stage = asked.stage.clone().filter(|id| stages.iter().any(|stage| stage.id == *id && stage.requirement.kind == RequirementKind::Verified && stage.state == kebbie_hub_protocol::StageState::Waiting));
-    KebbieQuestion { id: asked.id.clone(), kind: match asked.kind { Kind::Verify | Kind::Solved => KebbieQuestionKind::Verify, Kind::Close => KebbieQuestionKind::Close }, text: asked.text.clone(), options, stage, at: asked.at }
+    let kind = match asked.kind {
+        Kind::Verify | Kind::Solved => KebbieQuestionKind::Verify,
+        Kind::Close => KebbieQuestionKind::Close,
+        Kind::Server => return None,
+    };
+    Some(KebbieQuestion { id: asked.id.clone(), kind, text: asked.text.clone(), options, stage, at: asked.at })
 }
 
 // The questions as the board's inbox reads them, beside the tasks' own.
@@ -217,7 +236,7 @@ pub fn as_messages(state: &Path) -> Vec<Message> {
         Message {
             id: asked.id.clone(), at: asked.at, from: asked.address.clone(), to: USER_LABEL.to_string(), text: asked.text.clone(), held: false, report: None, ended: false,
             question: Some(Question { options, recommend: 0, plan: None, plan_at: None, comment, answered: false, waits: false, relayed: None, images: Vec::new(), mock: None, open_question: None }),
-            about: asked.stage.clone(), kind: Some(match asked.kind { Kind::Verify | Kind::Solved => VERIFY_KIND, Kind::Close => CLOSE_KIND }.to_string()), landed: None, why: None, forced: false, fyi: false,
+            about: asked.stage.clone(), kind: Some(match asked.kind { Kind::Verify | Kind::Solved => VERIFY_KIND, Kind::Close => CLOSE_KIND, Kind::Server => SERVER_KIND }.to_string()), landed: None, why: None, forced: false, fyi: false,
         }
     }).collect()
 }
@@ -236,6 +255,11 @@ pub fn answer_as(caller: &Caller, id: &str, choice: Option<usize>, comment: &str
 pub type Closer<'a> = &'a dyn Fn(&str) -> std::result::Result<String, String>;
 
 pub fn answer_in(state: &Path, caller: &Caller, id: &str, choice: Option<usize>, comment: &str, close: Closer) -> std::result::Result<String, String> {
+    answer_with(state, caller, id, choice, comment, close, &crate::dev_server::serve)
+}
+
+// Start on a server question starts the task's dev server through `serve`.
+pub fn answer_with(state: &Path, caller: &Caller, id: &str, choice: Option<usize>, comment: &str, close: Closer, serve: Closer) -> std::result::Result<String, String> {
     if !matches!(caller, Caller::User | Caller::Hub { .. }) {
         return Err(format!("answering kebbie's question is the user's call; {} cannot", crate::permit::describe(caller)));
     }
@@ -288,6 +312,16 @@ pub fn answer_in(state: &Path, caller: &Caller, id: &str, choice: Option<usize>,
         }
         (Kind::Close, Some(0)) => close(&asked.address)?,
         (Kind::Close, Some(_)) => format!("{} stays open.", asked.address),
+        (Kind::Server, Some(0)) => {
+            let started = serve(&asked.address)?;
+            tell(&asked.address, &format!("The user said Start to your dev server: {started}"));
+            format!("Started the dev server of {}.", asked.address)
+        }
+        (Kind::Server, _) => {
+            let said = if comment.is_empty() { String::new() } else { format!(": {comment}") };
+            tell(&asked.address, &format!("The user said Not now to starting your dev server{said}. No server runs; go on without it, or ask the user with kebbie ask when a check needs it, saying which."));
+            format!("No server starts for {}; told it.", asked.address)
+        }
         (Kind::Close, None) => {
             tell(&asked.address, &format!("The user, asked whether to close this task: {comment}"));
             format!("{} stays open; told it what you said.", asked.address)
@@ -374,10 +408,10 @@ mod tests {
         assert_eq!(question.options.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(), VERIFY_OPTIONS);
         assert_eq!((question.comment.as_slice(), shown[0].kind.as_deref()), (&[2][..], Some(VERIFY_KIND)), "Something is wrong takes what the user saw");
         let stage = |state| Stage { id: "backfill".into(), title: "Backfill".into(), state, requirement: kebbie_hub_protocol::Requirement { kind: RequirementKind::Verified, detail: Some("gone through".into()) }, through: None, pushed_at: None, met_at: None, note: None };
-        assert_eq!(wire(&asked, &[stage(kebbie_hub_protocol::StageState::Waiting)]).stage.as_deref(), Some("backfill"));
-        assert_eq!(wire(&asked, &[stage(kebbie_hub_protocol::StageState::Pushed)]).stage, None);
+        assert_eq!(wire(&asked, &[stage(kebbie_hub_protocol::StageState::Waiting)]).unwrap().stage.as_deref(), Some("backfill"));
+        assert_eq!(wire(&asked, &[stage(kebbie_hub_protocol::StageState::Pushed)]).unwrap().stage, None);
         let closing = put(&state, "billing@app", Kind::Close, "billing says it is done. Close it?", None).unwrap();
-        assert_eq!(wire(&closing, &[]).options.iter().map(|option| (option.label.as_str(), option.comment)).collect::<Vec<_>>(), [("Close", false), ("Not yet", false)]);
+        assert_eq!(wire(&closing, &[]).unwrap().options.iter().map(|option| (option.label.as_str(), option.comment)).collect::<Vec<_>>(), [("Close", false), ("Not yet", false)]);
         fs::remove_dir_all(state).unwrap();
     }
 
@@ -392,6 +426,26 @@ mod tests {
         assert!(answer_in(&state, &Caller::User, &asked.id, Some(0), "", &|address| Ok(format!("Closed {address}"))).is_ok());
         assert!(load(&state).is_empty(), "answered once it closed");
         assert_eq!(crate::faults::capture::HEARD.with(|heard| heard.borrow().clone()), [("billing@app".to_string(), Some("Close".to_string()), String::new())], "the answer reaches the fault watcher once it is carried out, and only then");
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn a_sandboxed_tasks_server_starts_only_on_the_users_start_and_stays_off_the_phone() {
+        let state = state();
+        let asked = ask_serve(&state, "billing@app", "billing@app asks to start its dev server with bin/dev. Start it?").unwrap();
+        let shown = as_messages(&state);
+        assert_eq!(shown[0].question.as_ref().unwrap().options.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(), SERVER_OPTIONS);
+        assert_eq!(shown[0].kind.as_deref(), Some(SERVER_KIND));
+        assert!(wire(&asked, &[]).is_none(), "the protocol has no server question, so the board alone asks it");
+        let not_now = answer_with(&state, &Caller::User, &asked.id, Some(1), "", &|_| unreachable!(), &|_| panic!("Not now starts nothing")).unwrap();
+        assert!(not_now.contains("No server starts"), "{not_now}");
+        assert!(load(&state).is_empty(), "Not now settles it");
+        let asked = ask_serve(&state, "billing@app", "billing@app asks to start its dev server with bin/dev. Start it?").unwrap();
+        let served = std::cell::RefCell::new(Vec::new());
+        let started = answer_with(&state, &Caller::User, &asked.id, Some(0), "", &|_| unreachable!(), &|address| { served.borrow_mut().push(address.to_string()); Ok("Started the dev server".to_string()) }).unwrap();
+        assert_eq!((started.as_str(), served.into_inner()), ("Started the dev server of billing@app.", vec!["billing@app".to_string()]));
+        assert!(load(&state).is_empty());
+        assert!(answer_as(&Caller::Task("billing@app".into()), &asked.id, Some(0), "").unwrap_err().contains("the user's call"), "the task cannot say Start for the user");
         fs::remove_dir_all(state).unwrap();
     }
 

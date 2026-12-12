@@ -28,6 +28,7 @@ mod config_edit;
 mod decisions;
 mod deploy_window;
 mod dev;
+mod dev_server;
 mod doctor;
 mod doctor_view;
 mod docs;
@@ -164,6 +165,9 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
                                   exists, else the unpushed commits, plus the given uncommitted files
                                   (--pane <id> moves that herdr pane along, --no-focus stays put)
   kebbie list [--json]            the pool's worktrees and their tasks, with each one's port and dev_url
+  kebbie server [--stop]          a task's own: start its worktree's dev server (worktree.dev_server) in the server
+                                  tab of its Space, with PORT set to the worktree's port, as the board's w does, and
+                                  print its port and dev_url; --stop stops it
   kebbie routes [--plain-http]    print a Caddy config with a site per pooled worktree with a port, at the host its
                                   dev_url names, proxied to localhost:<port>, for the repos that turn on
                                   worktree.dev_route (opt-in per repo); --plain-http serves each as http://<host> for
@@ -827,6 +831,7 @@ fn run(arguments: &Arguments) -> Result<String> {
             if forced { messages::tell_forced(to, Some(&text)) } else { messages::tell(&cwd, to, &text) }
         }
         Some("release") => messages::tell_forced(name.ok_or("kebbie release needs the task whose held messages go through")?, None),
+        Some("server") => arguments.only("server", &["--stop"]).and_then(|_| dev_server::command(&cwd, arguments.flag("--stop"))),
         Some("report") => report::report(&cwd, arguments.value("--state"), arguments.value("--next"), typed_file(&typed, arguments.value("--card")).as_deref(), &arguments.values_of("--after"), arguments.value("--after-push"), arguments.value("--verify-after-push"), arguments.value("--red-cause"), arguments.value(test_url::FLAG), &arguments.rest(1).join(" ")),
         Some("obstacle") if arguments.flag("--investigate") => obstacle::run(&cwd),
         Some("obstacle") => arguments.only("obstacle", &["--on"]).and_then(|_| obstacle::raise(&cwd, arguments.value("--on"), &arguments.rest(1).join(" "))),

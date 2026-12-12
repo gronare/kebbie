@@ -288,7 +288,7 @@ fn trusted_in(claude: &Value, dir: &Path) -> bool {
 // The deny rules and env rewrite name the rule, the push block holds when they are slipped, and the sandbox keeps the shell from passing as the user.
 pub(crate) fn settings(kebbie: &str, address: &str, dirs: Option<&TaskDirs>, sandbox: Option<&Policy>) -> String {
     let hook = json!([{ "hooks": [{ "type": "command", "command": format!("{} hook", crate::sh::quote(kebbie)) }] }]);
-    let allow = ["peers", "tell", "report", "ask", "subtasks", "steps", "stages", "order", "accepted", "routine ok"].map(|command| format!("Bash({kebbie} {command}:*)"));
+    let allow = ["peers", "tell", "report", "server", "ask", "subtasks", "steps", "stages", "order", "accepted", "routine ok"].map(|command| format!("Bash({kebbie} {command}:*)"));
     let evidence = json!([{ "matcher": "Bash", "hooks": [{ "type": "command", "command": format!("{} hook evidence {}", crate::sh::quote(kebbie), crate::sh::quote(address)) }] }]);
     let push_guard = json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": format!("{} hook push-guard", crate::sh::quote(kebbie)) }] });
     let mut hooks = json!({ "UserPromptSubmit": hook, "Stop": hook, "PreToolUse": [push_guard], "PostToolUse": evidence, "PostToolUseFailure": evidence });
@@ -969,7 +969,7 @@ mod tests {
         for (file, command) in &told {
             assert!(leaves(command) || user_only(command) || NOT_A_TASKS_SHELL.contains(&command.as_str()), "{file} tells an agent to run kebbie {command}: add it to TASK_COMMANDS if a task runs it, since inside the sandbox it cannot read kebbie's config or state, or to NOT_A_TASKS_SHELL if only the lead, the user or the reviewer does");
         }
-        for command in ["report", "ask", "obstacle", "found", "tell", "peers", "evidence", "routine ok", "link", "backlog add", "backlog --search", "backlog template", "backlog filed", "areas"] {
+        for command in ["report", "server", "ask", "obstacle", "found", "tell", "peers", "evidence", "routine ok", "link", "backlog add", "backlog --search", "backlog template", "backlog filed", "areas"] {
             assert!(told.iter().any(|(_, seen)| seen == command), "{command} is no longer in the task's instructions; drop it from TASK_COMMANDS");
         }
         for command in NOT_A_TASKS_SHELL {

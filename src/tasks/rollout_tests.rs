@@ -151,7 +151,7 @@ fn a_deploy_kebbie_cannot_see_is_asked_of_the_user_and_a_pushed_stage_keeps_its_
     assert_eq!(rolled.asked, ["Expand"]);
     let asked = crate::kebbie_questions::load(&state);
     assert!(asked[0].text.contains("cannot see it deploy (ci.watch is off)"), "{}", asked[0].text);
-    assert_eq!(crate::kebbie_questions::wire(&asked[0], &plan::load(&state, &address).map(|plan| shown(&plan.stages)).unwrap()).stage, None, "the phone gets no stage for a deploy, which the protocol keeps for a verification");
+    assert_eq!(crate::kebbie_questions::wire(&asked[0], &plan::load(&state, &address).map(|plan| shown(&plan.stages)).unwrap()).unwrap().stage, None, "the phone gets no stage for a deploy, which the protocol keeps for a verification");
     assert!(declare_as(&Caller::User, &state, &task, &dir, &["Contract:verified:the old name has no readers".to_string()]).unwrap_err().contains("pushed already"), "a pushed stage stays in the list");
     assert!(declare_as(&Caller::User, &state, &task, &dir, &["Expand:verified:it is out".to_string(), "Contract:deploy".to_string()]).unwrap_err().contains("requirement stays"));
     assert!(declare_as(&Caller::User, &state, &task, &dir, &["Contract:deploy".to_string(), "Expand:deploy".to_string()]).unwrap_err().contains("come first"));

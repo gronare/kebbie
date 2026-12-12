@@ -846,6 +846,7 @@ It is yours, or the lead's on your explicit choice. The lead's settings do not a
 | Command | What it does |
 | --- | --- |
 | `kebbie report --state <state> --next <step> <summary>` | Where the task stands and what you should do next. See [below](#kebbie-report). |
+| `kebbie server [--stop]` | Start the worktree's dev server (`worktree.dev_server`) in the `server` tab of the task's Space with `PORT` set to the worktree's port, as the board's `w` does, and print its port and `dev_url`; one already running is left as it is. A sandboxed task's server would run the worktree's own code outside the sandbox, so there the command asks the user on the task's row instead, Start or Not now, and the answer reaches the task as a message. `--stop` stops it. A repo without `dev_server` gets the reason and no server. See [Run a task's dev server](../how-to/run-dev-servers.md). |
 | `kebbie subtasks "<subtask>" …` | The task's subtasks before its first line of code, with `task.steps` on. See [`kebbie subtasks`](#kebbie-subtasks-name-subtask-). |
 | `kebbie subtasks add "<subtask>" --because "<why>"` | A subtask the plan turns out to need. See [`kebbie subtasks add`](#kebbie-subtasks-name-add-subtask---because-why). |
 | `kebbie subtasks on <id>` | The next commits go to that subtask. |
