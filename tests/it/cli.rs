@@ -745,6 +745,11 @@ fn a_task_reports_asks_and_messages_through_the_log_and_the_fake_herdr_sees_only
     std::thread::sleep(std::time::Duration::from_millis(1100));
     let unformed = lab.run(&["-C", slot_str, "report", "--state", "ready", "--next", "push and close", "refunds done"]);
     assert!(!unformed.status.success() && stderr(&unformed).contains("Not reported ready") && stderr(&unformed).contains("Add refunds: no body"), "a commit without a body is refused: {}", stderr(&unformed));
+    let config = fs::read_to_string(&lab.config).unwrap_or_default();
+    fs::write(&lab.config, format!("{config}\n[task]\nrules_skill = \"work-rules\"\n")).unwrap();
+    let own_skill = lab.run(&["-C", slot_str, "report", "--state", "ready", "--next", "push and close", "refunds done"]);
+    assert!(!own_skill.status.success() && stderr(&own_skill).contains("Add refunds: no body"), "the form holds under a rules skill of the user's own: {}", stderr(&own_skill));
+    fs::write(&lab.config, config).unwrap();
     git(&slot, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "--amend", "-m", "Add refunds\n\nThe billing page lists refunds now."]);
     let task_bin = lab.root.join("task-bin");
     fs::create_dir_all(&task_bin).unwrap();
@@ -2143,7 +2148,7 @@ fn a_task_lists_its_subtasks_unless_the_setting_is_off_and_only_the_user_accepts
     assert!(planned.status.success(), "kebbie steps is kebbie subtasks: {}", stderr(&planned));
     assert!(stdout(&planned).contains("◐ 1. Add refunds [add-refunds]  in progress · 1 commit") && stdout(&planned).contains("○ 2. Document refunds [document-refunds]"), "the commit so far is the subtask in progress's: {}", stdout(&planned));
     let unformed = lab.run_as("billing@app", &["-C", slot, "subtasks", "done"]);
-    assert!(!unformed.status.success() && stderr(&unformed).contains("Not marked done: a commit of Add refunds breaks rule 1"), "a subtask goes to you well formed: {}", stderr(&unformed));
+    assert!(!unformed.status.success() && stderr(&unformed).contains("Not marked done: a commit of Add refunds breaks the commit form"), "a subtask goes to you well formed: {}", stderr(&unformed));
     git(Path::new(slot), &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "--amend", "-m", "Add refunds\n\nRefunds list under each invoice."]);
     let sha = git(Path::new(slot), &["rev-parse", "HEAD"]);
     let shown = |lab: &Lab| -> serde_json::Value { serde_json::from_str(&stdout(&lab.run(&["-C", app, "subtasks", "billing", "--json"]))).unwrap() };

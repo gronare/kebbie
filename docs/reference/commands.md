@@ -645,7 +645,7 @@ Puts an open commit under that subtask, which keeps it from then on as it keeps 
 
 ### `kebbie subtasks [name] done [<id>]`
 
-Marks a subtask ready: its slice of the work is finished and waits for you to review and accept it. A subtask with commits counts as ready without it once a later subtask holds commits, and the last one once the task reports ready. Without an id, it marks the one commits go to now. A task's agent runs it in its worktree; you or the lead name the task. It is refused while the subtask holds no commit, and, with `kebbie:work-rules` as the rules skill, while one of its commits lacks a subject, a blank line and a body.
+Marks a subtask ready: its slice of the work is finished and waits for you to review and accept it. A subtask with commits counts as ready without it once a later subtask holds commits, and the last one once the task reports ready. Without an id, it marks the one commits go to now. A task's agent runs it in its worktree; you or the lead name the task. It is refused while the subtask holds no commit, and while one of its commits lacks a subject under 72 characters, a blank line and a body.
 
 A new commit goes to the subtask named with `on`, else to the first subtask not done; once every subtask is done, a commit opens an extra subtask titled by its subject. A subtask keeps its commits by their change: a clean rebase, a reworded message or a reorder keeps them in it, a commit whose change a fixup or an amend rewrote stays in its subtask by its subject, a commit with a new subject that leaves the same tree as one the subtask held, as squashing a subtask's commits into one in order does, takes that subtask, and a commit squashed into another stays with the subtask of the change beside it. While HEAD stands on an earlier commit of the branch, as a checkout to test one commit or an amend there leaves it, the branch's later commits keep their subtasks. Its commits need not lie together in the branch. A subtask counts as pushed once all its commits' changes are on the default branch, however they got there: `kebbie push`, a staged task you pushed with main, or a push from elsewhere.
 
@@ -919,7 +919,7 @@ Each is yours or the lead's. When a second task finds the same item, kebbie rais
 - With `ready`, a report while the task's latest recorded test run is red is refused unless `--red-cause "<the line that fails and why>"` names the cause it found; the card shows it as the task's decision.
 - A routine's task also lists its findings on a card with `needs-you`.
 - A report, `kebbie ask` and `kebbie obstacle` count only from the session kebbie recorded for the task whose worktree they run in: one from another Claude in that folder, such as a closed task's left open in a reused worktree, is refused with that reason, and its stop hook asks it for nothing. After a `/clear` the task's record moves to its new session. A command with no Claude session, from your own terminal, goes by its folder.
-- With `kebbie:work-rules` as the rules skill, `ready` is refused while a commit lacks a subject, a blank line and a body.
+- `ready` is refused while a commit lacks a subject under 72 characters, a blank line and a body, whichever rules skill is in effect.
 
 After a ready report the keeper starts the reviewer. It checks the commits against the rules skill, and against [`docs.required`](configuration.md#keys) in a repo that sets it:
 

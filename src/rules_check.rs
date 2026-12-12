@@ -37,11 +37,16 @@ const KINDS: [&str; 9] = ["md", "log", "running", "claude", "wanted", "again", "
 
 const KNOWN_TRAILERS: [&str; 5] = ["signed-off-by", "claude-session", "fixes", "refs", "reviewed-by"];
 
-// Rule 1 of kebbie:work-rules as far as a parse decides it: a subject, a blank line, then a body that is more than trailers.
+pub const SUBJECT_MAX: usize = 72;
+
+// The commit form every rules skill shares, as far as a parse decides it: a subject under SUBJECT_MAX characters, a blank line, then a body that is more than trailers.
 pub fn form_break(message: &str) -> Option<&'static str> {
     let lines: Vec<&str> = message.trim_end().lines().collect();
     if lines.first().is_none_or(|subject| subject.trim().is_empty()) {
         return Some("no subject line");
+    }
+    if lines[0].trim().chars().count() >= SUBJECT_MAX {
+        return Some("a subject of 72 characters or more");
     }
     if lines.get(1).is_some_and(|line| !line.trim().is_empty()) {
         return Some("no blank line between the subject and the body");
@@ -70,12 +75,9 @@ pub fn form_breaks(path: &Path, upstream: &str) -> Result<Vec<String>> {
     }).collect())
 }
 
-// A ready report whose commits break rule 1 is refused, while kebbie:work-rules is the rules skill in effect; another skill sets its own form.
+// A ready report whose commits break the commit form is refused, whichever rules skill is in effect.
 pub fn refuse_unformed(cwd: &Path) -> Result<()> {
     let repo = main_checkout(cwd)?;
-    if config::resolve(Some(&repo))?.settings.rules_skill.value != config::DEFAULT_RULES_SKILL {
-        return Ok(());
-    }
     let slot = tasks::find_task(&repo, None, cwd)?;
     let upstream = default_branch(&repo)?;
     refusal(&format!("{upstream}..HEAD"), &form_breaks(&slot.path, &upstream)?)
@@ -85,8 +87,8 @@ pub fn refusal(range: &str, breaks: &[String]) -> Result<()> {
     if breaks.is_empty() {
         return Ok(());
     }
-    let mut notice = crate::notice::Notice::new(crate::notice::Tone::NotNow, "Not reported ready: a commit breaks rule 1 of kebbie:work-rules, subject, blank line, body")
-        .next("Reword each commit below so its subject is followed by a blank line and a body that says why the change was needed and what the code now does, then report ready again.")
+    let mut notice = crate::notice::Notice::new(crate::notice::Tone::NotNow, "Not reported ready: a commit breaks the commit form, a subject under 72 characters, a blank line, a body")
+        .next("Reword each commit below so a subject under 72 characters is followed by a blank line and a body that says why the change was needed and what the code now does, then report ready again.")
         .detail("checked", range);
     for line in breaks {
         notice = notice.detail("commit", line);
@@ -440,11 +442,13 @@ mod tests {
         assert_eq!(form_break("fourth\n\nClaude-Session: https://claude.ai/x\n"), Some("no body that says why the change was needed and what the code now does"), "trailers alone are no body");
         assert_eq!(form_break("fourth\nthe body right below\n"), Some("no blank line between the subject and the body"));
         assert_eq!(form_break("\n\nbody\n"), Some("no subject line"));
+        assert_eq!(form_break(&format!("{}\n\nWhy it was needed.\n", "s".repeat(72))), Some("a subject of 72 characters or more"));
+        assert_eq!(form_break(&format!("{}\n\nWhy it was needed.\n", "å".repeat(71))), None, "the limit counts characters, not bytes");
         assert_eq!(form_break("Fix it\n\nThe reason in short: a colon in prose is no trailer.\n"), None);
         assert_eq!(form_break("Fix it\n\nReason: the header summed every repo.\n"), None, "a paragraph shaped like a trailer with no known key is a body");
         assert_eq!(form_break("Fix it\n\nReason: the header summed it\nSigned-off-by: Ada <a@b>\n"), Some("no body that says why the change was needed and what the code now does"), "a known key makes the paragraph trailers");
         let rules = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/work-rules/SKILL.md")).unwrap();
-        assert!(rules.contains("1. **Subject, blank line, body.**"), "the form kebbie checks is rule 1 of the skill it ships");
+        assert!(rules.contains("1. **Subject, blank line, body.** The subject names what changed, in under 72 characters."), "the form kebbie checks is rule 1 of the skill it ships");
     }
 
     #[test]

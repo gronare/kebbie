@@ -815,12 +815,8 @@ fn done_as(caller: &Caller, state: &Path, task: &Task, said: Option<&str>, forme
     })
 }
 
-// Rule 1 of kebbie:work-rules on the subtask's own commits, while it is the rules skill in effect, so a subtask goes to the user well formed.
+// The commit form on the subtask's own commits, whichever rules skill is in effect, so a subtask goes to the user well formed.
 fn unformed(task: &Task, subtask: &Subtask) -> Result<()> {
-    let repo = main_checkout(task.path)?;
-    if crate::config::resolve(Some(&repo))?.settings.rules_skill.value != crate::config::DEFAULT_RULES_SKILL {
-        return Ok(());
-    }
     let breaks: Vec<String> = subtask.commits.iter().filter_map(|commit| {
         let message = git(task.path, &["log", "-1", "--format=%B", &commit.sha]).ok()?;
         crate::rules_check::form_break(&message).map(|what| format!("{} {}: {what}", short(&commit.sha), commit.subject))
@@ -828,8 +824,8 @@ fn unformed(task: &Task, subtask: &Subtask) -> Result<()> {
     if breaks.is_empty() {
         return Ok(());
     }
-    let mut notice = crate::notice::Notice::new(crate::notice::Tone::NotNow, format!("Not marked done: a commit of {} breaks rule 1 of kebbie:work-rules, subject, blank line, body", subtask.title))
-        .next("Reword each commit below so its subject is followed by a blank line and a body that says why the change was needed and what the code now does, then mark it done again.");
+    let mut notice = crate::notice::Notice::new(crate::notice::Tone::NotNow, format!("Not marked done: a commit of {} breaks the commit form, a subject under 72 characters, a blank line, a body", subtask.title))
+        .next("Reword each commit below so a subject under 72 characters is followed by a blank line and a body that says why the change was needed and what the code now does, then mark it done again.");
     for line in breaks {
         notice = notice.detail("commit", line);
     }

@@ -322,7 +322,7 @@ fn done_marks_the_subtask_in_progress_or_the_one_named_ready_once_it_holds_a_com
     list_at(&state, &slot.path, &upstream, "billing@app", &["Model", "Command"]).unwrap();
     assert!(done_as(&Caller::Task("search@app".to_string()), &state, &task, None, false).unwrap_err().contains("writes its own subtasks"));
     let unformed = done_as(&Caller::Task("billing@app".to_string()), &state, &task, None, true).unwrap_err();
-    assert!(unformed.contains("Not marked done: a commit of Model breaks rule 1") && unformed.contains("fourth: no body"), "a subtask goes to the user well formed: {unformed}");
+    assert!(unformed.contains("Not marked done: a commit of Model breaks the commit form") && unformed.contains("fourth: no body"), "a subtask goes to the user well formed: {unformed}");
     crate::tasks::reword(&slot.path, &git(&slot.path, &["rev-parse", "HEAD"]).unwrap(), "fourth\n\nThe model holds refunds now.").unwrap();
     assert!(done_as(&Caller::Task("billing@app".to_string()), &state, &task, None, true).unwrap().contains("Model is ready"));
     let subtasks = listed_at(&state, &slot.path, &upstream, "billing@app");

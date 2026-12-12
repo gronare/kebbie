@@ -7,6 +7,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### What's new
 
 - A task starts its own dev server with kebbie server, as w does; a sandboxed task asks you first on its row.
+- A ready report is refused while a commit's subject runs to 72 characters or more, and the commit form is checked whichever rules skill a repo uses, not only kebbie:work-rules.
 - kebbie costs shows what each helper step (rules check, assessor, investigator and the other readers) cost over the last days, so a step can be weighed against what it catches.
 - A lead whose memory still holds rules from an earlier kebbie names them to you once as a conversation begins, so you know they are in play and can have them removed.
 - A task links the page to test on its row and on the phone, named with kebbie report --test-url.

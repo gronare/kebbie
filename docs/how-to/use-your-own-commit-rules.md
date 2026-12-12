@@ -16,7 +16,7 @@ Make tasks commit the way your team does. kebbie leaves commit style to a skill:
 3. Start a task, or restart a running one. New tasks follow the skill from their start, and a running task once it restarts. The reviewer checks by it from the next ready report.
 
 - If the reviewer gives no verdict, kebbie asks the lead to check by the same skill.
-- If you use your own skill, the reviewer checks the commit form your rules ask for. kebbie's own check of each commit's form (a subject, a blank line and a body) runs only with `kebbie:work-rules`.
+- kebbie checks each commit's form itself whichever skill you use: a subject under 72 characters, a blank line and a body. The reviewer checks the rest of what your rules ask for.
 
 ## Reshape a task's commits
 
