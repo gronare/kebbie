@@ -68,7 +68,7 @@ After an update, only kebbie's own recheck closes a kebbie issue as fixed. The k
 
 ## Only you answer a task's Claude's own prompt
 
-`kebbie choose` reads its caller from the process tree and refuses a task; that check is what holds. A task's settings also deny `kebbie choose` and name herdr's keystroke paths (`herdr pane send-keys`, `send-text`, `run`, `herdr agent send-keys`, `prompt`), but a deny rule matches only that literal spelling.
+`kebbie choose` reads its caller from the process tree and refuses a task; that check is what holds. A task's settings also deny `kebbie choose` and name herdr's keystroke paths (`herdr pane send-keys`, `send-text`, `run`, `herdr agent send-keys`, `prompt`), but a deny rule matches only that literal spelling. The task's shell hook refuses those herdr commands in the spellings a shell reaches them by (behind `env`, after `cd … &&`, inside `sh -c`), for Claude and Codex tasks alike, and its refusal names `kebbie server`, the way a task starts its worktree's dev server. That command runs outside the sandbox and starts the repo's dev command, whose script lives in the worktree the task writes, so for a sandboxed task it starts nothing itself: it puts a Start or Not now question on the task's row, and the server starts on the user's Start, from the board. The phone does not show that question.
 
 The lead's settings do not allow `kebbie choose`, so Claude Code asks you before the lead runs it while your own settings hold no allow rule for it.
 

@@ -4,6 +4,8 @@ use crate::hooks::{Answer, Payload};
 
 const REASON: &str = "A task never pushes: kebbie refuses git push in a task's shell in every form but one, a plain git push whose every destination is a repository in the task's own temp folder, such as a probe's bare origin. The user pushes from the board, or the lead with kebbie push for a task the user gave push permission; report ready when the work is done.";
 const COMPUTED_REMOVAL: &str = "kebbie refuses rm, rmdir and unlink on a path the shell computes ($VAR, $(…) or backticks): Claude Code would stop on a permission prompt only the user can answer. Leave a probe's folder in the task's temp folder, which kebbie clears when the task ends, or remove it by the literal path the probe printed.";
+const PANE_COMMAND: &str = "A task has no herdr pane or agent commands: they type into the user's panes. Your worktree's dev server starts with kebbie server, in the server tab of your Space as the board's w does, and kebbie server --stop stops it; a message to another session goes through kebbie tell.";
+pub const PANE_TYPING: [&str; 5] = ["pane send-keys", "pane send-text", "pane run", "agent send-keys", "agent prompt"];
 const REMOVERS: [&str; 3] = ["rm", "rmdir", "unlink"];
 const SHELLS: [&str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "fish"];
 const WRAPPERS: [&str; 13] = ["env", "command", "exec", "nohup", "time", "nice", "sudo", "doas", "xargs", "timeout", "stdbuf", "caffeinate", "builtin"];
@@ -289,6 +291,14 @@ pub fn removes_computed(line: &str) -> bool {
     simple_commands(line).iter().any(|command| command.words.first().is_some_and(|first| REMOVERS.contains(&base(first))) && command.words[1..].iter().any(|word| word.contains(['$', '`'])))
 }
 
+// Whether a shell command line has herdr type into a pane or an agent's box, which only the user and kebbie do.
+pub fn types_into_pane(line: &str) -> bool {
+    simple_commands(line).iter().any(|command| command.words.first().is_some_and(|first| base(first) == "herdr") && {
+        let words: Vec<&str> = command.words[1..].iter().filter(|word| !word.starts_with('-')).map(String::as_str).collect();
+        words.windows(2).take(2).any(|pair| PANE_TYPING.contains(&pair.join(" ").as_str()))
+    })
+}
+
 // The PreToolUse hook on a task's shell commands, Claude's and Codex's alike; cluster says what the task's kubectl and helm may reach.
 pub fn hook(input: &str, cluster: crate::kube_guard::Cluster) -> String {
     answer(&Payload::parse(input), cluster).render()
@@ -302,6 +312,8 @@ pub(crate) fn answer(payload: &Payload, cluster: crate::kube_guard::Cluster) -> 
         Some(REASON.to_string())
     } else if removes_computed(command) {
         Some(COMPUTED_REMOVAL.to_string())
+    } else if types_into_pane(command) {
+        Some(PANE_COMMAND.to_string())
     } else {
         crate::kube_guard::refusal(command, cluster, &within)
     };
@@ -312,6 +324,18 @@ pub(crate) fn answer(payload: &Payload, cluster: crate::kube_guard::Cluster) -> 
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn a_task_typing_into_a_pane_is_refused_and_sent_to_kebbie_server() {
+        for line in ["herdr pane run p_1 'bin/dev'", "herdr pane send-keys p_1 enter", "herdr pane send-text p_1 hi", "herdr agent prompt lead hi", "herdr agent send-keys lead enter", "/usr/local/bin/herdr pane run p_1 x", "cd /x && herdr pane run p_1 x", "sh -c 'herdr pane run p_1 bin/dev'", "env PORT=3002 herdr pane run p_1 x", "herdr --socket /run/h.sock pane run p_1 x"] {
+            let decision: Value = serde_json::from_str(&hook(&json!({ "tool_name": "Bash", "tool_input": { "command": line } }).to_string(), crate::kube_guard::Cluster::None)).unwrap();
+            assert_eq!(decision["hookSpecificOutput"]["permissionDecision"], "deny", "{line:?}");
+            assert!(decision["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("dev server starts with kebbie server"), "{decision}");
+        }
+        for line in ["herdr pane read p_1", "herdr agent read p_1 --lines 20", "herdr pane list", "echo herdr pane run", "herdr pane read pane run"] {
+            assert!(!types_into_pane(line), "{line:?} is let through");
+        }
+    }
 
     #[test]
     fn every_way_a_shell_reaches_git_push_is_refused() {

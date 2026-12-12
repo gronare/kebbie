@@ -312,7 +312,7 @@ pub(crate) fn settings(kebbie: &str, address: &str, dirs: Option<&TaskDirs>, san
     }
     let mut deny = vec!["Bash(git push:*)".to_string()];
     deny.extend(crate::permit::USER_ONLY.iter().map(|command| format!("Bash({kebbie} {command}:*)")));
-    deny.extend(["herdr pane send-keys", "herdr pane send-text", "herdr pane run", "herdr agent send-keys", "herdr agent prompt"].map(|command| format!("Bash({command}:*)")));
+    deny.extend(crate::push_guard::PANE_TYPING.map(|command| format!("Bash(herdr {command}:*)")));
     if sandbox.is_some() {
         deny.extend(Protected::here().deny_rules(kebbie, dirs));
     }
