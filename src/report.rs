@@ -262,7 +262,7 @@ pub fn red_gate(runs: &[crate::evidence::Run], cause: Option<&str>) -> Result<Op
     }
 }
 
-// A check after the push is the task's to run, so it goes with a ready report, one line the board shows under CI running.
+// A check after the push is the task's to run, so it goes with a ready report; it comes back to the task whole, and the board cuts it to one line under CI running.
 pub fn check_goes_with(state: &str, after_push: Option<&str>) -> Result<Option<String>> {
     let Some(check) = after_push else { return Ok(None) };
     if state != "ready" {
@@ -271,9 +271,6 @@ pub fn check_goes_with(state: &str, after_push: Option<&str>) -> Result<Option<S
     let check = check.split_whitespace().collect::<Vec<_>>().join(" ");
     if check.is_empty() {
         return Err(format!("--after-push needs what you verify once the push lands: {USAGE}"));
-    }
-    if check.chars().count() > CHECK_LIMIT {
-        return Err(format!("--after-push is over {CHECK_LIMIT} characters; the board shows it on one line, so name the check, not its steps"));
     }
     Ok(Some(check))
 }
@@ -836,7 +833,7 @@ mod tests {
         assert_eq!(check_goes_with("needs-you", None), Ok(None));
         assert!(check_goes_with("needs-you", Some("the old key gets 401")).unwrap_err().contains("--after-push goes with --state ready"));
         assert!(check_goes_with("ready", Some(" ")).unwrap_err().contains("needs what you verify"));
-        assert!(check_goes_with("ready", Some(&"x".repeat(CHECK_LIMIT + 1))).unwrap_err().contains("name the check, not its steps"));
+        assert_eq!(check_goes_with("ready", Some(&"step ".repeat(CHECK_LIMIT))), Ok(Some("step ".repeat(CHECK_LIMIT).trim_end().to_string())), "a long check is kept whole for the task that runs it");
         let state = crate::sh::test_dir("report-check");
         assert_eq!(check_in(&state, "billing@app"), None);
         save_check(&state, "billing@app", "the old key gets 401").unwrap();

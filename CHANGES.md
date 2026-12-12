@@ -9,6 +9,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A task starts its own dev server with kebbie server, as w does; a sandboxed task asks you first on its row.
 - A fix task queued behind another starts once that one has pushed its whole branch, not after its CI, install and checks.
 - The fault watcher's fix tasks name a check after the push only when no test reaches the fault.
+- A card with text after its bold headline, or before its first part, is taken with that text under Built, and a long --after-push check is kept whole, where both were refused.
 - A ready report starts no rules reviewer and, under review.auto suggest, no assessor: kebbie checks the commit form itself, and the lead or kebbie pushes under your permission once the form holds and the tests are green.
 - A ready report is refused while a commit's subject runs to 72 characters or more, and the commit form is checked whichever rules skill a repo uses, not only kebbie:work-rules.
 - kebbie costs shows what each helper step (rules check, assessor, investigator and the other readers) cost over the last days, so a step can be weighed against what it catches.

@@ -144,9 +144,15 @@ pub struct Build {
     pub again: bool,
 }
 
+const SHOWN_CHECK: usize = 200;
+
 impl Check {
     pub fn new(what: &str) -> Check {
         Check { what: what.to_string(), asked: None, passed: false, build: None }
+    }
+
+    pub fn shown(&self) -> String {
+        crate::faults::clipped(&self.what, SHOWN_CHECK)
     }
 
     fn to_json(&self) -> Value {
@@ -223,7 +229,7 @@ impl Watch {
     }
 
     fn then_checks(&self) -> String {
-        self.pushed.check.as_ref().map(|check| format!(" · then checks: {}", check.what)).unwrap_or_default()
+        self.pushed.check.as_ref().map(|check| format!(" · then checks: {}", check.shown())).unwrap_or_default()
     }
 
     // The workflows that were cancelled once every run is done and none failed: the watch then follows a newer run of the branch, if one holds the commit.
@@ -246,10 +252,10 @@ impl Watch {
             State::Unknown { error, refused: true, .. } => format!("CI unknown: GitHub refused to re-run the deploy of {} for {} min ({}); G re-runs it, C dismisses it", self.short(), UNREADABLE_AFTER / 60, error.split_whitespace().collect::<Vec<_>>().join(" ")),
             State::Unknown { error, .. } => format!("CI unknown: gh could not read the runs of {} for {} min ({}); C dismisses it", self.short(), UNREADABLE_AFTER / 60, error.split_whitespace().collect::<Vec<_>>().join(" ")),
             State::Running if self.pushed.inherited.is_some() => self.pushed.inherited.as_ref().map(Inherited::note).unwrap_or_default(),
-            State::Running if self.building().is_some() => format!("CI green: kebbie updates the installed kebbie to {} before the check after the push: {}", self.short(), self.pushed.check.as_ref().map_or("", |check| check.what.as_str())),
+            State::Running if self.building().is_some() => format!("CI green: kebbie updates the installed kebbie to {} before the check after the push: {}", self.short(), self.pushed.check.as_ref().map_or(String::new(), Check::shown)),
             State::Running if self.checking().is_some_and(|check| check.passed) => "the check after the push held · kebbie closes it".to_string(),
-            State::Running if self.check_unreported() => format!("its check after the push was never reported in {} min: {}; ask it again, or kebbie done", CHECK_UNREPORTED_AFTER / 60, self.checking().map_or("", |check| check.what.as_str())),
-            State::Running if self.checking().is_some() => format!("checking after push: {}", self.checking().map_or("", |check| check.what.as_str())),
+            State::Running if self.check_unreported() => format!("its check after the push was never reported in {} min: {}; ask it again, or kebbie done", CHECK_UNREPORTED_AFTER / 60, self.checking().map_or(String::new(), Check::shown)),
+            State::Running if self.checking().is_some() => format!("checking after push: {}", self.checking().map_or(String::new(), Check::shown)),
             State::Running if !cancelled.is_empty() && self.pushed.held.is_some() => format!("CI running: {} cancelled while the deploy window ({}) was shut; kebbie re-runs it once the window opens{}{}", cancelled.join(", "), self.pushed.window.as_deref().unwrap_or_default(), self.then_checks(), self.unread()),
             State::Running if !cancelled.is_empty() => format!("CI running: {} cancelled for a newer run on {}, follows it on {}{}{}", cancelled.join(", "), self.branch(), self.following.as_deref().map_or("", |sha| &sha[..7.min(sha.len())]), self.then_checks(), self.unread()),
             State::Running if self.runs.is_empty() && self.unseen_for() >= UNSEEN_AFTER => format!("no CI run of {} seen in {} min, though {} has workflows; check they run on a push{}, or kebbie done{}", self.short(), UNSEEN_AFTER / 60, self.slug, if self.pushed.target.is_empty() { String::new() } else { format!(" to {}", self.pushed.target) }, self.unread()),
@@ -2385,6 +2391,8 @@ esac
         let checking = load(&state, &address).unwrap();
         assert_eq!(checking.checking(), Some(&Check { what: "the old key gets 401".to_string(), asked: Some(100), passed: false, build: None }));
         assert_eq!(checking.note(), "checking after push: the old key gets 401");
+        let long = Watch { pushed: Pushed { check: Some(Check { asked: Some(100), ..Check::new(&"step ".repeat(300)) }), ..checking.pushed.clone() }, ..checking.clone() };
+        assert!(long.note().chars().count() < 260 && long.note().ends_with('…'), "the board's line shows the start of a long check: {}", long.note());
         assert!(crate::tasks::find_task(&dir, Some("billing"), &dir).is_ok(), "the task stays open, with its session, for the check");
         let asked: Vec<messages::Message> = messages::load().into_iter().filter(|message| message.to == address).collect();
         assert!(asked.iter().any(|message| message.text.contains("Run the check you named for after the push now: the old key gets 401")), "{asked:?}");

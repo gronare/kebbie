@@ -201,9 +201,16 @@ fn headline_of(paragraph: &[&str]) -> std::result::Result<String, String> {
     let joined = one_line(&paragraph.join(" "));
     match joined.strip_prefix("**").and_then(|rest| rest.find("**").map(|end| (rest[..end].trim().to_string(), rest[end + 2..].trim().to_string()))) {
         Some((bold, rest)) if rest.is_empty() => Ok(bold),
-        Some(_) => Err(refused("the headline is the bold line alone; what follows it goes under Built:")),
+        Some(_) => Ok(joined.trim_start_matches("**").split_once("**").map_or(joined.clone(), |(bold, _)| bold.trim().to_string())),
         None => Ok(joined),
     }
+}
+
+// What follows the bold headline in its own paragraph, which goes under Built:.
+fn after_headline(paragraph: &[&str]) -> Option<String> {
+    let joined = one_line(&paragraph.join(" "));
+    let rest = joined.strip_prefix("**").and_then(|rest| rest.find("**").map(|end| rest[end + 2..].trim().to_string()))?;
+    (!rest.is_empty()).then_some(rest)
 }
 
 // The card file read into its parts, or why kebbie refuses it: a part asking the user to confirm, or a label outside the three.
@@ -232,6 +239,10 @@ pub fn parse(text: &str) -> std::result::Result<Parsed, String> {
         let part = label.as_ref().and_then(|(label, _)| part_of(label));
         if index == 0 && part.is_none() {
             headline = headline_of(paragraph)?;
+            if let Some(rest) = after_headline(paragraph) {
+                parts[0].push(rest);
+                current = Some(0);
+            }
             continue;
         }
         let mut body: Vec<String> = paragraph.iter().map(|line| line.to_string()).collect();
@@ -245,7 +256,7 @@ pub fn parse(text: &str) -> std::result::Result<Parsed, String> {
             }
             (Some((label, _)), None) if asks_to_confirm(&label) => return Err(confirm_refused(&format!("\"{label}:\""))),
             (Some((label, _)), None) => return Err(refused(&format!("\"{label}:\" is not one of its parts; what the user can do now goes under Built:, a choice taken under Decisions:, and what lies outside the task under Also noticed:"))),
-            (None, _) if current.is_none() => return Err(refused("text between the headline and Built: belongs under Built:")),
+            (None, _) if current.is_none() => current = Some(0),
             (None, _) => {}
         }
         let lines: Vec<&str> = body.iter().map(String::as_str).collect();
@@ -607,13 +618,12 @@ mod tests {
     #[test]
     fn a_card_with_a_part_to_confirm_or_a_label_of_its_own_is_refused_with_what_to_change() {
         let cases = [
-            ("**Tasks ask you only what you want**\n\n- A small task builds straight away.\n\nConfirm: the example uses your question.\n", "between the headline and Built:"),
+            ("**Tasks ask you only what you want**\n\n- A small task builds straight away.\n\nConfirm: the example uses your question.\n", "\"Confirm:\" asks the user to confirm"),
             ("**Clippy checks with CI's Rust.**\n\nBuilt:\n- The pin.\n\nConfirm:\n- Upgrading Rust is manual.\n", "\"Confirm:\" asks the user to confirm"),
             ("**Ett vägrat namnserverbyte syns nu.**\n\nBuilt:\n- Banderollen.\n\n**Att bekräfta:** knappen finns kvar.\n", "asks the user to confirm"),
             ("**The app starts without the blink.**\n\nBuilt:\n- **Cause, measured:** the worker reloaded.\n- **Please confirm:** reloading a stale app when hidden.\n", "\"Please confirm\" asks the user to confirm"),
             ("**Ett stoppat byte syns.**\n\nBuilt:\n- Banderollen.\n\n**Orsak (produktion, bara läst):** dina tryck kl. 19:05.\n", "\"Orsak (produktion, bara läst):\" is not one of its parts"),
             ("**Clippy checks with CI's Rust.**\n\nBuilt:\n- The pin.\n\nSide effect: rustup updated itself.\n", "\"Side effect:\" is not one of its parts"),
-            ("**Ett vägrat namnserverbyte syns nu på zonsidan.** Vägrar Loopia visar sidan en banderoll.\n\nBuilt:\n- x\n", "the headline is the bold line alone"),
             ("**Refunds show.**\n\nDecisions:\n- Per invoice (you)\n", "Built: is missing"),
             ("**Refunds show.**\n\nBuilt:\n- 1\n- 2\n- 3\n- 4\n- 5\n- 6\n- 7\n", "Built: has 7 lines"),
         ];
@@ -621,6 +631,10 @@ mod tests {
             let error = parse(card).unwrap_err();
             assert!(error.contains(said) && error.contains("Built:, Decisions: and Also noticed:"), "{said}: {error}");
         }
+        let shaped = parse("**Ett vägrat namnserverbyte syns nu på zonsidan.** Vägrar Loopia visar sidan en banderoll.\n\nBuilt:\n- x\n").unwrap();
+        assert_eq!((shaped.headline.as_str(), shaped.built.clone()), ("Ett vägrat namnserverbyte syns nu på zonsidan.", vec!["Vägrar Loopia visar sidan en banderoll.".to_string(), "x".to_string()]), "text after the bold headline goes under Built:");
+        let loose = parse("**Refunds show.**\n\n- Each invoice lists its refunds.\n\nDecisions:\n- Per invoice (you)\n").unwrap();
+        assert_eq!(loose.built, ["Each invoice lists its refunds."], "text between the headline and the first part goes under Built:");
         assert_eq!(parse("**Fix: refunds round per invoice**\n\nBuilt:\n- x\n").unwrap().headline, "Fix: refunds round per invoice", "a headline may hold a colon");
         assert!(parse("**Refunds.**\n\n**Built**\n- Each invoice lists its refunds.\n\n**Also noticed**\n- The README names an old flag.\n").is_ok(), "a bold label without its colon is the part");
         assert!(parse("**Refunds.**\n\nBuilt: Each invoice lists its refunds, see it at /billing.\n![the row](/tmp/row.png)\n").unwrap().built.len() == 2, "a label's own line is its first line, and an image a line of its own");
