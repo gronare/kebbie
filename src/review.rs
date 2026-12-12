@@ -1051,7 +1051,7 @@ pub(crate) fn ask_reviewer(ask: &Ask) -> Result<String> {
     if codex.is_some() {
         return fs::read_to_string(&answer_file).map_err(|error| format!("codex left no answer in {}: {error}", answer_file.display()));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    Ok(crate::helper_cost::answer(&String::from_utf8_lossy(&output.stdout), &format!("{address}.{role}")))
 }
 
 // Reads the child's output as it comes, so a full pipe never stalls it, and stops its whole process group at the limit.
@@ -2391,7 +2391,7 @@ mod tests {
         let (program, args) = crate::agent::Agent::Claude.reviewer_command(&Reviewer { model: plain.model.as_deref(), effort: plain.effort.as_deref(), settings: Path::new("/s/review.settings.json"), prompt: &skill, rules: None, docs: None, answer: Path::new("/s/answer") });
         let skill_arg = skill.to_string_lossy().to_string();
         assert_eq!(program, "claude");
-        assert_eq!(args, ["-p", "--setting-sources", "", "--output-format", "text", "--no-session-persistence", "--strict-mcp-config", "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob,Bash", "--allowedTools", "Read", "Grep", "Glob", "Bash(git log:*)", "Bash(git diff:*)", "Bash(git show:*)", "--settings", "/s/review.settings.json", "--append-system-prompt-file", skill_arg.as_str()]);
+        assert_eq!(args, ["-p", "--setting-sources", "", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob,Bash", "--allowedTools", "Read", "Grep", "Glob", "Bash(git log:*)", "Bash(git diff:*)", "Bash(git show:*)", "--settings", "/s/review.settings.json", "--append-system-prompt-file", skill_arg.as_str()]);
         assert_eq!(reviewer_profile(&built_in, Some("opus")).model.as_deref(), Some("opus"), "review.model is the reviewer profile's model");
         let filed = crate::profiles::Profile { model: Some("sonnet".to_string()), effort: Some("max".to_string()), ..built_in.clone() };
         assert_eq!(reviewer_profile(&filed, None).model.as_deref(), Some("sonnet"));

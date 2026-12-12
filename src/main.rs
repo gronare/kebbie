@@ -40,6 +40,7 @@ mod fetch;
 mod found;
 mod git_remote;
 mod required_runs;
+mod helper_cost;
 mod herdr;
 mod herdr_link;
 mod hooks;
@@ -168,6 +169,7 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
   kebbie server [--stop]          a task's own: start its worktree's dev server (worktree.dev_server) in the server
                                   tab of its Space, with PORT set to the worktree's port, as the board's w does, and
                                   print its port and dev_url; --stop stops it
+  kebbie costs [--days <n>]       what each helper step (rules check, assessor, investigator…) cost over the last n days, 7 by default
   kebbie routes [--plain-http]    print a Caddy config with a site per pooled worktree with a port, at the host its
                                   dev_url names, proxied to localhost:<port>, for the repos that turn on
                                   worktree.dev_route (opt-in per repo); --plain-http serves each as http://<host> for
@@ -840,6 +842,7 @@ fn run(arguments: &Arguments) -> Result<String> {
             obstacle::decide(task, arguments.value("--id"), &arguments.rest(3).join(" "))
         }
         Some("obstacles") => obstacle::list(name, arguments.flag("--json")),
+        Some("costs") => arguments.only("costs", &["--days"]).and_then(|_| arguments.value("--days").map_or(Ok(7), |days| days.parse::<u64>().map_err(|_| format!("--days takes a whole number of days, not {days}"))).and_then(helper_cost::run)),
         Some("found") => found::command(arguments.rest(1), arguments.flag("--json")),
         Some("ask") if arguments.value("--verify").is_some() => arguments.only("ask", &["--verify"]).and_then(|_| kebbie_questions::ask_from_task(&cwd, arguments.value("--verify").unwrap_or_default())),
         Some("ask") => {

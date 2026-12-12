@@ -668,6 +668,7 @@ The **push order** is the branch's commits not yet on origin's default branch, o
 | `kebbie next` | What needs you, numbered in the order to do it: what is stopped on you, what to push in which order, what to read, then every other open task by title, one line each with its state and what it waits for. The same list `N` shows on the board, which counts the open tasks instead of naming them. See [The Next window](board.md#the-next-window). |
 | `kebbie profiles [--json]` | The [profiles](configuration.md#profiles) a task can start with: the built-in `task`, `reviewer` and `ops`, then each file in `~/.config/kebbie/profiles`. |
 | `kebbie list [--json]` | The pool's worktrees: each one's task or `free`, uncommitted changes, commits ahead and behind, its port, and the first line of its setup note. |
+| `kebbie costs [--days <n>]` | What each helper step cost over the last `n` days, 7 by default: one line a step (`rules`, `assess`, `investigate`, `weigh`, `comment`, `fault-watch`, …) with its runs, its cost in dollars, the cost per run and the seconds per run, dearest first. kebbie records each Claude helper run's cost and tokens in `helper-costs.jsonl` in its state; Codex runs report none. |
 | `kebbie areas` | The vault's areas with their repo: main against origin, the last release, notes and actions. Needs the vault. |
 | `kebbie peers` | Who you are and the other task sessions, with what each is doing and the title its row on the board shows. |
 | `kebbie messages` | The sessions' messages, live. `--print` prints the last 30. |

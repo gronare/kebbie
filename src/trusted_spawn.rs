@@ -274,7 +274,8 @@ pub fn ask_helper(helper: crate::agent::Helper, profile: &crate::profiles::Profi
     if agent == crate::agent::Agent::Codex {
         return fs::read_to_string(answer).map_err(|error| format!("codex left no answer in {}: {error}", answer.display()));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    let run = answer.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().to_string());
+    Ok(crate::helper_cost::answer(&String::from_utf8_lossy(&output.stdout), &run))
 }
 
 #[cfg(not(test))]

@@ -494,7 +494,7 @@ const REVIEW_ALLOWED: [&str; 6] = ["Read", "Grep", "Glob", "Bash(git log:*)", "B
 // Only these tools exist, only the allowed ones run, the guard hook stops any other shell command, and no user setting, hook or plugin joins in.
 pub(crate) fn reviewer_args(reviewer: &super::Reviewer) -> Vec<String> {
     let super::Reviewer { model, effort, settings, prompt, rules, docs, .. } = *reviewer;
-    let mut args: Vec<String> = ["-p", "--setting-sources", "", "--output-format", "text", "--no-session-persistence", "--strict-mcp-config", "--permission-mode", "dontAsk", "--tools", REVIEW_TOOLS, "--allowedTools"]
+    let mut args: Vec<String> = ["-p", "--setting-sources", "", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--permission-mode", "dontAsk", "--tools", REVIEW_TOOLS, "--allowedTools"]
         .map(str::to_string).to_vec();
     args.extend(REVIEW_ALLOWED.map(str::to_string));
     args.extend(["--settings".to_string(), settings.to_string_lossy().to_string(), "--append-system-prompt-file".to_string(), prompt.to_string_lossy().to_string()]);
@@ -545,7 +545,7 @@ fn writer_denied(kebbie: &str) -> Vec<String> {
 // A helper runs with the user's own settings, plugins and MCP servers, as every agent here does: the investigator gets the code, the vault and the web and kebbie's reading commands, the writer only what reads.
 pub(crate) fn investigator_args(reviewer: &super::Reviewer, kebbie: &str, helper: super::Helper) -> Vec<String> {
     let super::Reviewer { model, effort, prompt, .. } = *reviewer;
-    let mut args: Vec<String> = ["-p", "--output-format", "text", "--no-session-persistence", "--permission-mode", "dontAsk", "--allowedTools"].map(str::to_string).to_vec();
+    let mut args: Vec<String> = ["-p", "--output-format", "json", "--no-session-persistence", "--permission-mode", "dontAsk", "--allowedTools"].map(str::to_string).to_vec();
     match helper {
         super::Helper::Investigator => {
             args.extend(INVESTIGATOR_ALLOWED.map(str::to_string));
