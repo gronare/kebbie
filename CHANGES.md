@@ -6,6 +6,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### What's new
 
+- A task's role is about a third shorter: it says what to reach and where the limits are, and leaves the how to the skills that carry it.
 - A task sets up its worktree only when it builds or runs code, so a research task starts on its question at once.
 - A task starts its own dev server with kebbie server, as w does; a sandboxed task asks you first on its row.
 - A fix task queued behind another starts once that one has pushed its whole branch, not after its CI, install and checks.
