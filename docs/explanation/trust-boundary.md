@@ -112,6 +112,8 @@ Within that boundary kebbie fails closed. It treats the caller as a Claude, and 
 - it cannot tell who runs it (`ps` fails, or the chain of parents breaks),
 - a kebbie runs detached from any terminal while a Claude that kebbie started is alive.
 
+kebbie reads the caller from every Claude in the chain of parents, so a Claude without kebbie's settings above a session's own Claude makes it an agent too. Claude Code's background service is no such Claude: its own processes, `claude daemon run` and `claude bg-pty-host`, host a session without being one, and the session's own Claude below them decides. A refusal read from a Claude above the session's own names that process, so one kebbie does not know yet can be reported.
+
 ## Only counts and reports you approve reach the maintainers
 
 Three things leave this machine for kebbie's maintainers, all to kebbie's issues endpoint, `https://issues.kebbie.dev`. Error signals and reports are signed with this install's key, and each signal batch and each report sent is a line under messages on the board.

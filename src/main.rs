@@ -1175,6 +1175,7 @@ fn main() -> ExitCode {
             };
             let error = if sandbox::TASK_COMMANDS.contains(&command.as_str()) { sandbox::ran_sandboxed(&command, &error, sandbox::confined(), std::env::var_os(agent::codex::TASK_VAR).is_some()) } else { error };
             let error = permit::with_role_hint(error, permit::lead_without_role, permit::task_without_role);
+            let error = permit::with_agent_above_hint(error, permit::agent_above_role);
             eprintln!("{error}");
             ExitCode::FAILURE
         }

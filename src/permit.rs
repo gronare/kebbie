@@ -231,6 +231,9 @@ fn role_of(args: &str) -> Option<Caller> {
     if program != "claude" && !args.contains("@anthropic-ai/claude-code") {
         return None;
     }
+    if is_claude_code_host(&words) {
+        return None;
+    }
     let at = words.iter().position(|word| *word == "--settings");
     let settings = at.and_then(|index| words.get(index + 1));
     if settings.is_some_and(|word| word.starts_with('{')) {
@@ -243,6 +246,14 @@ fn role_of(args: &str) -> Option<Caller> {
         Some(address) if address.contains('@') && !address.ends_with(".review") => Caller::Task(address.to_string()),
         _ => Caller::Agent,
     })
+}
+
+// Claude Code's background service hosts a session in these processes of its own; the session's Claude below them carries its role, so they are neither agent nor role.
+pub const CLAUDE_CODE_HOSTS: [&str; 2] = ["bg-pty-host", "daemon"];
+
+fn is_claude_code_host(words: &[&str]) -> bool {
+    let program = words.iter().position(|word| word.contains("@anthropic-ai/claude-code")).unwrap_or(0);
+    words.get(program + 1).is_some_and(|subcommand| CLAUDE_CODE_HOSTS.contains(subcommand))
 }
 
 // A Codex kebbie started names its task in the environment it sets for the commands Codex runs; any other Codex is an agent.
@@ -467,6 +478,40 @@ pub fn with_role_hint(error: String, lead_without_role: impl FnOnce() -> bool, t
         return format!("{error}\n{TASK_WITHOUT_ROLE}");
     }
     error
+}
+
+// The Claude or Codex without kebbie's role that runs above a Claude kebbie started, named by its program and first argument: the process an agent's refusal is read from when the session's own Claude carries its role.
+pub fn agent_above_role_in(processes: &[(u32, u32, String)], pid: u32) -> Option<String> {
+    let mut current = pid;
+    let mut started = false;
+    for _ in 0..64 {
+        let (_, parent, args) = processes.iter().find(|(id, _, _)| *id == current)?;
+        match role_of(args).filter(|_| current != pid) {
+            Some(Caller::Agent) if started => return Some(args.split_whitespace().take(2).map(|word| Path::new(word).file_name().map_or(word.to_string(), |name| name.to_string_lossy().to_string())).collect::<Vec<_>>().join(" ")),
+            Some(Caller::Lead | Caller::ProjectLead(_) | Caller::Task(_)) => started = true,
+            _ => {}
+        }
+        if *parent <= 1 || *parent == current {
+            return None;
+        }
+        current = *parent;
+    }
+    None
+}
+
+pub fn agent_above_role() -> Option<String> {
+    crate::sh::run(PS, &["-A", "-o", "pid=,ppid=,args="], None).ok().and_then(|table| agent_above_role_in(&processes(&table), std::process::id()))
+}
+
+// An agent's refusal whose session carries kebbie's role names the process above it that kebbie read as an agent.
+pub fn with_agent_above_hint(error: String, agent_above: impl FnOnce() -> Option<String>) -> String {
+    if !error.contains(&describe(&Caller::Agent)) {
+        return error;
+    }
+    match agent_above() {
+        Some(process) => format!("{error}\nkebbie takes this for an agent because \"{process}\", a process without kebbie's role, runs above this session's own Claude, and kebbie cannot tell it from an agent session that started this one; when it is a process of Claude Code's own, report it as a kebbie issue with this line"),
+        None => error,
+    }
 }
 
 // A project's lead acts as the lead on its own project's tasks, and on no other task.
@@ -762,6 +807,34 @@ mod tests {
         assert!(told.starts_with(&refused) && told.contains("press L on the board and choose Resume this conversation"), "{told}");
         assert_eq!(with_role_hint(refused.clone(), || false, || false), refused, "outside the lead Space and any task's worktree an agent's refusal stays as it was");
         assert_eq!(with_role_hint("approve is the lead's check; the task billing@app cannot".to_string(), || panic!("only an agent's refusal looks"), || panic!("only an agent's refusal looks")), "approve is the lead's check; the task billing@app cannot");
+    }
+
+    #[test]
+    fn claude_codes_background_service_above_a_session_leaves_its_role_to_the_sessions_own_claude() {
+        let hosted = |session: &str, command: &str| processes(&format!("  1     0 /sbin/init\n 30     1 /home/ada/.local/bin/claude daemon run --socket /run/claude.sock\n 40    30 /home/ada/.local/bin/claude bg-pty-host --session 1b2c\n 50    40 {session}\n 60    50 /bin/bash -c {command}\n 70    60 /bin/kebbie {command}\n"));
+        assert_eq!(caller_in(&hosted("claude --settings /state/roles/lead.settings.json --session-id 1b2c", "issue add"), 70), Caller::Lead);
+        assert_eq!(caller_in(&hosted("claude --settings /state/roles/billing@app.settings.json", "report"), 70), Caller::Task("billing@app".to_string()));
+        assert_eq!(caller_in(&hosted("claude --resume 1b2c", "issue add"), 70), Caller::Agent, "a hosted Claude without kebbie's settings is still an agent");
+        assert!(plain_claude_in(&hosted("claude --resume 1b2c", "issue add"), 70), "a hosted lead that lost its settings still gets the way back");
+        let npm = processes("  1 0 init\n 30 1 node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js daemon run\n 50 30 claude --settings /state/roles/lead.settings.json\n 70 50 kebbie issue add\n");
+        assert_eq!(caller_in(&npm, 70), Caller::Lead, "the npm-installed service is the same host");
+        assert_eq!(agent_above_in(&hosted("claude --settings /state/roles/lead.settings.json", "tell"), 70), Some(crate::agent::Agent::Claude));
+        let started = processes("  1 0 init\n 30 1 claude -p do it\n 50 30 claude --settings /state/roles/lead.settings.json\n 70 50 kebbie issue add\n");
+        assert_eq!(caller_in(&started, 70), Caller::Agent, "an agent that starts a Claude with the lead's settings is still an agent");
+    }
+
+    #[test]
+    fn an_agents_refusal_names_the_process_above_the_sessions_own_claude_it_was_read_from() {
+        let started = processes("  1 0 init\n 30 1 /opt/bin/claude bg-shell --session 1b2c\n 50 30 claude --settings /state/roles/lead.settings.json\n 60 50 /bin/bash -c kebbie issue add\n 70 60 kebbie issue add\n");
+        assert_eq!(caller_in(&started, 70), Caller::Agent);
+        assert_eq!(agent_above_role_in(&started, 70).as_deref(), Some("claude bg-shell"));
+        assert_eq!(agent_above_role_in(&processes("  1 0 init\n 50 1 claude -p\n 70 50 kebbie issue add\n"), 70), None, "a plain agent has no role below the agent");
+        assert_eq!(agent_above_role_in(&processes("  1 0 init\n 30 1 claude daemon run\n 50 30 claude --settings /state/roles/lead.settings.json\n 70 50 kebbie issue add\n"), 70), None, "Claude Code's own host is no agent");
+        let refused = user_only_as(&Caller::Agent, "issue add").unwrap_err();
+        let told = with_agent_above_hint(refused.clone(), || agent_above_role_in(&started, 70));
+        assert!(told.starts_with(&refused) && told.contains("\"claude bg-shell\", a process without kebbie's role, runs above this session's own Claude"), "{told}");
+        assert_eq!(with_agent_above_hint("approve is the lead's check; the task billing@app cannot".to_string(), || panic!("only an agent's refusal looks")), "approve is the lead's check; the task billing@app cannot");
+        assert!(include_str!("main.rs").contains("permit::with_agent_above_hint(error, permit::agent_above_role)"), "every refusal kebbie prints gets the hint");
     }
 
     #[test]

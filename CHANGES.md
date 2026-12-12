@@ -15,6 +15,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- The lead and a task keep their own commands while Claude Code's background service hosts their session, where kebbie refused them as an agent; a refusal read from a process above the session names that process.
 - A task that tries to type into a herdr pane is told to start its dev server with kebbie server instead.
 - The lead can delete a rule left in its memory from an earlier kebbie, and take its line out of the memory index, when you tell it to; a new or changed rule is still refused.
 - A message the lead took while Claude Code's background service hosted its session is no longer reported as not delivered.
