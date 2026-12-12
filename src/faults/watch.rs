@@ -662,7 +662,7 @@ pub fn queue_fix(state: &Path, issue: &Issue, came_back: bool, pointed: bool, ch
     kept.history.push(format!("fix task {name} queued by the fault watcher"));
     issues::save(&dir, &kept)?;
     let when = match waits.first() {
-        Some(before) => format!(" It starts once {before} ends, however it ends, as {AT_ONCE} fix tasks build at a time at most."),
+        Some(before) => format!(" It starts once {before} has pushed or ends, however it ends, as {AT_ONCE} fix tasks build at a time at most."),
         None => String::new(),
     };
     if !pointed {

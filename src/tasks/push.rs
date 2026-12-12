@@ -2480,6 +2480,20 @@ mod tests {
     }
 
     #[test]
+    fn a_task_queued_behind_this_one_for_a_free_place_starts_once_its_whole_branch_went_out_and_not_on_its_first_commits() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        commit(&slot.path, "e", "fifth");
+        let state = state_of(&dir);
+        let address = crate::peers::address("billing", &name_of(&dir));
+        let pushed = || super::super::after::Facts::read(&state, &[], &[]).pushed.contains(&address);
+        deliver(&dir, &slot, &upstream, Through::First { count: 1, of: 2 }, &Out { sha: git(&slot.path, &["rev-parse", "HEAD~1"]).unwrap(), rebased: false, to: None }, "the user", &state, &watching).unwrap();
+        assert!(!pushed(), "its first commits went out and the rest still edits the files");
+        deliver(&dir, &slot, &upstream, Through::All, &Out { sha: git(&slot.path, &["rev-parse", "HEAD"]).unwrap(), rebased: false, to: None }, "the user", &state, &watching).unwrap();
+        assert!(pushed(), "its whole branch went out, so only CI and the checks after the push are left");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
     fn a_push_through_a_commit_counts_its_subtask_as_pushed_and_the_rest_keep_theirs() {
         use crate::tasks::plan::{done_at, list_at, listed_at, load};
         let (dir, origin, slot, upstream) = task_with_a_commit("billing");

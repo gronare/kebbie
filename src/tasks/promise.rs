@@ -424,7 +424,7 @@ mod tests {
     }
 
     pub(super) fn facts(ends: &[Message], open: &[&str]) -> Facts {
-        Facts { ends: latest_ends(ends), open: open.iter().map(|address| address.to_string()).collect(), queued: HashSet::new(), ci: HashMap::new(), unlisted: HashSet::new(), state: None }
+        Facts { ends: latest_ends(ends), open: open.iter().map(|address| address.to_string()).collect(), queued: HashSet::new(), ci: HashMap::new(), unlisted: HashSet::new(), state: None, pushed: HashSet::new() }
     }
 
     fn making<'a>(text: &'a str, after: &'a [&'a str], at: Option<u64>, answered: Option<&'a str>) -> Making<'a> {

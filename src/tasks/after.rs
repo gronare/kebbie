@@ -242,6 +242,12 @@ pub(crate) struct Facts {
     pub ci: HashMap<String, bool>,
     pub unlisted: HashSet<PathBuf>,
     pub state: Option<PathBuf>,
+    pub pushed: HashSet<String>,
+}
+
+// The tasks whose whole branch went out, so all that is left of them is CI, the install and the checks after the push; a push of the first commits keeps the task open and is not one.
+fn whole_pushed(watches: &[crate::ci::Watch]) -> HashSet<String> {
+    watches.iter().filter(|watch| watch.close).map(|watch| watch.address.clone()).collect()
 }
 
 pub(crate) fn latest_ends(log: &[Message]) -> HashMap<String, Message> {
@@ -256,8 +262,9 @@ impl Facts {
         let open = repos.iter().flat_map(|repo| open_in(repo)).collect();
         let mut queued: HashSet<String> = waits.iter().map(Wait::address).collect();
         queued.extend(waits.iter().flat_map(|wait| wait.after.iter()).filter(|dep| starting(state, &dep.address)).map(|dep| dep.address.clone()));
-        let ci = crate::ci::all(state).into_iter().map(|watch| (watch.address.clone(), watch.running())).collect();
-        Facts { ends: latest_ends(log), open, queued, ci, unlisted: HashSet::new(), state: Some(state.to_path_buf()) }
+        let watches = crate::ci::all(state);
+        let ci = watches.iter().map(|watch| (watch.address.clone(), watch.running())).collect();
+        Facts { ends: latest_ends(log), open, queued, ci, unlisted: HashSet::new(), state: Some(state.to_path_buf()), pushed: whole_pushed(&watches) }
     }
 
     // A running task's wait reads the same facts, with the open tasks of the repos it and the tasks it waits for are in.
@@ -326,10 +333,12 @@ pub(crate) enum Next {
     Blocked(String),
 }
 
-// A task waited for only to be out of the way is so once it ends, however it ends.
-fn released(wait: &Wait, address: &str, state: DepState) -> DepState {
+// A task waited for only to be out of the way is so once it ends, however it ends, or once its whole branch went out.
+fn released(wait: &Wait, address: &str, state: DepState, facts: &Facts) -> DepState {
+    let soft = wait.out_of_the_way.iter().any(|soft| soft == address);
     match state {
-        DepState::Ended(_) | DepState::CiFailed | DepState::CiPending if wait.out_of_the_way.iter().any(|soft| soft == address) => DepState::Done,
+        DepState::Ended(_) | DepState::CiFailed | DepState::CiPending if soft => DepState::Done,
+        DepState::Open if soft && facts.pushed.contains(address) => DepState::Done,
         state => state,
     }
 }
@@ -339,7 +348,7 @@ pub(crate) fn next(wait: &Wait, facts: &Facts, now: u64) -> Next {
     if wait.blocked.is_some() {
         return Next::Wait;
     }
-    let states: Vec<(&str, DepState)> = wait.after.iter().map(|dep| (dep.address.as_str(), released(wait, &dep.address, facts.state(&dep.address, wait.at)))).collect();
+    let states: Vec<(&str, DepState)> = wait.after.iter().map(|dep| (dep.address.as_str(), released(wait, &dep.address, facts.state(&dep.address, wait.at), facts))).collect();
     if let Some((address, DepState::Ended(how))) = states.iter().find(|(_, state)| matches!(state, DepState::Ended(_))) {
         return Next::Blocked(format!("{address} was {how}, so {} did not start", wait.task));
     }
@@ -737,7 +746,7 @@ fn names(wait: &Wait) -> String {
 fn starts_when(wait: &Wait, now: u64) -> String {
     let at = wait.starts_at.map(|at| crate::when::shown(at, now, &crate::recover::local_offset));
     let over = if wait.after.iter().all(|dep| wait.out_of_the_way.contains(&dep.address)) {
-        if wait.after.len() == 1 { "ends" } else { "end" }
+        if wait.after.len() == 1 { "has pushed or ends" } else { "have pushed or end" }
     } else if wait.after.len() == 1 { "is done" } else { "are done" };
     match (wait.after.is_empty(), at) {
         (true, Some(at)) => format!("at {at}"),
@@ -1124,7 +1133,7 @@ mod tests {
         assert_eq!(refused, "faults was not started: it would go behind board@kebbie: both change src/status.rs, and only the user or the lead queues a task; kebbie start faults --now starts it anyway");
         assert!(all(&state).is_empty(), "a refusal writes nothing");
         let said = queue_in(&state, &Caller::Lead, &kebbie, &asked("Show faults in src/status.rs", true), &known, 100).unwrap().unwrap();
-        assert!(said.contains("once board@kebbie ends") && said.ends_with("Queued behind board@kebbie: both change src/status.rs; kebbie after faults --now starts it anyway."), "{said}");
+        assert!(said.contains("once board@kebbie has pushed or ends") && said.ends_with("Queued behind board@kebbie: both change src/status.rs; kebbie after faults --now starts it anyway."), "{said}");
         let wait = load(&state, "faults@kebbie").unwrap();
         assert_eq!(wait.after, vec![Dep { address: "board@kebbie".into(), repo: PathBuf::from("/repos/kebbie") }]);
         assert_eq!(wait.why.as_deref(), Some("both change src/status.rs"), "the Queued row names the task already, so the reason names the files");
@@ -1153,8 +1162,12 @@ mod tests {
         let gone = facts(&[], &[]);
         assert_eq!(next(&soft, &gone, 300), Next::Missing, "a task missing for a moment gets its grace");
         assert_eq!(next(&Wait { gone_since: Some(100), ..soft.clone() }, &gone, 100 + GRACE), Next::Start);
-        assert!(matches!(next(&Wait { gone_since: Some(100), ..hard }, &gone, 100 + GRACE), Next::Blocked(_)));
+        assert!(matches!(next(&Wait { gone_since: Some(100), ..hard.clone() }, &gone, 100 + GRACE), Next::Blocked(_)));
         assert_eq!(next(&soft, &facts(&[], &["board@kebbie"]), 300), Next::Wait, "it waits while that task runs");
+        let mut out = facts(&[], &["board@kebbie"]);
+        out.pushed.insert("board@kebbie".into());
+        assert_eq!(next(&soft, &out, 300), Next::Start, "and starts once its commits went out with its report ready, before CI and the checks after the push end it");
+        assert_eq!(next(&hard, &out, 300), Next::Wait, "a wait the user asked for holds until that task is done");
         let both = Wait { after: vec![dep("board@kebbie"), dep("docs@kebbie")], ..soft };
         assert!(matches!(next(&both, &facts(&[end("board@kebbie", 200, "dropped", None), end("docs@kebbie", 200, "dropped", None)], &[]), 300), Next::Blocked(why) if why.starts_with("docs@kebbie")), "the asked wait beside it still blocks");
     }
@@ -1165,7 +1178,7 @@ mod tests {
         let known = known(&["fault-r90@kebbie"], Vec::new(), &[]);
         let asked = Asked { name: "fault-r91", prompt: "Fix the restart record", after: &["fault-r90"], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: None, overlap: false, after_out_of_the_way: true };
         let said = queue_in(&state, &Caller::Lead, &[PathBuf::from("/repos/kebbie")], &asked, &known, 100).unwrap().unwrap();
-        assert!(said.contains("once fault-r90@kebbie ends"), "{said}");
+        assert!(said.contains("once fault-r90@kebbie has pushed or ends"), "{said}");
         let wait = load(&state, "fault-r91@kebbie").unwrap();
         assert_eq!(wait.out_of_the_way, ["fault-r90@kebbie"], "the place in line is kept on disk");
         let gone = Wait { gone_since: Some(100), ..wait.clone() };
