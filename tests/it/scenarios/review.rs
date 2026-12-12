@@ -25,12 +25,10 @@ fn on_origin(lab: &Lab) -> String {
 }
 
 #[test]
-fn under_suggest_an_assessor_that_asks_for_a_review_only_suggests_it_and_the_push_stays_free() {
+fn under_suggest_no_assessor_reads_a_ready_task_and_the_push_stays_free() {
     let (lab, _) = assessed("review-suggest", "suggest");
-    assert!(eventually(Duration::from_secs(120), || lab.item("billing")["assessment"] == "review suggested: changes how refunds round"), "{}", lab.item("billing"));
-    assert!(lab.to_lead().iter().any(|text| text.contains("billing@app: review suggested: changes how refunds round. Send it to review with kebbie review")), "{:?}", lab.to_lead());
-    lab.keeper_round();
-    assert!(!lab.claude_roles().contains(&"review".to_string()), "no reviewer runs on a suggestion: {:?}", lab.claude_roles());
+    assert!(lab.item("billing")["assessment"].is_null(), "{}", lab.item("billing"));
+    assert!(lab.claude_roles().is_empty(), "no assessor and no reviewer run on a ready report: {:?}", lab.claude_roles());
     let push = pushed(&lab);
     assert!(push.status.success(), "{}", stderr(&push));
     assert_eq!(on_origin(&lab), "Round refunds to the cent");

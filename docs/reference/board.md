@@ -264,7 +264,7 @@ Two lines about the machine itself close the group, after these backlog rows, ea
 
 ### Ready to push
 
-Only tasks you push stand here. The row counts uncommitted files when you edited after the report. Its rules check is the lead's: the task's panel names a check under way or a push past it, and breaks the check finds go to the lead and the task as messages.
+Only tasks you push stand here. The row counts uncommitted files when you edited after the report. kebbie checked its commit form when it reported ready; the task's panel names a push past a check, and breaks a review finds go to the lead and the task as messages.
 
 A subtask added to a ready task, by the lead, you or the task, moves it to Working at once; it comes back here on its next ready report.
 

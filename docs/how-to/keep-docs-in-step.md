@@ -29,7 +29,7 @@ A task that runs Codex is told the same in its role. It finds the page from the 
 
 ## What the reviewer does
 
-Both reviewers check the docs: the read-only rules check that starts when the task reports ready, and the full review when you [send the task to review](send-a-task-to-review.md).
+The reviewer checks the docs when you [send the task to review](send-a-task-to-review.md).
 
 Each reads the commits for what a user sees or does, by the same skill, and gets the list of docs the commits change: the root README, anything under `docs/`, and a workspace package's own README. Each change those docs leave undescribed is a finding:
 

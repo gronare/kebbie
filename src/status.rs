@@ -13,7 +13,6 @@ use crate::sh::Result;
 use crate::tasks::{self, slots};
 
 pub const LEAD_LABEL: &str = "lead";
-pub const UNCHECKED: &str = "project rules not checked";
 pub const CHECKING: &str = "lead checking project rules";
 pub const REVIEWER_CHECKING: &str = "checking project rules";
 pub const STAGED: &str = "on local main · waiting for your push";
@@ -88,7 +87,6 @@ pub enum RulesShown {
     Checking { lead: bool },
     Breaks { count: usize, names: Vec<String> },
     Overridden { by: tasks::ApprovedBy, breaks: Option<(usize, Vec<String>)> },
-    Unchecked,
 }
 
 impl RulesShown {
@@ -99,7 +97,6 @@ impl RulesShown {
             RulesShown::Breaks { .. } => "breaks",
             RulesShown::Overridden { by: tasks::ApprovedBy::Lead, .. } => "past-by-lead",
             RulesShown::Overridden { .. } => "past-by-user",
-            RulesShown::Unchecked => "unchecked",
         }
     }
 
@@ -110,7 +107,6 @@ impl RulesShown {
             RulesShown::Checking { lead: true } => CHECKING.to_string(),
             RulesShown::Breaks { count, .. } => breaks(*count),
             RulesShown::Overridden { by, .. } => past_the_check(*by),
-            RulesShown::Unchecked => UNCHECKED.to_string(),
         })
     }
 }
@@ -302,18 +298,12 @@ impl Item {
             Some(Shown::Checking) => RulesShown::Checking { lead: false },
             Some(Shown::Lead) => RulesShown::Checking { lead: true },
             Some(Shown::Broken(count, names)) => RulesShown::Breaks { count: *count, names: names.clone() },
-            None if self.reviewed_now() => return None,
-            None => RulesShown::Unchecked,
+            None => return None,
         })
     }
 
     pub fn rules_note(&self) -> Option<String> {
         self.rules_shown()?.note()
-    }
-
-    // The reviewer checks the rules too, so a review under way or one of this code covers them.
-    fn reviewed_now(&self) -> bool {
-        self.verdict.as_ref().is_some_and(|shown| shown.running || (!shown.stale && shown.verdict.is_some()))
     }
 
     // A confirmation question stands only while the verdict it came from does: current, with no reviewer reading again.
@@ -1613,14 +1603,14 @@ pub(crate) mod tests {
         quiet.git.as_mut().unwrap().approved = false;
         rederive(&mut quiet);
         assert!(quiet.group() == Group::Idle);
-        assert!(quiet.summary().contains(UNCHECKED), "a task that never reported ready never asked the lead: {}", quiet.summary());
+        assert!(!quiet.summary().contains("rules"), "a commit form checked in code leaves nothing to say of the rules: {}", quiet.summary());
         let empty = task(Some("idle"), Some("ready"), 0);
         assert!(empty.group() == Group::NeedsYou, "ready with nothing committed is no push");
         let mut working = task(Some("working"), Some("ready"), 2);
         working.git.as_mut().unwrap().approved = false;
         assert!(!working.summary().contains(CHECKING), "the lead checks only once it was asked: {}", working.summary());
         let approved = task(Some("idle"), Some("ready"), 2);
-        assert!(approved.group() == Group::ReadyToPush && !approved.summary().contains(UNCHECKED));
+        assert!(approved.group() == Group::ReadyToPush && !approved.summary().contains("rules"));
     }
 
     #[test]
@@ -1646,7 +1636,7 @@ pub(crate) mod tests {
         assert_eq!(dirty.summary(), "2 commits · ready to push · 2 uncommitted files", "an edit after the report leaves it where it is and says what keeps it from push");
         rederive(&mut dirty);
         assert!(dirty.group() == Group::NeedsYou);
-        assert!(dirty.summary().contains("2 uncommitted files") && !dirty.summary().contains(UNCHECKED), "the approval holds; the row names what keeps it from push: {}", dirty.summary());
+        assert!(dirty.summary().contains("2 uncommitted files") && !dirty.summary().contains("rules"), "the approval holds; the row names what keeps it from push: {}", dirty.summary());
     }
 
     #[test]
@@ -1814,8 +1804,7 @@ pub(crate) mod tests {
         let reviewed = |shown: crate::review::Shown| { let mut item = task(Some("idle"), Some("ready"), 2); item.git.as_mut().unwrap().approved = false; item.verdict = Some(shown); item };
         let running = reviewed(crate::review::Shown { verdict: None, stale: false, running: true, held: true, file: PathBuf::new(), looped: None, at: 0 });
         assert_eq!(running.summary(), "2 commits · review running · waits on the reviewer", "the reviewer is the rules check");
-        assert!(!reviewed(in_review(false, 2, false, false)).summary().contains(UNCHECKED));
-        assert!(reviewed(in_review(true, 0, true, false)).summary().contains(UNCHECKED), "a review of older code checked none of this");
+        assert!(!reviewed(in_review(false, 2, false, false)).summary().contains("rules"));
     }
 
     #[test]
@@ -1850,7 +1839,7 @@ pub(crate) mod tests {
         item.rules = Some(crate::rules_check::Shown::Lead);
         assert!(item.summary().ends_with(CHECKING), "the lead asked after the reviewer gave no verdict");
         item.rules = None;
-        assert!(item.summary().ends_with(UNCHECKED), "the lead checks only once it was asked: {}", item.summary());
+        assert_eq!(item.summary(), "2 commits · ready to push", "nothing to say until a check was asked for");
         item.git.as_mut().unwrap().approved = true;
         assert_eq!(item.summary(), "2 commits · ready to push", "a pass of the reviewer's stays quiet");
         assert_eq!(item.rules_shown(), Some(RulesShown::Ok));

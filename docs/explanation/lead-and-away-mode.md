@@ -18,7 +18,7 @@ The lead:
 - **finds work** in your backlog sources and names the one it recommends,
 - **starts tasks** with informed prompts: the ticket, the notes and decisions that bear on it, what other tasks touch, and what done looks like, each by a [recipe](recipes.md) from its playbook; a task it starts leaves you where you are, unless you ask to go there,
 - **answers why** from the notes: a question about why something was built a way starts in the task's note and the vault, archive included, never in the board's tasks, which say only what is going on,
-- **holds tasks to your rules** when the reviewer's rules check gives no verdict: it checks a ready task's commits against the rules skill, and approves them or sends back what to fix,
+- **holds tasks to your rules** when a review asks it to: it checks a ready task's commits against the rules skill, and approves them or sends back what to fix,
 - **relays** interface and contract changes between tasks, and puts what needs your decision on the board,
 - **follows each push out**: what stands under Going out leaves within minutes, a push that stalls comes before new work, and a blocked task hears from it the moment what blocked it clears through the lead,
 - **does small cross-cutting fixes** itself when you ask for them, such as a script or a rename across repos,

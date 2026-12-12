@@ -60,7 +60,7 @@ A run with findings sends `notify.command` a `routine-findings` event in place o
 
 A task never pushes, and the lead or kebbie pushes a task only under a permission you gave. A fix routine with `push = true` is that permission given in advance: when the run starts, kebbie gives its task the same push permission as the board's `a` key.
 
-Once the task reports ready and the reviewer's rules check passes its commits, kebbie puts the fix in its repo's push line and pushes it without waiting for you, as it does any task under your push permission. Use it for fixes you would accept unseen, such as an incident runbook step or a routine bump. Without `push = true` you push a routine's fix yourself.
+Once the task reports ready with its commits in the commit form and its tests green, kebbie puts the fix in its repo's push line and pushes it without waiting for you, as it does any task under your push permission. Use it for fixes you would accept unseen, such as an incident runbook step or a routine bump. Without `push = true` you push a routine's fix yourself.
 
 ## Related
 

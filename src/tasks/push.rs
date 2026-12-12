@@ -429,8 +429,16 @@ pub(super) fn authorize_as(caller: &Caller, repo: &Path, slot: &Slot, upstream: 
     if *caller == Caller::Lead && state_dir().is_ok_and(|state| !intent::lead_may_repush(&state, &address)) {
         return Notice::new(Tone::NotNow, format!("{refused}: it left the push line more than {} times, so it waits for the user", intent::REPUSHES)).detail("task", task).err();
     }
-    let check = Pusher { caller: caller.clone(), permit: crate::permit::of(&address, &name_of(repo)), approved: approved(&slot.path, upstream, &address) };
+    let check = Pusher { caller: caller.clone(), permit: crate::permit::of(&address, &name_of(repo)), approved: approved(&slot.path, upstream, &address) || checked_in_code(&slot.path, upstream, &address) };
     check.allowed().map_err(|why| Notice::new(Tone::Failed, format!("{refused}: {} may not push it", crate::permit::describe(&check.caller))).detail("task", task).detail("why", why).to_string())
+}
+
+// What a push by the lead or kebbie itself needs in place of a rules approval: every commit in the commit form, no test or lint run owed on HEAD, and a latest test run that is not red.
+pub(super) fn checked_in_code(worktree: &Path, upstream: &str, address: &str) -> bool {
+    let formed = crate::rules_check::form_breaks(worktree, upstream).is_ok_and(|breaks| breaks.is_empty());
+    let owes = crate::required_runs::owed(worktree, address, None).map_or(true, |owing| owing.gap.is_some());
+    let red = state_dir().map_or(true, |state| crate::evidence::latest(&crate::evidence::settled_runs_in(&state, address, worktree)).is_some_and(|run| run.result == crate::evidence::Outcome::Failed));
+    formed && !owes && !red
 }
 
 fn nothing_to_push<T>(task: &str) -> Result<T> {
@@ -1092,7 +1100,7 @@ fn capitalized(text: &str) -> String {
     characters.next().map(|first| first.to_uppercase().chain(characters).collect()).unwrap_or_default()
 }
 
-// Who may push this task now: the user always, the lead or kebbie itself only with the user's permission and a rules approval, a task or any other Claude never.
+// Who may push this task now: the user always, the lead or kebbie itself only with the user's permission and commits checked in code or approved, a task or any other Claude never.
 struct Pusher {
     caller: crate::permit::Caller,
     permit: Option<crate::permit::Permit>,
@@ -1108,14 +1116,14 @@ impl Pusher {
             Caller::Lead => {
                 crate::permit::lead_may_push(self.permit)?;
                 if !self.approved {
-                    return Err("its commits have no rules approval that matches them: wait for the reviewer's rules check, or check them and run kebbie approve".to_string());
+                    return Err("its commits are not checked: a commit breaks the commit form, a test or lint run is owed on HEAD, or the latest test run is red; or check them and run kebbie approve".to_string());
                 }
                 Ok("the lead".to_string())
             }
             Caller::Keeper => {
                 crate::permit::keeper_may_push(self.permit)?;
                 if !self.approved {
-                    return Err("its commits have no rules approval that matches them".to_string());
+                    return Err("its commits are not checked: a commit breaks the commit form, a test or lint run is owed on HEAD, or the latest test run is red".to_string());
                 }
                 Ok(KEEPER_PUSHER.to_string())
             }
@@ -2576,7 +2584,7 @@ mod tests {
         intent::forget_left(&state, &address);
         intent::forget_left_count(&state, &address);
         commit(&slot.path, "f", "sixth");
-        assert!(authorize(&Caller::Lead, &dir, &slot, &upstream, Through::All).unwrap_err().contains("rules approval"), "a commit without a rules approval does");
+        assert!(authorize(&Caller::Lead, &dir, &slot, &upstream, Through::All).unwrap_err().contains("are not checked"), "a commit without a body and without an approval does");
         crate::permit::set_repo_in(&state, &name_of(&dir), false).unwrap();
         crate::assessment::forget_in(&state, &address);
         cleanup(dir, origin, &slot);
@@ -2590,7 +2598,7 @@ mod tests {
         let address = crate::peers::address("billing", &name_of(&dir));
         assert!(authorize(&Caller::Keeper, &dir, &slot, &upstream, Through::All).unwrap_err().contains("no push permission"));
         crate::permit::set_repo_in(&state, &name_of(&dir), true).unwrap();
-        assert!(authorize(&Caller::Keeper, &dir, &slot, &upstream, Through::All).unwrap_err().contains("no rules approval"), "a permission without a rules approval waits");
+        assert!(authorize(&Caller::Keeper, &dir, &slot, &upstream, Through::All).unwrap_err().contains("are not checked"), "a permission over a commit without a body and without an approval waits");
         record_approval(&state, &address, &fingerprint(&slot.path, &upstream).unwrap(), crate::tasks::ApprovedBy::Reviewer).unwrap();
         assert_eq!(authorize(&Caller::Keeper, &dir, &slot, &upstream, Through::All), Ok(KEEPER_PUSHER.to_string()), "the repo's permission and a rules approval: kebbie pushes it, review or not");
         crate::permit::set_repo_in(&state, &name_of(&dir), false).unwrap();
@@ -2598,6 +2606,9 @@ mod tests {
         assert_eq!(authorize(&Caller::Keeper, &dir, &slot, &upstream, Through::All), Ok(KEEPER_PUSHER.to_string()), "the task's permission covers it as the repo's does");
         commit(&slot.path, "e", "fifth");
         assert!(authorize(&Caller::Keeper, &dir, &slot, &upstream, Through::All).is_err(), "a commit after the approval waits for the next one");
+        git(&slot.path, &["reset", "--quiet", "--soft", &upstream]).unwrap();
+        git(&slot.path, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "-m", "Add refunds\n\nThe page needs them to show refunds."]).unwrap();
+        assert_eq!(authorize(&Caller::Keeper, &dir, &slot, &upstream, Through::All), Ok(KEEPER_PUSHER.to_string()), "commits in the commit form with no run owed need no approval");
         assert_eq!(who_pushed(KEEPER_PUSHER, "billing@app"), "kebbie pushed billing@app under the user's push permission");
         crate::permit::set_task_in(&state, &address, false).unwrap();
         cleanup(dir, origin, &slot);

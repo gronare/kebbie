@@ -758,8 +758,7 @@ fn a_task_reports_asks_and_messages_through_the_log_and_the_fake_herdr_sees_only
     let report = lab.command().env("PATH", format!("{}:{}", task_bin.display(), lab.path())).args(["-C", slot_str, "report", "--state", "ready", "--next", "push and close", "refunds done"]).output().unwrap();
     assert!(report.status.success(), "{}", stderr(&report));
     assert!(stdout(&report).starts_with("Reported to the lead and the board as billing@app."), "{}", stdout(&report));
-    assert!(stdout(&report).contains("The reviewer checks your commits against the rules in the background"), "{}", stdout(&report));
-    assert!(lab.state.join("rules/billing@app.wanted").exists(), "the report only asks; the keeper starts the reviewer");
+    assert!(!stdout(&report).contains("reviewer") && !lab.state.join("rules/billing@app.wanted").exists(), "a ready report asks no model rules check: {}", stdout(&report));
     let forged = lab.command().env("PATH", format!("{}:{}", task_bin.display(), lab.path())).args(["-C", slot_str, "review", "--run", "--rules"]).output().unwrap();
     assert!(!forged.status.success() && stderr(&forged).contains("approves nothing"), "a reviewer the task starts with a fake claude on its PATH: {}", stderr(&forged));
     let forged_review = lab.command().env("PATH", format!("{}:{}", task_bin.display(), lab.path())).args(["-C", slot_str, "review", "--run"]).output().unwrap();
@@ -773,9 +772,9 @@ fn a_task_reports_asks_and_messages_through_the_log_and_the_fake_herdr_sees_only
     assert_eq!(task["report"]["state"], "ready");
     assert_eq!(task["report"]["next"], "push and close");
     assert_eq!(task["git"]["ahead"], 1);
-    assert_eq!(task["git"]["rules"], "checking", "a fake claude on the task's PATH passes nothing");
+    assert!(task["git"]["rules"].is_null(), "a fake claude on the task's PATH passes nothing, and nothing is checking: {}", task["git"]);
     assert_eq!(task["group"], "READY TO PUSH");
-    assert!(task["summary"].as_str().unwrap().contains("checking project rules"), "{}", task["summary"]);
+    assert!(!task["summary"].as_str().unwrap().contains("rules"), "{}", task["summary"]);
 
     let told = lab.run(&["-C", slot_str, "tell", "lead", "payload renamed to amount"]);
     assert!(told.status.success(), "{}", stderr(&told));

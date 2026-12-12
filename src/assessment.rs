@@ -258,12 +258,17 @@ pub fn holds_push(state: &Path, address: &str) -> Option<&'static str> {
     (mode_of(&QUEUE.asked(state, address)?.payload) == ReviewAuto::Require).then_some("its need for a review is being assessed")
 }
 
+// Only review.auto run or require has a ready report assessed: under suggest nothing would act on the assessor's word, so a review waits for someone to ask for one.
 pub fn on_ready(cwd: &Path) -> String {
     let asked = (|| {
         let repo = main_checkout(cwd)?;
+        let auto = config::resolve(Some(&repo))?.settings.review_auto.value;
+        if auto == ReviewAuto::Suggest {
+            return Ok(false);
+        }
         let slot = tasks::find_task(&repo, None, cwd)?;
         let address = peers::address(tasks::task_of(&slot), &name_of(&repo));
-        ask(&crate::lead::state_dir()?, &address, &slot.path, config::resolve(Some(&repo))?.settings.review_auto.value)
+        ask(&crate::lead::state_dir()?, &address, &slot.path, auto)
     })();
     match asked {
         Ok(true) => " An independent assessor reads your work to judge whether it needs a review; the board and the lead get its word.".to_string(),

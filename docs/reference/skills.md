@@ -6,7 +6,7 @@ The skills the Claude Code plugin `kebbie@kebbie` ships, and the hooks kebbie gi
 | --- | --- | --- |
 | `kebbie:set-up-worktree` | A task's Claude at the start of a task, or `/kebbie:set-up-worktree` | Makes the worktree runnable without touching the main checkout. The default `worktree.setup_skill`. |
 | `kebbie:work-rules` | A task's Claude when it commits, the reviewer, the lead, `tidy` | Commit rules. The default `task.rules_skill`. |
-| `kebbie:review` | The reviewer started by `kebbie review`, and the rules check on a ready report | Reviews a task's branch independently and gives a verdict with located findings. |
+| `kebbie:review` | The reviewer started by `kebbie review` | Reviews a task's branch independently and gives a verdict with located findings. |
 | `kebbie:keep-docs` | A task's Claude in a repo with `docs.required`, or when a review finding ends `(keep-docs)` | Updates the README and `docs/` in the same task as the change. |
 | `kebbie:configure` | Claude, when you ask it to configure kebbie | Changes a setting in config.toml or a repo config, sets a machine up, or adopts a team's linked setup, and checks each change with `kebbie doctor`. |
 | `kebbie:playbook` | The lead, when it plans or starts a task; a task's Claude, when it meets an obstacle, revises its plan or writes its card | The recipes for how a task gets done: when each applies, its phases and where you are needed. The lead names one with `kebbie start --recipe`. Its pages hold what happens on the way: [obstacles](../explanation/obstacles-and-findings.md), plan revisions and the sign-off card. |
@@ -32,9 +32,8 @@ The skills the Claude Code plugin `kebbie@kebbie` ships, and the hooks kebbie gi
 - Its rules: history cut for its reader, as a judgment rather than a count: each commit one whole change (its code, test and docs) that stands on its own, green and safe to deploy alone; a preparatory commit (a move, a rename, an extraction) first only where it is worth reading apart, the change itself after it and a risky step (a data migration, a merge of identities, a deletion) last and alone; with subtasks on, subtasks plan the parts you accept and the commits follow the change; a subject and a body that says why, staging by explicit file list, the push left to you.
 - Its page `CUT.md` holds a checklist for planning the cut before any code, one for judging a finished branch commit by commit and as a whole (commits that fragment one change, a later commit reworking an earlier one, one file touched again for one purpose), the techniques that keep a commit safe (preparatory refactoring, parallel change, dark launches and flags) and a worked example.
 - The task checks its own branch by it before it reports ready.
-- The reviewer runs it in the rules check on a ready report and in `kebbie review`. The lead runs it when that check gives no verdict.
+- The reviewer runs it in `kebbie review`. The lead runs it when a review asks it to check the rules.
 
-`kebbie:review`: the rules check on a ready report does only its commit, rules and docs steps.
 
 `kebbie:keep-docs` finds what a change alters for the user and places each item on its page by Diátaxis (reference, how-to, explanation, tutorial).
 

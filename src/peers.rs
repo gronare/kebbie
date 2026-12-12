@@ -290,11 +290,11 @@ fn prepare_line(agent: crate::agent::Agent, setup_skill: &str, command: Option<&
 fn rules_line(rules_skill: &str) -> String {
     if let Some(path) = crate::config::skill_path(rules_skill) {
         return match crate::config::quoted_file(&path) {
-            Ok(text) => format!("\n\nThen follow the rules in `{}` (task.rules_skill), quoted below, for the rest of this task: they hold the user's rules for how work is planned, built and committed here, and when you report ready a read-only reviewer checks your commits against them.\n\n{text}", path.display()),
+            Ok(text) => format!("\n\nThen follow the rules in `{}` (task.rules_skill), quoted below, for the rest of this task: they hold the user's rules for how work is planned, built and committed here, and when you report ready kebbie refuses a commit whose subject runs to 72 characters or more, or that lacks a blank line and a body.\n\n{text}", path.display()),
             Err(error) => format!("\n\nThe user's rules for this task are in task.rules_skill's file, which kebbie could not read ({error}): give each commit a subject, a blank line and a body, and tell the user the rules file is missing."),
         };
     }
-    format!("\n\nThen run the skill `{rules_skill}` and follow it for the rest of this task: it holds the user's rules for how work is planned, built and committed here. When you report ready, kebbie refuses a commit without a subject, a blank line and a body, and a read-only reviewer checks your commits against it.")
+    format!("\n\nThen run the skill `{rules_skill}` and follow it for the rest of this task: it holds the user's rules for how work is planned, built and committed here. When you report ready, kebbie refuses a commit whose subject runs to 72 characters or more, or that lacks a blank line and a body.")
 }
 
 // Codex has no kebbie skill, so its line names the docs and not the skill.

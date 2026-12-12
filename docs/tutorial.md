@@ -174,7 +174,7 @@ If the folder is one you already trust, the first line is `✓ Started` and Clau
 
 3. Wait for `greet` to move under **Ready to push**.
 
-   When the task reports ready, kebbie checks that each commit has a subject under 72 characters, a blank line and a body. A read-only reviewer then checks the commits against the rules skill in the background, and the task's panel says `checking project rules` until it passes them. You can push before the check is done too.
+   When the task reports ready, kebbie checks that each commit has a subject under 72 characters, a blank line and a body. A full review against the rules skill is yours to ask for with `v`.
 
 ## 9. Push it
 

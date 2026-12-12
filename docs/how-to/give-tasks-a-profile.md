@@ -175,7 +175,7 @@ When the profile loads, kebbie refuses:
 
 ## Change the reviewer
 
-The rules check that starts when a task reports ready runs as the built-in `reviewer` profile, and so does the full review `kebbie review` asks for unless [`review.profile`](../reference/configuration.md#review-and-docs) names another. A `~/.config/kebbie/profiles/reviewer.toml` sets its `model`, its `effort`, and a `role` that goes after the review skill:
+The assessor and the other short readers run as the built-in `reviewer` profile, and so does the full review `kebbie review` asks for unless [`review.profile`](../reference/configuration.md#review-and-docs) names another. A `~/.config/kebbie/profiles/reviewer.toml` sets its `model`, its `effort`, and a `role` that goes after the review skill:
 
 ```toml
 model = "opus"

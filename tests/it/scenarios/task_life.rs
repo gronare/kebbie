@@ -20,16 +20,12 @@ fn lives(lab: &Lab, profile: &str) -> Option<String> {
     lab.work(&worktree, "search.rb", "Add the search page");
     let report = lab.run(&["-C", slot, "report", "--state", "ready", "--next", "push and close", "search page done"]);
     assert!(report.status.success(), "{}", stderr(&report));
-    assert!(stdout(&report).contains("An independent assessor reads your work"), "{}", stdout(&report));
+    assert!(!stdout(&report).contains("assessor") && !stdout(&report).contains("reviewer"), "{}", stdout(&report));
     let item = lab.item("search");
-    assert_eq!((item["group"].as_str(), item["report"]["state"].as_str(), item["assessment"].as_str()), (Some("READY TO PUSH"), Some("ready"), Some("review being assessed")), "{item}");
-
+    assert_eq!((item["group"].as_str(), item["report"]["state"].as_str()), (Some("READY TO PUSH"), Some("ready")), "{item}");
+    assert!(item["assessment"].is_null(), "under review.auto suggest a ready report asks no assessor: {item}");
     lab.keeper_round();
-    assert!(eventually(Duration::from_secs(120), || lab.item("search")["assessment"] == "no review: one small function and its test"), "{}\n{}", lab.item("search"), lab.keeper_log());
-    let again = lab.run(&["-C", slot, "report", "--state", "ready", "--next", "push and close", "search page done"]);
-    assert!(again.status.success() && !stdout(&again).contains("assessor"), "the same code is not assessed twice: {}", stdout(&again));
-    lab.keeper_round();
-    assert_eq!(lab.claude_roles().iter().filter(|role| *role == "assess").count(), 1, "{:?}", lab.claude_roles());
+    assert!(lab.claude_roles().is_empty(), "nor any other helper: {:?}", lab.claude_roles());
 
     let review = lab.run(&["-C", lab.app(), "review", "search"]);
     assert!(review.status.success() && stdout(&review).contains("Review started"), "v on the board: {}\n{}", stdout(&review), stderr(&review));

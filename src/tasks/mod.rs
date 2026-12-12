@@ -37,7 +37,7 @@ pub(crate) use launch::{task_tmp, task_tmp_root, tmp_export};
 pub(crate) use accept::commit_codes;
 #[cfg(test)]
 pub(crate) use accept::open_commits;
-pub(crate) use approval::{ApprovedBy, approve, approved, approved_at, awaits_check, fingerprint_at, record_approval, rules_check, rules_check_subject, rules_check_task, same_code, same_commits};
+pub(crate) use approval::{ApprovedBy, approve, approved_at, awaits_check, fingerprint_at, record_approval, rules_check, rules_check_subject, rules_check_task, same_code, same_commits};
 pub(crate) use crate::agent::{Started, wait_for_prompt};
 pub(crate) use finish::{FORCE, done, done_landed, drop, drop_routine_ok, reset};
 pub(crate) use follow::{follow, follows, tick as follow_tick, toggle as toggle_follow};
@@ -236,8 +236,8 @@ mod tests {
         assert_eq!(phase(), Some(Phase::Working), "the refused report moves nothing");
         git(&slot.path, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "--amend", "-m", "Add refunds\n\nThe billing page lists refunds now."]).unwrap();
         crate::report::report(&slot.path, Some("ready"), Some("push and close"), None, &[], None, None, None, None, "refunds done").unwrap();
-        assert_eq!(crate::rules_check::shown_in(&state, &address, "abc", |_| true), Some(crate::rules_check::Shown::Checking), "the ready report asks for the rules check");
-        assert_eq!(crate::assessment::word_in(&state, &address), Some(crate::assessment::Word::Assessing), "and whether the work needs a review");
+        assert_eq!(crate::rules_check::shown_in(&state, &address, "abc", |_| true), None, "the ready report asks no model rules check, the form being checked in code");
+        assert_eq!(crate::assessment::word_in(&state, &address), None, "nor, under review.auto suggest, an assessor");
         assert!(crate::trusted_spawn::SPAWNED.with(|spawned| spawned.borrow().is_empty()), "and starts nothing from the task's own process");
         crate::assessment::forget_in(&state, &address);
         assert_eq!(phase(), Some(Phase::Ready { head: Some(git(&slot.path, &["rev-parse", "HEAD"]).unwrap()) }));

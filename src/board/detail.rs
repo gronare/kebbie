@@ -643,7 +643,7 @@ mod tests {
         assert!(!shown.contains("breaks") && !shown.contains("rules"), "breaks are the lead's, which hears them: {shown}");
         item.rules = None;
         let shown: String = state_spans(&app, &item).iter().map(|span| span.content.to_string()).collect();
-        assert!(!shown.contains(crate::status::UNCHECKED), "an unchecked task is the lead's: {shown}");
+        assert!(!shown.contains("rules"), "an unchecked task says nothing of the rules: {shown}");
         item.rules = Some(crate::rules_check::Shown::Broken(1, Vec::new()));
         item.git.as_mut().unwrap().approved = true;
         item.git.as_mut().unwrap().approved_by = Some(crate::tasks::ApprovedBy::Lead);

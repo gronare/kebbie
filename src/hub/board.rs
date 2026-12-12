@@ -304,7 +304,6 @@ fn rules(item: &status::Item) -> Option<Rules> {
                 None => (RulesState::Checking, None, Vec::new(), by),
             }
         }
-        RulesShown::Unchecked => return None,
     };
     Some(Rules { state, breaks, names, overridden: by.map(|by| RulesOverride { by }) })
 }

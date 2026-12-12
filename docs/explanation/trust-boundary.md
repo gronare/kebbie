@@ -27,14 +27,14 @@ A task rebases onto the default branch kebbie already fetched, so nothing kebbie
 
 ## Only you, the lead and kebbie under your permission push
 
-`kebbie push` reads who runs it from the process tree, not from the folder. The lead pushes only tasks you gave it permission for, and only while the reviewer's passed rules check, or its own `kebbie approve`, matches the commits. kebbie itself pushes a task under that same permission once it reports ready and such a rules check matches its commits, through the same push line; a review asked for holds it at the review gate.
+`kebbie push` reads who runs it from the process tree, not from the folder. The lead pushes only tasks you gave it permission for, and only while its commits hold the commit form, owe no test or lint run on HEAD and have no red latest test run, or its own `kebbie approve` matches them. kebbie itself pushes a task under that same permission once it reports ready and that check holds, through the same push line; a review asked for holds it at the review gate.
 
 A push that waits for the task's Claude to run tests:
 
 - is recorded only after those checks pass, and names you, the lead or kebbie under your permission,
 - completes only for the exact commits it was recorded for, with the same checks run again for whoever asked.
 
-A task's report can end the wait, and under your push permission a ready report with a matching rules check starts kebbie's own push; without a permission, a report never starts one.
+A task's report can end the wait, and under your push permission a ready report whose commits pass that check starts kebbie's own push; without a permission, a report never starts one.
 
 ## Only you and the lead decide
 
@@ -47,7 +47,7 @@ The same process-tree check decides who may:
 
 ## A task cannot approve its own rules check
 
-A ready report only asks for the check. The keeper, or the board while the keeper is off, starts the rules reviewer from its own environment, never the task's, with claude by an absolute path kebbie resolves. It hands the reviewer a nonce on stdin; kebbie's state holds only the nonce's hash.
+The keeper, or the board while the keeper is off, starts a rules reviewer from its own environment, never the task's, with claude by an absolute path kebbie resolves. It hands the reviewer a nonce on stdin; kebbie's state holds only the nonce's hash.
 
 A reviewer without that nonce, or with a task in its process chain, approves nothing.
 

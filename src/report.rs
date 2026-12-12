@@ -143,7 +143,7 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
         crate::commit_tests::on_ready(cwd);
     }
     ask_to_close(cwd, &state, &me, &report, &summary);
-    let check = if report.state == "ready" { review_again(cwd) + &crate::assessment::on_ready(cwd) + &rules_check(cwd) } else { String::new() };
+    let check = if report.state == "ready" { review_again(cwd) + &crate::assessment::on_ready(cwd) } else { String::new() };
     if report.state == "ready" && !crate::routines::found(&me, &summary) {
         notice_ready(cwd, &state, &me, &summary);
     }
@@ -526,19 +526,6 @@ pub fn show_in_sidebar(report: &Report) {
         let agent = herdr::agents().ok().and_then(|agents| agents.iter().find(|agent| agent["pane_id"] == pane.as_str()).and_then(crate::agent::Agent::of)).unwrap_or(crate::agent::Agent::Claude);
         let args = metadata_args(report, agent);
         let _ = herdr::report_metadata(&pane, &args.iter().map(String::as_str).collect::<Vec<_>>());
-    }
-}
-
-// A ready task waits under Ready to push, marked, until the reviewer has checked it against the rules skill, or the lead when the reviewer gives no verdict.
-fn rules_check(cwd: &Path) -> String {
-    use crate::rules_check::Started;
-    match crate::rules_check::start(cwd) {
-        Ok(Started::Queued) => " The reviewer checks your commits against the rules in the background; kebbie tells you if one needs fixing.".to_string(),
-        Ok(Started::Retold(findings)) => format!(" The rules check already found these in these commits; fix each, then report ready again:\n{findings}"),
-        Ok(Started::ByReview) => " Your reviewer's verdict covers the rules too.".to_string(),
-        Ok(Started::Lead) => " The lead checks your commits against the rules next; it tells you if one needs fixing.".to_string(),
-        Ok(Started::Nothing) => String::new(),
-        Err(error) => format!(" The rules check could not be started: {error}."),
     }
 }
 

@@ -303,9 +303,9 @@ How far the task is behind the default branch does not matter. The rebase at its
 | Stopped on a git error, not a conflict | kebbie aborts it and tries twice more with hooks off; when it still fails, the push says so in one line and keeps git's words in a file it names. |
 
 - A rebase that stops only on `CHANGES.md` is no conflict: kebbie keeps both sides' lines under their heading and goes on. It stays a conflict when a side changed or removed a line already there, when the merge would repeat a heading, or when another file conflicts too. `land`, `rebase` and `follow` rebase the same way.
-- After a conflict, the task's ready report is taken with no test run, and the resolved commits need a rules check; then kebbie pushes for whoever asked: you, or the lead under its permission.
+- After a conflict, the task's ready report is taken with no test run, and the resolved commits need the commit form and green tests, or an approval; then kebbie pushes for whoever asked: you, or the lead under its permission.
 - While its Claude resolves the conflict, the task keeps the head of the line and the pushes behind it wait.
-- It leaves the line for Needs you, marked `out of the push line: <why>`, when its Claude reports needs-you, or when 30 minutes pass in which its Claude stopped without a ready report (or, after a ready report, without a passed rules check of the changed commits while another push waits behind it). The next push in line goes on then.
+- It leaves the line for Needs you, marked `out of the push line: <why>`, when its Claude reports needs-you, or when 30 minutes pass in which its Claude stopped without a ready report (or, after a ready report, without the changed commits passing kebbie's check of their form and tests while another push waits behind it). The next push in line goes on then.
 - While its Claude works, or for 2 hours after it reported `working` or `blocked`, it stays in the line past 30 minutes: alone it keeps its place, and with pushes behind it it goes behind them and goes out when its turn comes again, with no new push. Once its Claude has it, only its time as the head counts; the 2 hours count from the report; and the fix of a red main keeps its place.
 - While its build waits for a [build slot](configuration.md#builds), it keeps the head, and the 30 minutes count from when that wait ended.
 
@@ -538,7 +538,7 @@ A run recorded in a task with [`task.sandbox = false`](configuration.md#keys) en
 
 ### `kebbie approve <name>`
 
-Your word or the lead's that a task's commits hold to the rules skill. It overrides the reviewer's rules check, which passes the commits by itself when a task reports ready. Until a commit changes, the board shows the task ready to push, marked `pushed past the rules check by you` or `by the lead`. Files left uncommitted never take the approval back, but they keep the task from Ready to push: approve names them and how to push the commits alone. Tasks cannot run it.
+Your word or the lead's that a task's commits hold to the rules skill, which lets the lead or kebbie push commits that kebbie's own check of the commit form and test runs would hold. Until a commit changes, the board shows the task ready to push, marked `pushed past the rules check by you` or `by the lead`. Files left uncommitted never take the approval back, but they keep the task from Ready to push: approve names them and how to push the commits alone. Tasks cannot run it.
 
 ### `kebbie accept <name> <sha>`
 
@@ -1332,7 +1332,7 @@ These run from hooks, the herdr plugin and kebbie's own processes. You do not ru
 | `kebbie backlog filed <kept:id> [<note>]` | The lead, once it has filed in the vault an item kebbie kept a row for, naming the note: the row gives way to it. When the note was filed before the row (the lead merged the item into an older note), the row stays 7 days as `<your words> · merged into <note>`. |
 | `kebbie messages --unread` | The lead's prompt hook. |
 | `kebbie review --run` | The reviewer process `kebbie review` starts. |
-| `kebbie review --run --rules` | The read-only rules check the keeper starts after a task reports ready. |
+| `kebbie review --run --rules` | The read-only rules check the keeper starts for a task that asked for one before this version. |
 | `kebbie issue recheck --run <id>` | The checker the keeper starts after an update to recheck one kebbie issue. |
 | `kebbie update --finish` | The newly built binary, at the end of `kebbie update`. It stops the keeper first and starts it again on the new binary last. |
 | `kebbie keeper` | The keeper itself, as `kebbie keeper --start` starts it: a loop with no terminal that runs the routines and logs to `keeper.log`. |

@@ -492,7 +492,7 @@ pub(crate) mod tests {
         let mut item = stepped(steps);
         crate::status::tests::in_phase(&mut item, Phase::Ready { head: None });
         item.git.as_mut().unwrap().approved = false;
-        assert_eq!(item.rules_shown(), Some(crate::status::RulesShown::Unchecked));
+        assert_eq!(item.rules_shown(), None);
         let mut app = test_app(vec![item]);
         app.work_selected = 9;
         let (rows, _) = render(&mut app, 120, 40);

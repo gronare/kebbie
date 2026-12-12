@@ -107,7 +107,7 @@ fn fixes(state: &Path, log: &[Message], now: u64, read: Read) -> Vec<String> {
     for waiting in intent::all(state).into_iter().filter(|waiting| waiting.queued.is_none() && !unlisted(&waiting.repo)) {
         let slot = find_task(&waiting.repo, Some(&waiting.task), &waiting.repo).ok();
         let current = slot.as_ref().and_then(|slot| default_branch(&waiting.repo).and_then(|upstream| fingerprint(&slot.path, &upstream)).ok());
-        let approved = current.as_deref().is_some_and(|current| approval_holds(state, &waiting.address, current));
+        let approved = current.as_deref().is_some_and(|current| approval_holds(state, &waiting.address, current)) || slot.as_ref().is_some_and(|slot| default_branch(&waiting.repo).is_ok_and(|upstream| super::push::checked_in_code(&slot.path, &upstream, &waiting.address)));
         let report = reports.get(&waiting.address).filter(|report| slot.as_ref().is_none_or(|slot| intent::answers_hand_over(&waiting, report, log, read(&waiting, slot).as_deref())));
         match intent::next(&waiting, report, log, slot.as_ref(), current.as_deref(), approved) {
             Next::Wait => {}
@@ -291,7 +291,7 @@ fn turn(state: &Path, head: &Intent, log: &[Message], now: u64, read: Read, work
         return Turn::Waits;
     }
     let upstream = default_branch(&head.repo);
-    let approved = upstream.as_ref().ok().and_then(|upstream| fingerprint(&slot.path, upstream).ok()).is_some_and(|whole| approval_holds(state, &head.address, &whole));
+    let approved = upstream.as_ref().ok().is_some_and(|upstream| fingerprint(&slot.path, upstream).is_ok_and(|whole| approval_holds(state, &head.address, &whole)) || super::push::checked_in_code(&slot.path, upstream, &head.address));
     let current = upstream.as_ref().ok().and_then(|upstream| pushed_fingerprint(&slot.path, upstream, head.through).ok());
     if head.work == Work::Turn {
         if !approved && !current.as_deref().is_some_and(|current| covers(&head.fingerprint, current)) {

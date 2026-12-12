@@ -1,29 +1,20 @@
 # The review gate
 
-This page explains the rules check every ready task gets, the assessment of whether its work needs a review, the reviewer gate, and what keeps a pass.
+This page explains the commit form kebbie checks on every ready task, the assessment of whether its work needs a review, the reviewer gate, and what keeps a pass.
 
 kebbie has two kinds of review, and they answer different questions. The review split is you reading the change. The reviewer gate is a second Claude reading it, with a verdict that holds the push until it passes.
 
-## Every ready task gets a rules check
+## kebbie checks the commit form itself
 
-The rules check is about how the work is shaped.
+kebbie checks each commit's form in code, whichever rules skill is in effect: a ready report is refused while a commit lacks a subject under 72 characters, a blank line and a body, and so is marking a subtask done. A ready report starts no Claude of its own: the rest of your rules skill is read in a full review, when you, the lead or [`review.auto`](#you-choose-what-a-suggestion-does) send the task to one.
 
-1. kebbie checks each commit's form itself, whichever rules skill is in effect: a ready report is refused while a commit lacks a subject under 72 characters, a blank line and a body.
-2. The keeper (or the board while the keeper is off) starts the reviewer from its own environment, never the task's, with a brief of the rules alone. It reads each commit against your rules skill, then the branch as a whole for its shape: commits that cut one change into pieces, or a later commit reworking an earlier one, are a finding that names the commits to fold, and a split is asked only of a commit holding two unrelated changes. In a repo with `docs.required` it reads the docs too.
-3. A rule on linear history, or on rebasing onto the default branch, is read as a rule on the branch's own commits, never as asking it to lie on the latest default branch. A branch that is only behind the default branch breaks no rule: the [push line](trunk-based.md#one-push-line-per-repo) rebases each push onto what landed when its turn comes, so a rebase in advance would only be redone. The full review and the lead's own check read it the same way.
-4. A pass clears the task's rules check, and the lead hears nothing. A break goes to the task with the commit and the rule, and to the lead as one line.
-
-## The lead checks when the reviewer cannot
-
-When the reviewer gives no verdict (it fails, or has no answer within 15 minutes), the lead is asked to check the rules instead.
-
-Each code is checked once. A ready report on the very commits the reviewer found breaks in gets those findings back; after a rebase, an amend or a split the new commits are checked again, since the findings name commits no longer on the branch, and one on code it gave no verdict on goes to the lead. Commits that change while the check runs get one more run.
+The lead and kebbie itself push a task under your push permission once its commits hold that form, no test or lint run is owed on HEAD and its latest test run is not red, or once `kebbie approve` covers its commits.
 
 ## The reviewer gate holds the push until the code is right
 
 A task in review, sent by you (`v` on the board, or `kebbie review`), by the lead, or by kebbie under [`review.auto`](#an-assessor-judges-whether-the-work-needs-a-review), waits under In review until a separate Claude has read it and given `verdict: ok` on the code its HEAD makes. Until then the board offers no push for it.
 
-A full review reads the rules too, so its pass clears the rules check too, and no separate rules check runs while a task is in review. A task in review shows under Ready to push once the reviewer has passed its current code.
+A full review reads the rules too. A task in review shows under Ready to push once the reviewer has passed its current code.
 
 ## A separate Claude reads it like a colleague
 
@@ -100,7 +91,7 @@ Like a pass, a run belongs to the code, so a clean rebase or a squash keeps it c
 
 ## An assessor judges whether the work needs a review
 
-A full review costs a Claude run and some waiting, so not every task gets one. Whether one pays is a judgement of the work, not of its file names, so on a ready report a short, read-only assessor makes it. It is a fresh Claude, started by the keeper from its own environment, that never wrote the code.
+A full review costs a Claude run and some waiting, so not every task gets one. Whether one pays is a judgement of the work, not of its file names, so under `review.auto` `"run"` or `"require"` a short, read-only assessor makes it on a ready report. Under `"suggest"`, the default, no assessor runs: a review waits for you or the lead to ask for one. It is a fresh Claude, started by the keeper from its own environment, that never wrote the code.
 
 It reads the task's whole work since it started, the subtasks already pushed included, with what kebbie measured: the files and lines changed, the test files, migration and schema files, and the number of commits. Its instructions, `roles/review-assess.md`, name what makes work worth a second reading: its size, its complexity, many tests changed, the database, business logic such as money or permissions, security, and agent instructions.
 
@@ -114,7 +105,7 @@ A task asks you to check something with `kebbie ask --verify`, `kebbie report --
 
 [`review.auto`](../reference/configuration.md#review-and-docs) decides what kebbie does with work the assessor says needs a review:
 
-- `"suggest"`, the default, starts nothing: the row and the lead say so, and you or the lead send it with `v`.
+- `"suggest"`, the default, assesses nothing and starts nothing: you or the lead send a task to review with `v`.
 - `"run"` starts the reviewer by itself and lets the push go meanwhile.
 - `"require"` holds the push from the ready report on, through the assessment and the review, until the reviewer passes.
 

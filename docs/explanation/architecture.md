@@ -44,7 +44,7 @@ Git is the source of truth for the pool, so kebbie needs no database of tasks: a
 
 ## You talk to the lead
 
-The lead is a Claude in the lead Space next to the board, in a tab named `kebbie`, with a role that makes it responsible for the whole picture. It starts tasks, reads their reports, checks their commits when the reviewer's rules check gives no verdict, and relays what one task needs to know from another. See [The lead and away mode](lead-and-away-mode.md).
+The lead is a Claude in the lead Space next to the board, in a tab named `kebbie`, with a role that makes it responsible for the whole picture. It starts tasks, reads their reports, checks their commits against the rules when a review asks it to, and relays what one task needs to know from another. See [The lead and away mode](lead-and-away-mode.md).
 
 ## Tasks talk through kebbie
 
@@ -68,7 +68,7 @@ Some of kebbie's work runs on a clock rather than on a command. The keeper runs 
 | 3 seconds | Checks prompts kebbie typed for delivery, and tells the board when one was not taken. |
 | 3 seconds | Runs the sidebar sync, so the board sees a running dev server or worker even when herdr is attached from another machine, whose tab bar never runs it here. See [Show task state in herdr's sidebar](../how-to/show-task-state-in-the-sidebar.md). |
 | 5 seconds | Sends the lead a prompt a task's Claude waits on in its own pane. See [Claude's own prompts in a task](lead-and-away-mode.md#claudes-own-prompts-in-a-task). |
-| 5 seconds | Gives a ready task's rules check its read-only reviewer. See [The review gate](review-gate.md). |
+| 5 seconds | Gives a rules check asked for before this version its read-only reviewer. See [The review gate](review-gate.md). |
 
 ## Pushes and queues move every 15 seconds
 
