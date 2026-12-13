@@ -29,6 +29,14 @@ fn with_refused<T>(seen: &Seen, refused: crate::mcp::Refused, run: impl FnOnce(&
             mark(format!("tell {to}: {text}{}", if steer { " (steered)" } else { "" }));
             Ok(format!("Told {to}."))
         },
+        push: &|caller, task| {
+            mark(format!("push {task} by {}", crate::permit::describe(caller)));
+            Ok("Pushed 9f3c2a1 to main".to_string())
+        },
+        start: &|_, repo, prompt, name| {
+            mark(format!("start in {repo}: {prompt} as {name:?}"));
+            Ok("Started".to_string())
+        },
         refused,
     })
 }
@@ -51,7 +59,7 @@ fn the_tool_list_names_each_tool_with_a_schema_claude_can_call() {
     let seen = Seen { calls: RefCell::new(Vec::new()) };
     let listed = ask(&seen, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }));
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["status", "next", "questions", "answer", "tell"]);
+    assert_eq!(names, ["status", "next", "questions", "answer", "tell", "push", "start"]);
     assert!(listed["result"]["tools"].as_array().unwrap().iter().all(|tool| tool["inputSchema"]["type"] == "object"));
     assert_eq!(listed["id"], 1);
 }
@@ -118,11 +126,24 @@ fn a_tool_hub_commands_leaves_out_is_not_listed_and_refused_with_the_machines_ow
     let respond_to = |request: Value| -> Value { serde_json::from_str(&with_refused(&seen, &refused, |tools| respond(&phone(), &request.to_string(), tools)).unwrap()).unwrap() };
     let listed = respond_to(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }));
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["status", "next", "questions", "tell"], "tell still reaches the lead");
+    assert_eq!(names, ["status", "next", "questions", "tell", "push", "start"], "tell still reaches the lead");
     let answered = respond_to(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "answer", "arguments": { "id": "q1" } } }));
     assert_eq!((answered["result"]["isError"].clone(), answered["result"]["content"][0]["text"].clone()), (json!(true), json!("Not answered: mac takes no answers from the hub.")));
     let to_task = respond_to(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "tell", "arguments": { "to": "fix@shop", "text": "hej" } } }));
     assert_eq!(to_task["result"]["isError"], true, "a message to a task goes with answers");
     respond_to(json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "tell", "arguments": { "to": "lead", "text": "hej" } } }));
     assert_eq!(seen.calls.borrow().as_slice(), ["tell lead: hej"]);
+}
+
+#[test]
+fn push_and_start_run_as_the_user_from_the_connector_and_follow_hub_commands() {
+    let seen = Seen { calls: RefCell::new(Vec::new()) };
+    assert_eq!(call(&seen, "push", json!({ "task": "fix@shop" }))["result"]["content"][0]["text"], "Pushed 9f3c2a1 to main");
+    call(&seen, "start", json!({ "repo": "shop", "prompt": "Round the totals" }));
+    assert_eq!(call(&seen, "push", json!({}))["error"]["code"], -32602);
+    assert_eq!(seen.calls.borrow().as_slice(), ["push fix@shop by the user, from claude.ai", "start in shop: Round the totals as \"\""]);
+    let refused = |kind: Kind| matches!(kind, Kind::Push | Kind::Start).then(|| format!("Not done: mac takes no {} from the hub.", kind.name()));
+    let pushed: Value = serde_json::from_str(&with_refused(&seen, &refused, |tools| respond(&phone(), &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "push", "arguments": { "task": "fix@shop" } } }).to_string(), tools)).unwrap()).unwrap();
+    assert_eq!((pushed["result"]["isError"].clone(), pushed["result"]["content"][0]["text"].clone()), (json!(true), json!("Not done: mac takes no push from the hub.")));
+    assert_eq!(seen.calls.borrow().len(), 2, "nothing pushed past hub.commands");
 }

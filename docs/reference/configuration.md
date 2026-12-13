@@ -319,7 +319,7 @@ A `vault.command` that pins an older version of the package the enabled Claude v
 | `"edit"` | Edits of a backlog item's title or one of its sections. |
 | `"review"` | A task's waiting subtask opened for review, line comments typed into its Claude, files marked read, the subtask accepted, and a task or subtask sent to a full review. |
 | `"lead"` | Your messages to the lead, typed into its chat as your own word once it is free, and away mode switched on or off. |
-| `"mcp"` | Calls from a connector such as claude.ai to kebbie's tools: status, next, questions, answer and tell. See [Use kebbie from Claude](../how-to/see-your-board-on-your-phone.md#use-kebbie-from-claude). |
+| `"mcp"` | Calls from a connector such as claude.ai to kebbie's tools: status, next, questions, answer, tell, push and start, each tool that changes something also needing its own kind. See [Use kebbie from Claude](../how-to/see-your-board-on-your-phone.md#use-kebbie-from-claude). |
 
 ```toml
 [hub]

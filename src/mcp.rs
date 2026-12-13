@@ -16,6 +16,8 @@ pub struct Tools<'a> {
     pub questions: &'a dyn Fn(&Caller) -> Result<String>,
     pub answer: Answer<'a>,
     pub tell: &'a dyn Fn(&Caller, &str, &str, bool) -> Result<String>,
+    pub push: &'a dyn Fn(&Caller, &str) -> Result<String>,
+    pub start: &'a dyn Fn(&Caller, &str, &str, &str) -> Result<String>,
     pub refused: Refused<'a>,
 }
 
@@ -29,6 +31,8 @@ fn needs(tool: &str, arguments: &Value) -> Option<Kind> {
         "answer" => Some(Kind::Answer),
         "tell" if arguments.get("to").and_then(Value::as_str).is_some_and(is_lead) => Some(Kind::LeadMessage),
         "tell" => Some(Kind::Answer),
+        "push" => Some(Kind::Push),
+        "start" => Some(Kind::Start),
         _ => None,
     }
 }
@@ -56,11 +60,29 @@ fn list(refused: Refused) -> Value {
                 "steer": { "type": "boolean", "description": "Stop the session's turn and send at once, to correct it mid-turn." }
             },
             "required": ["to", "text"]
+        } },
+        { "name": "push", "description": "Push a ready task's branch to its repo's default branch, through every check a push from the board passes.", "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task": { "type": "string", "description": "task@repo, or the task's name when only one repo has it." }
+            },
+            "required": ["task"]
+        } },
+        { "name": "start", "description": "Start a new task in a repo with what you want done, as n on the board does.", "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo": { "type": "string", "description": "The repo's name, as status shows it." },
+                "prompt": { "type": "string", "description": "What the task is to do." },
+                "name": { "type": "string", "description": "The task's name; left out, kebbie names it from the prompt." }
+            },
+            "required": ["repo", "prompt"]
         } }
     ] });
     let taken = |tool: &Value| match tool["name"].as_str() {
         Some("answer") => refused(Kind::Answer).is_none(),
         Some("tell") => refused(Kind::LeadMessage).is_none() || refused(Kind::Answer).is_none(),
+        Some("push") => refused(Kind::Push).is_none(),
+        Some("start") => refused(Kind::Start).is_none(),
         _ => true,
     };
     let tools: Vec<Value> = all["tools"].as_array().into_iter().flatten().filter(|tool| taken(tool)).cloned().collect();
@@ -91,6 +113,8 @@ fn call(caller: &Caller, params: &Value, tools: &Tools) -> std::result::Result<V
             (tools.answer)(caller, &id, choice, &text_of(&arguments, "comment").unwrap_or_default())
         }
         "tell" => (tools.tell)(caller, &required("to")?, &required("text")?, arguments.get("steer").and_then(Value::as_bool).unwrap_or(false)),
+        "push" => (tools.push)(caller, &required("task")?),
+        "start" => (tools.start)(caller, &required("repo")?, &required("prompt")?, &text_of(&arguments, "name").unwrap_or_default()),
         other => return Err((-32602, format!("kebbie has no tool {other}"))),
     };
     let (text, failed) = match ran {
@@ -155,6 +179,24 @@ fn tell(caller: &Caller, to: &str, text: &str, steer: bool) -> Result<String> {
     Ok(said?.join("\n"))
 }
 
+// A bare name stands for its task only while one repo has it running.
+fn address_of(task: &str) -> Result<String> {
+    if task.contains('@') {
+        return Ok(task.to_string());
+    }
+    let sessions = crate::peers::sessions()?;
+    let halves: Vec<&str> = sessions.iter().filter(|session| session.task.as_deref() == Some(task)).map(|session| session.address.as_str()).collect();
+    match halves.as_slice() {
+        [address] => Ok(address.to_string()),
+        [] => Err(format!("No task {task} runs on this machine; name it as task@repo")),
+        many => Err(format!("{task} runs in more than one repo: name one of {}", many.join(", "))),
+    }
+}
+
+fn done((outcome, text): crate::hub::commands::Done) -> Result<String> {
+    if outcome == kebbie_hub_protocol::Outcome::Done { Ok(text) } else { Err(text) }
+}
+
 fn allowed(caller: &Caller) -> Result<()> {
     match caller {
         Caller::User | Caller::Hub { .. } => Ok(()),
@@ -169,6 +211,8 @@ pub fn respond_here(caller: &Caller, request: &str, refused: Refused) -> Option<
         questions: &|caller| allowed(caller).and_then(|_| questions_text()),
         answer: &|caller, id, choice, comment| allowed(caller).and_then(|_| crate::questions::answer_as(caller, id, choice, comment).map_err(String::from)),
         tell: &|caller, to, text, steer| allowed(caller).and_then(|_| tell(caller, to, text, steer)),
+        push: &|caller, task| allowed(caller).and_then(|_| address_of(task)).and_then(|address| done(crate::hub::commands::pushed(crate::tasks::push_as(caller, &address, None)))),
+        start: &|caller, repo, prompt, name| allowed(caller).and_then(|_| done(crate::hub::start::start_task(caller, &kebbie_hub_protocol::StartTask { repo: repo.to_string(), name: name.to_string(), prompt: prompt.to_string() }))),
         refused,
     })
 }
