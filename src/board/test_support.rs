@@ -79,7 +79,7 @@ pub(super) fn served(name: &str) -> Item {
 pub(super) fn with_detail(app: &mut App) {
     let detail = Detail {
         branch: "search-filters".to_string(), changed: vec!["app/filters.rb".to_string()], dev_server: true, dev_worker: true, server_name: "server".to_string(), worker_name: "worker".to_string(),
-        commits: vec![tasks::Commit { sha: "a1f3c2e0000".to_string(), message: "Wire the price filter".to_string() }], card: None, tests: None,
+        commits: vec![tasks::Commit { sha: "a1f3c2e0000".to_string(), message: "Wire the price filter".to_string() }], card: None, tests: None, runs: Vec::new(),
     };
     app.details.insert(PathBuf::from("/work/wt2.web"), std::rc::Rc::new(detail));
 }

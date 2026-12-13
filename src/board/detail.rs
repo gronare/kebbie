@@ -35,6 +35,7 @@ pub(super) struct Detail {
     pub(super) dev_worker: bool,
     pub(super) server_name: String,
     pub(super) worker_name: String,
+    pub(super) runs: Vec<String>,
 }
 
 // Claude's last message is the last "● " block on screen, up to its footer lines.
@@ -227,6 +228,14 @@ pub(super) fn tests_spans(tests: &evidence::Shown, width: usize) -> Vec<Span<'st
     vec![Span::styled(format!("{} ", tests.symbol()), style(color)), Span::styled(cut(&tests.text, width), style(color))]
 }
 
+// What the task has started and still runs, so a server or daemon it left is seen before it holds a port the next task needs.
+pub(super) fn runs_lines(detail: &Detail, width: usize) -> Vec<Line<'static>> {
+    if detail.runs.is_empty() {
+        return Vec::new();
+    }
+    wrapped_field("runs", &detail.runs.join(", "), SUBTEXT, width, 3)
+}
+
 fn worker_line(item: &Item, configured: bool, name: &str) -> Option<Line<'static>> {
     if item.worker {
         Some(field(name, vec![Span::styled("● running", style(GREEN))]))
@@ -333,6 +342,7 @@ pub(super) fn unfolded_lines(app: &mut App, item: &Item, width: usize) -> Vec<Li
     lines.extend(server_line(item, detail.dev_server, &detail.server_name, width).unwrap_or_default());
     lines.extend(test_line(item, width));
     lines.extend(worker_line(item, detail.dev_worker, &detail.worker_name));
+    lines.extend(runs_lines(&detail, width));
     lines.extend(ci_lines(item, width));
     for url in named_urls(item, detail.card.as_ref().map(|(card, _)| card)).into_iter().take(4) {
         lines.extend(url_lines("link", Vec::new(), &url, width));
@@ -438,6 +448,7 @@ pub(super) fn panel_lines(app: &mut App, item: &Item, width: usize) -> (Vec<Line
     lines.extend(server_line(item, detail.dev_server, &detail.server_name, width).unwrap_or_default());
     lines.extend(test_line(item, width));
     lines.extend(worker_line(item, detail.dev_worker, &detail.worker_name));
+    lines.extend(runs_lines(&detail, width));
     lines.extend(ci_lines(item, width));
     if item.git.as_ref().is_some_and(|git| git.ahead > 0) || item.verdict.is_some() || item.review.is_some() {
         let (text, color) = review_text(item);
@@ -784,6 +795,19 @@ mod tests {
         let mut fresh = crate::status::tests::task(Some("idle"), None, 0);
         fresh.bypass = true;
         assert_eq!(row_facts(&fresh, None), "nothing yet · bypass");
+    }
+
+    #[test]
+    fn the_open_task_lists_what_it_runs_by_program_pid_and_port() {
+        let mut app = test_app(vec![served("search-filters")]);
+        with_detail(&mut app);
+        let (rows, _) = render(&mut app, 170, 50);
+        assert!(!rows.iter().any(|row| row.contains("runs ")), "nothing running, no line: {}", rows.join("\n"));
+        let path = PathBuf::from("/work/wt2.web");
+        let runs = vec!["puma (pid 4121, :3002)".to_string(), "spring (pid 4130)".to_string()];
+        app.details.insert(path, std::rc::Rc::new(Detail { branch: "search-filters".to_string(), runs, ..Detail::default() }));
+        let (rows, _) = render(&mut app, 170, 50);
+        assert!(rows.iter().any(|row| row.contains("runs    puma (pid 4121, :3002), spring (pid 4130)")), "{}", rows.join("\n"));
     }
 
     #[test]

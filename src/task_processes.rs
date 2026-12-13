@@ -9,6 +9,13 @@ const KEBBIE: &str = "kebbie";
 const HERDR: &str = "herdr";
 const GRACE: Duration = Duration::from_secs(3);
 
+// A sweep stops what runs detached from a terminal and what the agent ran, so a shell or editor the user has open in the worktree stays; the panel also lists what runs at a terminal there, the dev server in the Space's server tab among it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reach {
+    Stop,
+    List,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Process {
     pub pid: u32,
@@ -82,8 +89,7 @@ fn the_agents_own(process: &Process, chain: &[&Process]) -> bool {
 }
 
 // What a task started: a process carrying the worktree's temp folder, as every command its agent runs does, or one working or run from inside the worktree, and what those started in turn; never kebbie or herdr, what a kebbie other than the task's build guard runs (the board's git, a release command), the agent's own, the exempt (the caller and its ancestors), nor a zombie.
-// A sweep stops what runs detached from a terminal and what the agent ran, so a shell or editor the user has open in the worktree stays.
-pub fn started_in<'a>(worktree: &Path, tmp: &Path, all: &'a [Process], exempt: &HashSet<u32>) -> Vec<&'a Process> {
+pub fn started_in<'a>(worktree: &Path, tmp: &Path, all: &'a [Process], exempt: &HashSet<u32>, reach: Reach) -> Vec<&'a Process> {
     let worktree = worktree.canonicalize().unwrap_or_else(|_| worktree.to_path_buf());
     let tmp = tmp.canonicalize().unwrap_or_else(|_| tmp.to_path_buf());
     let pids = by_pid(all);
@@ -100,7 +106,7 @@ pub fn started_in<'a>(worktree: &Path, tmp: &Path, all: &'a [Process], exempt: &
             return false;
         }
         let by_agent = chain.iter().any(|parent| AGENTS.contains(&parent.program.as_str()));
-        if process.terminal && !by_agent {
+        if process.terminal && !by_agent && (reach == Reach::Stop || SHELLS.contains(&process.program.as_str())) {
             return false;
         }
         marked(process) || chain.iter().any(|parent| marked(parent) && !exempt.contains(&parent.pid) && parent.program != HERDR)
@@ -189,7 +195,7 @@ pub fn stop_in(procs: &Path, worktree: &Path, tmp: &Path, exempt: &HashSet<u32>)
     let all = table(procs)?;
     let mut exempt = exempt.clone();
     exempt.extend(me_and_above(&all));
-    let found = started_in(worktree, tmp, &all, &exempt);
+    let found = started_in(worktree, tmp, &all, &exempt, Reach::Stop);
     if found.is_empty() {
         return None;
     }
@@ -197,6 +203,14 @@ pub fn stop_in(procs: &Path, worktree: &Path, tmp: &Path, exempt: &HashSet<u32>)
     let names: Vec<String> = found.iter().map(|process| named(process, &ports)).collect();
     stop(procs, &found);
     Some(format!("stopped {}: {}", crate::board::widgets::plural(found.len(), "program"), names.join(", ")))
+}
+
+// What a running task has started, by name, pid and port, for its panel.
+pub fn running_in(procs: &Path, worktree: &Path, tmp: &Path) -> Vec<String> {
+    let Some(all) = table(procs) else { return Vec::new() };
+    let found = started_in(worktree, tmp, &all, &HashSet::new(), Reach::List);
+    let ports = ports(procs, &found.iter().map(|process| process.pid).collect::<Vec<_>>());
+    found.iter().map(|process| named(process, &ports)).collect()
 }
 
 #[cfg(test)]
@@ -216,14 +230,14 @@ pub(crate) mod tests {
         found.iter().map(|process| process.pid).collect()
     }
 
-    fn found(all: &[Process], exempt: &[u32]) -> Vec<u32> {
-        pids(started_in(Path::new("/w/wt1.app"), Path::new("/tmp/kebbie-1/wt1.app-abc"), all, &exempt.iter().copied().collect()))
+    fn found(all: &[Process], exempt: &[u32], reach: Reach) -> Vec<u32> {
+        pids(started_in(Path::new("/w/wt1.app"), Path::new("/tmp/kebbie-1/wt1.app-abc"), all, &exempt.iter().copied().collect(), reach))
     }
 
     #[test]
     fn a_detached_server_in_the_worktree_and_what_it_started_are_the_tasks() {
         let all = [inside(process(10, 1, "ruby")), process(11, 10, "ruby"), process(12, 1, "ruby")];
-        assert_eq!(found(&all, &[]), vec![10, 11], "the child left the worktree but is still the server's; 12 runs elsewhere");
+        assert_eq!(found(&all, &[], Reach::Stop), vec![10, 11], "the child left the worktree but is still the server's; 12 runs elsewhere");
     }
 
     #[test]
@@ -233,7 +247,7 @@ pub(crate) mod tests {
         daemon.tmpdir = Some(PathBuf::from("/tmp/kebbie-1/wt1.app-abc"));
         let mut other = process(11, 1, "spring");
         other.tmpdir = Some(PathBuf::from("/tmp/kebbie-1/wt2.app-def"));
-        assert_eq!(found(&[daemon, other], &[]), vec![10]);
+        assert_eq!(found(&[daemon, other], &[], Reach::Stop), vec![10]);
     }
 
     #[test]
@@ -257,11 +271,11 @@ pub(crate) mod tests {
             inside(process(23, 22, "cargo")),
             inside(process(24, 23, "rustc")),
         ];
-        assert_eq!(found(&all, &[]), vec![3, 9, 23, 24], "MCP servers (5, and 11 through uv), a tool behind the sandbox (7) and the shell the agent runs a command in (8) are the agent's; what the board's kebbie runs (21, 25) is kebbie's; the command, and a build behind the task's own build guard (23, 24), are the task's");
+        assert_eq!(found(&all, &[], Reach::Stop), vec![3, 9, 23, 24], "MCP servers (5, and 11 through uv), a tool behind the sandbox (7) and the shell the agent runs a command in (8) are the agent's; what the board's kebbie runs (21, 25) is kebbie's; the command, and a build behind the task's own build guard (23, 24), are the task's");
     }
 
     #[test]
-    fn what_sits_at_a_terminal_is_stopped_only_when_the_agent_ran_it() {
+    fn what_sits_at_a_terminal_is_stopped_only_when_the_agent_ran_it_and_listed_unless_a_shell() {
         let at_terminal = |process: Process| Process { terminal: true, ..process };
         let all = [
             at_terminal(inside(process(3, 1, "zsh"))),
@@ -271,7 +285,8 @@ pub(crate) mod tests {
             at_terminal(inside(process(7, 6, "bash"))),
             at_terminal(inside(process(8, 7, "rails"))),
         ];
-        assert_eq!(found(&all, &[]), vec![5, 8], "the user's shell and editor stay; the detached server and what the agent ran go");
+        assert_eq!(found(&all, &[], Reach::Stop), vec![5, 8], "the user's shell and editor stay; the detached server and what the agent ran go");
+        assert_eq!(found(&all, &[], Reach::List), vec![4, 5, 8], "the panel lists what runs at a terminal too, but no bare shell");
     }
 
     #[test]
@@ -279,7 +294,7 @@ pub(crate) mod tests {
         let mut zombie = inside(process(9, 1, "ruby"));
         zombie.zombie = true;
         let all = [inside(process(3, 1, "bash")), inside(process(4, 3, "bash")), zombie];
-        assert_eq!(found(&all, &[3, 4]), Vec::<u32>::new());
+        assert_eq!(found(&all, &[3, 4], Reach::Stop), Vec::<u32>::new());
     }
 
     #[test]

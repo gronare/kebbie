@@ -124,6 +124,7 @@ A task row shows its commits, uncommitted and untracked files, and how far it is
 | `waiting for a build slot, 2nd` | Its build waits in the machine's [build queue](configuration.md#builds): it is second in line, and kebbie tells its Claude when its turn comes. |
 | `web` | While its dev server runs: the server's address as a link. |
 | `test` | The page the task named to test (`kebbie report --test-url`), its whole address as a link, whether or not the dev server runs. |
+| `runs` | On the open task, on Linux: the programs the task started that still run, each by name, pid and the ports it listens on, as `puma (pid 4121, :3002)`. kebbie stops them when the task is done, dropped or reset, and the keeper when its Space closes. |
 | `push waits for tests · you` | A push waits for the task's Claude to test the files the default branch changed under it. `· lead` when the lead pushed. kebbie pushes once the task reports ready with the same commits. |
 
 #### A task in subtasks

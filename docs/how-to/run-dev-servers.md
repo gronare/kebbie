@@ -20,6 +20,7 @@ The server starts in a `server` tab of the task's Space with `PORT` set, and a `
 - If you want to stop it, press `w` again.
 - If a task needs its server to check its work in a browser, it starts it itself with `kebbie server`, in the same `server` tab on the same port; `kebbie server --stop` stops it. A sandboxed task's request comes to you as a question on its row instead: Start starts the server, Not now tells the task no.
 - If you want the worker, press `b`. It starts and stops the same way.
+- When the task is done, dropped or reset, kebbie stops its server and whatever else the task left running, such as a test preloader; on Linux the open task lists them under `runs` meanwhile.
 - If a worktree has neither a `PORT=` nor a port in its setup note, no `PORT` is set.
 - If you set the commands in `config.toml` for every repo, a command naming a path, such as `bin/dev`, applies only in a repo that has the file; elsewhere the task shows no server or worker line.
 - If kebbie runs on a remote machine and your browser is on your laptop, see [Open dev servers from a remote machine](open-dev-servers-from-a-remote-machine.md).

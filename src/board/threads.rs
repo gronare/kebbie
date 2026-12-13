@@ -279,6 +279,7 @@ fn gather_detail(path: &Path, repo: Option<&Path>) -> Detail {
         dev_worker: settings.as_ref().zip(repo).is_some_and(|(settings, repo)| Process::Worker.command(settings, repo).is_some()),
         server_name: Process::Server.tab(settings.as_ref()),
         worker_name: Process::Worker.tab(settings.as_ref()),
+        runs: tasks::task_tmp(path).map(|tmp| crate::task_processes::running_in(Path::new("/proc"), path, &tmp)).unwrap_or_default(),
     }
 }
 
