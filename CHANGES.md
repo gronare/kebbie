@@ -26,6 +26,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### Fixed
 
 - L on the board resumes the lead, and a restart resumes a task, when Claude Code runs its conversation in the background: kebbie stops that background session first and keeps the conversation, where you had to run claude stop yourself and the lead started a new conversation.
+- A push that rebases a task onto a newer main keeps the green test run at each part end, so the review asks for a new run only on the branch's last commit instead of at every part end.
 - A task that built nothing closes with Done on the board when its setup left uncommitted files: Done names them, discards them on your yes, and closes the task's note rather than putting it back in the backlog. Drop says what it does.
 - The lead and a task keep their own commands while Claude Code's background service hosts their session, where kebbie refused them as an agent; a refusal read from a process above the session names that process.
 - A task that tries to type into a herdr pane is told to start its dev server with kebbie server instead.

@@ -1289,8 +1289,8 @@ pub struct Reviewed {
 
 pub const NO_TESTS: &str = "This repo can run no test: it names no test command, holds no test runner's file such as Cargo.toml or package.json, and kebbie recorded no test run in this task. So no run is owed here: ask for none, and in the Tests step judge only whether the change needs a test the repo lacks.";
 
-// A run counts for the review when it ran on the reviewed commit's tree, so a reworded commit keeps it; uncommitted work since does not make it stale, as the reviewer reads commits.
-pub fn brief_for(state: &Path, address: &str, worktree: &Path, sha: &str, commits: &[Reviewed]) -> String {
+// A run counts for the review when it ran on the reviewed commit's tree, so a reworded commit keeps it; uncommitted work since does not make it stale, as the reviewer reads commits. With the default branch, a run also counts for each commit before the last that holds its code rebased cleanly.
+pub fn brief_for(state: &Path, address: &str, worktree: &Path, sha: &str, commits: &[Reviewed], upstream: Option<&str>) -> String {
     let seen = seen_in(state, address);
     let listed = listed_in(worktree);
     settle(state, address, &listed, crate::messages::now());
@@ -1302,7 +1302,8 @@ pub fn brief_for(state: &Path, address: &str, worktree: &Path, sha: &str, commit
     let reviewed = tree_of(worktree, sha);
     let current = |code: &str| code == sha || (reviewed.is_some() && tree_of(worktree, code) == reviewed);
     let trees = trees_of(worktree, commits.iter().map(|commit| commit.sha.as_str()));
-    let covered = |run: &Run| covered_by(worktree, &trees, &run.code);
+    let rebased = upstream.and_then(|upstream| crate::required_runs::Rebased::read(worktree, upstream, sha));
+    let covered = |run: &Run| covered_by(worktree, &trees, rebased.as_ref(), &run.code);
     let judge = |run: &Run| match covered(run).first() {
         Some(commit) if !current(&run.code) && run.result == Outcome::Passed => on_commit(run, commit),
         _ => on_reviewed(shown(run, current, true), run),
@@ -1318,7 +1319,7 @@ pub fn brief_for(state: &Path, address: &str, worktree: &Path, sha: &str, commit
 // One line per commit under review with the newest result of each command that ran on its code, so per-commit runs read as covering their own commit.
 pub fn each_commit(runs: &[Run], commits: &[Reviewed], covered: impl Fn(&Run) -> Vec<String>, kebbies: &BTreeMap<String, CommitTests>) -> String {
     let owners: Vec<Vec<String>> = runs.iter().map(&covered).collect();
-    let mut lines = vec![format!("Each commit under review, oldest first, with the newest result of each test command kebbie recorded on its own code and of {PER_COMMIT}, which tests each commit apart from the task (✓ passed, ✗ failed, ? result unknown). A passing run is needed on each commit that ends a part, the last of its subtask's commits and the branch's last; a commit inside a part needs none, and commits in one order group go out together, so a push never stops inside a group:")];
+    let mut lines = vec![format!("Each commit under review, oldest first, with the newest result of each test command kebbie recorded on its own code and of {PER_COMMIT}, which tests each commit apart from the task (✓ passed, ✗ failed, ? result unknown). A passing run is needed on each commit that ends a part, the last of its subtask's commits and the branch's last; a run on a commit a clean rebase carried over still counts for every commit but the branch's last, which needs one on its own code; a commit inside a part needs none, and commits in one order group go out together, so a push never stops inside a group:")];
     for commit in commits {
         let mut seen: Vec<(&str, &str)> = Vec::new();
         let own = kebbies.get(&commit.sha).map(|tests| tests.state);
@@ -1361,10 +1362,11 @@ pub fn trees_of<'a>(worktree: &Path, shas: impl IntoIterator<Item = &'a str>) ->
     shas.into_iter().map(|sha| (sha.to_string(), tree_of(worktree, sha))).collect()
 }
 
-// The commits under review a run on `code` covers: the commit it ran on, and every one holding its tree; the reviewer's brief and the trigger that sends a task back to it both count by this.
-pub fn covered_by(worktree: &Path, trees: &[(String, Option<String>)], code: &str) -> Vec<String> {
+// The commits under review a run on `code` covers: the commit it ran on, every one holding its tree, and each before the branch's last that holds its code rebased cleanly; the reviewer's brief and the trigger that sends a task back to it both count by this.
+pub fn covered_by(worktree: &Path, trees: &[(String, Option<String>)], rebased: Option<&crate::required_runs::Rebased>, code: &str) -> Vec<String> {
     let tree = tree_of(worktree, code);
-    trees.iter().filter(|(commit, own)| commit == code || (own.is_some() && *own == tree)).map(|(commit, _)| commit.clone()).collect()
+    let carried = rebased.map(|rebased| rebased.carried(code)).unwrap_or_default();
+    trees.iter().filter(|(commit, own)| commit == code || (own.is_some() && *own == tree) || carried.contains(commit)).map(|(commit, _)| commit.clone()).collect()
 }
 
 pub fn tree_of(worktree: &Path, rev: &str) -> Option<String> {
@@ -2184,12 +2186,12 @@ test result: ok. 3 passed; 0 failed; 0 ignored
         git(&dir, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "--amend", "-m", "the change, reworded"]).unwrap();
         let reworded = git(&dir, &["rev-parse", "HEAD"]).unwrap();
         assert_ne!(reworded, run.sha);
-        let text = brief_for(&state, "billing@app", &dir, &reworded, &[]);
+        let text = brief_for(&state, "billing@app", &dir, &reworded, &[], None);
         assert!(text.contains("✓ cargo test · 2 passed · covers the reviewed code") && !text.contains(&run.sha[..7]), "a reworded commit holds the same code, so the run covers it: {text}");
         fs::write(dir.join("a"), "three\n").unwrap();
         commit_all(&dir, "more");
         let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
-        let text = brief_for(&state, "billing@app", &dir, &head, &[reviewed(&reworded, "the change", false), reviewed(&head, "more", true)]);
+        let text = brief_for(&state, "billing@app", &dir, &head, &[reviewed(&reworded, "the change", false), reviewed(&head, "more", true)], None);
         assert!(text.contains("No test run kebbie recorded ran on the code under review"), "the last commit's code is not covered: {text}");
         assert!(text.contains(&format!("○ cargo test · 2 passed · covers commit {} under review, not the last", &reworded[..7])), "the run still covers the commit it ran on: {text}");
         assert!(text.contains(&format!("- {} more · ends a part: no run on its code", &head[..7])), "{text}");
@@ -2208,15 +2210,60 @@ test result: ok. 3 passed; 0 failed; 0 ignored
         commit_all(&dir, "the wording");
         let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
         let commits = [reviewed(&first, "the skill", true), reviewed(&head, "the wording", true)];
-        assert_eq!(brief_for(&state, "skills@docs", &dir, &head, &commits), NO_TESTS, "no command, no runner's file, no run: nothing to ask for, not even per commit");
+        assert_eq!(brief_for(&state, "skills@docs", &dir, &head, &commits, None), NO_TESTS, "no command, no runner's file, no run: nothing to ask for, not even per commit");
         fs::create_dir_all(dir.join("tool")).unwrap();
         fs::write(dir.join("tool/package.json"), "{}\n").unwrap();
         commit_all(&dir, "a package");
         let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
-        let text = brief_for(&state, "skills@docs", &dir, &head, &[]);
+        let text = brief_for(&state, "skills@docs", &dir, &head, &[], None);
         assert!(text.contains("no recorded run") && !text.contains("can run no test"), "a runner's file anywhere in the tree can run tests: {text}");
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn a_push_rebase_keeps_the_runs_at_each_part_end_and_asks_a_new_one_only_of_the_branchs_last() {
+        use crate::tasks::test_support::{cleanup, commit, task_with_a_commit, upstream_commit};
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let state = crate::sh::test_dir("evidence-push-rebase");
+        let address = "billing@app";
+        let fourth = git(&slot.path, &["rev-parse", "HEAD"]).unwrap();
+        let fifth = commit(&slot.path, "e", "fifth");
+        let sixth = commit(&slot.path, "f", "sixth");
+        for (at, sha) in [(1, &fourth), (2, &fifth), (3, &sixth)] {
+            save(&state, address, &Run { command: "cargo test".to_string(), runner: "cargo test".to_string(), result: Outcome::Passed, sha: sha.clone(), code: sha.clone(), at, sandboxed: true, ..Run::default() }).unwrap();
+        }
+        upstream_commit(&dir, "elsewhere", "x", "someone else's work");
+        git(&slot.path, &["rebase", "--quiet", &upstream]).unwrap();
+        let shas = git(&slot.path, &["log", "--reverse", "--format=%H", &format!("{upstream}..HEAD")]).unwrap();
+        let rebased: Vec<&str> = shas.lines().collect();
+        let commits = [reviewed(rebased[0], "fourth", true), reviewed(rebased[1], "fifth", true), reviewed(rebased[2], "sixth", true)];
+        let tracking = crate::repo::tracking(&upstream);
+        let text = brief_for(&state, address, &slot.path, rebased[2], &commits, Some(&tracking));
+        assert!(text.contains(&format!("- {} fourth · ends a part: ✓ `cargo test`", &rebased[0][..7])) && text.contains(&format!("- {} fifth · ends a part: ✓ `cargo test`", &rebased[1][..7])), "a clean rebase keeps each part end's green run: {text}");
+        assert!(text.contains(&format!("- {} sixth · ends a part: no run on its code", &rebased[2][..7])), "the branch's last holds what the rebase put together, so it runs again: {text}");
+        let branch = |path: &Path| git(path, &["log", "--reverse", "--format=%H", &format!("{upstream}..HEAD")]).unwrap().lines().map(str::to_string).collect::<Vec<_>>();
+        git(&dir, &["merge", "--quiet", "--ff-only", rebased[0]]).unwrap();
+        upstream_commit(&dir, "later", "y", "another task's push");
+        git(&slot.path, &["rebase", "--quiet", &upstream]).unwrap();
+        let rest = branch(&slot.path);
+        let commits = [reviewed(&rest[0], "fifth", true), reviewed(&rest[1], "sixth", true)];
+        let text = brief_for(&state, address, &slot.path, &rest[1], &commits, Some(&tracking));
+        assert!(text.contains(&format!("- {} fifth · ends a part: ✓ `cargo test`", &rest[0][..7])), "the rest, rebased after its first part went out, keeps its part end's run: {text}");
+        assert!(text.contains(&format!("- {} sixth · ends a part: no run on its code", &rest[1][..7])), "{text}");
+        git(&slot.path, &["reset", "--quiet", "--hard", &rest[0]]).unwrap();
+        std::fs::write(slot.path.join("e"), "fifth, changed").unwrap();
+        git(&slot.path, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "--amend", "-am", "fifth"]).unwrap();
+        git(&slot.path, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "cherry-pick", &rest[1]]).unwrap();
+        upstream_commit(&dir, "again", "z", "a third push");
+        git(&slot.path, &["rebase", "--quiet", &upstream]).unwrap();
+        let changed = branch(&slot.path);
+        let commits = [reviewed(&changed[0], "fifth", true), reviewed(&changed[1], "sixth", true)];
+        let text = brief_for(&state, address, &slot.path, &changed[1], &commits, Some(&tracking));
+        assert!(text.contains(&format!("- {} fifth · ends a part: no run on its code", &changed[0][..7])), "a part end whose own change differs from the run's runs again: {text}");
+        assert!(!brief_for(&state, address, &slot.path, &rest[1], &[reviewed(&rest[0], "fifth", true), reviewed(&rest[1], "sixth", true)], None).contains("fifth · ends a part: ✓"), "without the default branch nothing is carried");
+        let _ = fs::remove_dir_all(state);
+        cleanup(dir, origin, &slot);
     }
 
     fn reviewed(sha: &str, subject: &str, ends_part: bool) -> Reviewed {
@@ -2234,11 +2281,11 @@ test result: ok. 3 passed; 0 failed; 0 ignored
         commit_all(&dir, "the view");
         let second = git(&dir, &["rev-parse", "HEAD"]).unwrap();
         crate::state::write(&state.join("commit-tests").join("billing@app.json"), json!({ first.clone(): { "state": "passed", "at": 1, "noted": 1 }, second.clone(): { "state": "failed", "at": 2, "noted": 2 } }).to_string()).unwrap();
-        let text = brief_for(&state, "billing@app", &dir, &second, &[reviewed(&first, "the model", true), reviewed(&second, "the view", true)]);
+        let text = brief_for(&state, "billing@app", &dir, &second, &[reviewed(&first, "the model", true), reviewed(&second, "the view", true)], None);
         assert!(text.contains(&format!("- {} the model · ends a part: ✓ kebbie's own run of each commit\n", &first[..7])), "a commit kebbie's own run passed needs no run of the task's: {text}");
         assert!(text.contains(&format!("- {} the view · ends a part: ✗ kebbie's own run of each commit, none passed", &second[..7])), "{text}");
         crate::state::write(&state.join("commit-tests").join("billing@app.json"), json!({ second.clone(): { "state": "running", "at": 3, "noted": 3 } }).to_string()).unwrap();
-        let running = brief_for(&state, "billing@app", &dir, &second, &[reviewed(&first, "the model", true), reviewed(&second, "the view", true)]);
+        let running = brief_for(&state, "billing@app", &dir, &second, &[reviewed(&first, "the model", true), reviewed(&second, "the view", true)], None);
         assert!(running.contains(&format!("- {} the view · ends a part: ? kebbie's own run of each commit, still running, none passed", &second[..7])), "{running}");
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(state).unwrap();
@@ -2260,15 +2307,15 @@ test result: ok. 3 passed; 0 failed; 0 ignored
         record_in(&state, "billing@app", &dir, &list, &passed("cargo test"), 2);
         git(&dir, &["reset", "--quiet", "--keep", &second]).unwrap();
         let commits = [reviewed(&first, "the model", true), reviewed(&second, "the view", true)];
-        let text = brief_for(&state, "billing@app", &dir, &second, &commits);
+        let text = brief_for(&state, "billing@app", &dir, &second, &commits, None);
         assert!(text.contains("- `cargo test` ✓ cargo test · 2 passed · covers the reviewed code"), "the last commit's section holds its own run only: {text}");
         assert!(!text.contains("No test run kebbie recorded ran on the code under review") && !text.contains("code changed since"), "the last commit's own run covers it although a run on the first came later: {text}");
         assert!(text.contains(&format!("- {} the model · ends a part: ✓ `cargo test`", &first[..7])), "the first commit's run counts for it: {text}");
         assert!(text.contains(&format!("- {} the view · ends a part: ✓ `cargo test`", &second[..7])), "{text}");
-        let inside = brief_for(&state, "billing@app", &dir, &second, &[reviewed(&first, "the model", false), reviewed(&second, "the view", true)]);
+        let inside = brief_for(&state, "billing@app", &dir, &second, &[reviewed(&first, "the model", false), reviewed(&second, "the view", true)], None);
         assert!(inside.contains(&format!("- {} the model: ✓", &first[..7])), "a commit inside a part is not marked as ending one: {inside}");
         let bound = |sha: &str, subject: &str, ends_part: bool| Reviewed { group: Some("g1".to_string()), ..reviewed(sha, subject, ends_part) };
-        let grouped = brief_for(&state, "billing@app", &dir, &second, &[bound(&first, "the model", false), bound(&second, "the view", true)]);
+        let grouped = brief_for(&state, "billing@app", &dir, &second, &[bound(&first, "the model", false), bound(&second, "the view", true)], None);
         assert!(grouped.contains(&format!("- {} the model · order group g1: ✓", &first[..7])) && grouped.contains(&format!("- {} the view · order group g1 · ends a part: ✓", &second[..7])) && grouped.contains("a push never stops inside a group"), "the brief names each commit's order group: {grouped}");
         git(&dir, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "--allow-empty", "-m", "the same tree"]).unwrap();
         let same = git(&dir, &["rev-parse", "HEAD"]).unwrap();
@@ -2279,7 +2326,7 @@ test result: ok. 3 passed; 0 failed; 0 ignored
         commit_all(&dir, "the broken one");
         let broken = git(&dir, &["rev-parse", "HEAD"]).unwrap();
         record_in(&state, "billing@app", &dir, &list, &failed("cargo test"), 4);
-        let text = brief_for(&state, "billing@app", &dir, &broken, &[reviewed(&first, "the model", true), reviewed(&second, "the view", false), reviewed(&same, "the same tree", true), reviewed(&broken, "the broken one", true)]);
+        let text = brief_for(&state, "billing@app", &dir, &broken, &[reviewed(&first, "the model", true), reviewed(&second, "the view", false), reviewed(&same, "the same tree", true), reviewed(&broken, "the broken one", true)], None);
         assert!(text.contains(&format!("- {} the view: ✓ `cargo test`", &second[..7])) && text.contains(&format!("- {} the same tree · ends a part: ✓ `cargo test`", &same[..7])), "a run counts for every commit with its tree: {text}");
         assert!(text.contains(&format!("- {} the model · ends a part: ✗ `cargo test`\n", &first[..7])), "the newest result on a commit shows, and an older pass still counts: {text}");
         assert!(text.contains(&format!("- {} the broken one · ends a part: ✗ `cargo test`, none passed", &broken[..7])), "{text}");

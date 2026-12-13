@@ -224,6 +224,13 @@ fn a_task_builds_and_tests_in_sweeps_with_one_verifying_run_per_part() {
 }
 
 #[test]
+fn a_clean_rebase_keeps_the_part_ends_runs_in_the_rules_a_task_and_its_reviewer_read() {
+    let situation = "a push rebase sent every part end of a seven-part task back for an hour of test runs";
+    says(&file("skills/work-rules/SKILL.md"), &["A clean rebase keeps those runs for every part end but the branch's last"], situation);
+    says(section(&file("skills/work-rules/CUT.md"), "## Check the branch"), &["a clean rebase keeps for every part end but the branch's last"], situation);
+}
+
+#[test]
 fn a_task_cuts_its_work_into_whole_changes_that_each_go_out_alone_and_checks_its_branch_before_ready() {
     let rules = file("skills/work-rules/SKILL.md");
     says(&rules, &["5. **Green alone.**", "6. **Safe to deploy alone.**", "7. **Easy first, risky last.**", "8. **Written for its own commit.**", "9. **Stands on its own.**", "[CUT.md](CUT.md)", "by the task itself before it reports ready", "rules 1, 2 and 5 to 9"], "a task finished as commits that only worked together");

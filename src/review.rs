@@ -305,7 +305,8 @@ fn answered(state: &Path, address: &str, worktree: &Path, upstream: &str, head: 
     let current = |sha: &str| tasks::same_code(worktree, upstream, sha, head);
     let shas = git(worktree, &["log", "--format=%H", &format!("{}..{head}", crate::repo::tracking(upstream))]).unwrap_or_default();
     let trees = crate::evidence::trees_of(worktree, shas.lines());
-    tests_answered_in(state, address, current, |code| current(code) || !crate::evidence::covered_by(worktree, &trees, code).is_empty())
+    let rebased = crate::required_runs::Rebased::read(worktree, &crate::repo::tracking(upstream), head);
+    tests_answered_in(state, address, current, |code| current(code) || !crate::evidence::covered_by(worktree, &trees, rebased.as_ref(), code).is_empty())
 }
 
 fn again(cwd: &Path, stale_too: bool) -> Result<Option<String>> {
@@ -754,7 +755,7 @@ fn review(repo: &Path, slot: &Slot, address: &str, state: &Path, which: Which, s
     let rules_file = self::rules_file(rules, &slot.path, &kebbie);
     let quoted = quoted_rules(rules);
     let reviewed = reviewed_commits(&slot.path, &crate::repo::tracking(&upstream), &sha, &tasks::subtasks_for(&slot.path, true));
-    let tests = with_test_commands(&crate::evidence::brief_for(state, address, &slot.path, &sha, &reviewed), &settings.test_commands.value, settings.tests_lint_command.value.as_deref());
+    let tests = with_test_commands(&crate::evidence::brief_for(state, address, &slot.path, &sha, &reviewed, Some(&crate::repo::tracking(&upstream))), &settings.test_commands.value, settings.tests_lint_command.value.as_deref());
     let docs = if settings.docs_required.value { Some(docs_brief(&slot.path, &upstream, &sha, &kebbie.join(KEEP_DOCS))?) } else { None };
     let card = crate::report::card_in(state, address).map(|card| card.text);
     let focus = subtask.and_then(|id| subtask_focus(&slot.path, id));

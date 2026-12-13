@@ -166,15 +166,54 @@ fn had_findings(state: &Path, address: &str) -> crate::sh::Result<bool> {
 fn rebased_cleanly(worktree: &Path, upstream: &str, ran: &str, head: &str) -> bool {
     let codes = |range: String| crate::tasks::commit_codes(worktree, &[&range]).map(|codes| codes.into_iter().map(|(_, code)| code).collect::<Vec<_>>());
     let Ok(ran_base) = git(worktree, &["merge-base", ran, upstream]) else { return false };
-    let (Ok(mut tested), Ok(now), Ok(landed)) = (codes(format!("{ran_base}..{ran}")), codes(format!("{upstream}..{head}")), codes(format!("{ran_base}..{upstream}"))) else { return false };
+    let (Ok(tested), Ok(now), Ok(landed)) = (codes(format!("{ran_base}..{ran}")), codes(format!("{upstream}..{head}")), codes(format!("{ran_base}..{upstream}"))) else { return false };
+    holds_cleanly(tested, &now, &landed)
+}
+
+fn holds_cleanly(mut tested: Vec<String>, now: &[String], landed: &[String]) -> bool {
     if now.is_empty() {
         return false;
     }
-    for code in &now {
+    for code in now {
         let Some(at) = tested.iter().position(|held| held == code) else { return false };
         tested.remove(at);
     }
     tested.iter().all(|left| landed.contains(left))
+}
+
+// The branch's commits since the default branch, each with its own change, for asking which of them hold a run's code rebased cleanly; each run's code is read once.
+pub struct Rebased {
+    worktree: std::path::PathBuf,
+    upstream: String,
+    branch: Vec<(String, String)>,
+    ran: std::cell::RefCell<std::collections::HashMap<String, Option<Held>>>,
+}
+
+// What a run's code held since it left the default branch, and what reached the default branch since, as each commit's own change.
+type Held = (Vec<String>, Vec<String>);
+
+impl Rebased {
+    pub fn read(worktree: &Path, upstream: &str, head: &str) -> Option<Rebased> {
+        let branch = crate::tasks::commit_codes(worktree, &["--reverse", &format!("{upstream}..{head}")]).ok()?;
+        Some(Rebased { worktree: worktree.to_path_buf(), upstream: upstream.to_string(), branch, ran: Default::default() })
+    }
+
+    // The branch's commits, its last left out, that hold the code a run on `ran` tested, rebased onto the default branch without a change: a push's rebase leaves each part end so, while the last holds what the rebase put together and runs again.
+    pub fn carried(&self, ran: &str) -> Vec<String> {
+        let Some((last, earlier)) = self.branch.split_last() else { return Vec::new() };
+        if earlier.is_empty() || last.0 == ran {
+            return Vec::new();
+        }
+        let read = || {
+            let codes = |range: String| crate::tasks::commit_codes(&self.worktree, &[&range]).ok().map(|codes| codes.into_iter().map(|(_, code)| code).collect::<Vec<_>>());
+            let base = git(&self.worktree, &["merge-base", ran, &self.upstream]).ok()?;
+            Some((codes(format!("{base}..{ran}"))?, codes(format!("{base}..{}", self.upstream))?))
+        };
+        let known = self.ran.borrow_mut().entry(ran.to_string()).or_insert_with(read).clone();
+        let Some((tested, landed)) = known else { return Vec::new() };
+        let codes: Vec<String> = earlier.iter().map(|(_, code)| code.clone()).collect();
+        (0..earlier.len()).filter(|&end| holds_cleanly(tested.clone(), &codes[..=end], &landed)).map(|end| earlier[end].0.clone()).collect()
+    }
 }
 
 // The files whose presence anywhere in the tree says a test runner can run there, the built-in test commands' among them.
