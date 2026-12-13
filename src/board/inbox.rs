@@ -179,6 +179,11 @@ fn plan_target(message: &Message) -> Option<OsString> {
     file.is_file().then(|| file.into_os_string())
 }
 
+// A vault plan is an obsidian:// link the user's own machine opens; a plan file lives only where the board runs.
+fn plan_link(target: &OsString) -> bool {
+    target.to_string_lossy().contains("://")
+}
+
 // A question's pictures in the order the board steps through them: the question's own first, then by option.
 fn pictures(message: &Message) -> Vec<(Option<usize>, PathBuf)> {
     message.question.as_ref().map(|question| question.images.iter().map(|(option, path)| (*option, PathBuf::from(path))).collect()).unwrap_or_default()
@@ -324,8 +329,10 @@ impl App {
                 }
             }
             _ if open => {
-                if let Some(target) = self.questions.get(window.selected).and_then(plan_target) {
-                    self.open_file(&target);
+                match self.questions.get(window.selected).and_then(plan_target) {
+                    Some(target) if plan_link(&target) => self.open_link(&target.to_string_lossy()),
+                    Some(target) => self.open_file(&target),
+                    None => {}
                 }
             }
             _ => {}
@@ -720,7 +727,7 @@ pub(super) fn draw_questions(frame: &mut Frame, app: &mut App) -> Vec<(Rect, Hit
     if let Some((ok, notice)) = &window.notice {
         keys.push(Span::styled(format!("{} {} · ", if *ok { "✓" } else { "!" }, notice.split_whitespace().collect::<Vec<_>>().join(" ")), style(if *ok { GREEN } else { RED })));
     }
-    let open = viewer && plan_target(message).is_some();
+    let open = plan_target(message).is_some_and(|target| viewer || plan_link(&target));
     keys.push(Span::styled(question_keys(window.typing, planned, tab && questions.len() > 1, open), style(MUTED)));
     frame.render_widget(Paragraph::new(fit(keys, foot.width as usize)), foot);
     hits
@@ -1385,6 +1392,17 @@ mod tests {
         app.open_questions(Some(0));
         let screen = render(&mut app, 170, 40).0.join("\n");
         assert!(screen.contains("o open the plan"), "{screen}");
+        app.viewer = None;
+        let copied = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = copied.clone();
+        app.copier = std::sync::Arc::new(move |text| {
+            seen.lock().unwrap().push(text.to_string());
+            Ok(crate::hub::card::Copied::ByTerminal)
+        });
+        let screen = render(&mut app, 170, 40).0.join("\n");
+        assert!(screen.contains("o open the plan"), "with no browser where the board runs o still reaches the plan: {screen}");
+        press(&mut app, KeyCode::Char('o'));
+        assert_eq!(copied.lock().unwrap().as_slice(), ["obsidian://open?file=Projects%2Fkebbie-verify%20recent.md"], "the link goes to the user's own clipboard");
     }
 
     #[test]

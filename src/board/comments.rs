@@ -7,6 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::Frame;
 
 use crate::comments::{self, Comment, Kind, Reopen, Status};
+use crate::hub::card::Copied;
 use crate::keys::{self, Act};
 use crate::notice::{Notice, Tone};
 use crate::sh::Result;
@@ -20,7 +21,7 @@ const WIDTH: u16 = 92;
 const FRAME_ROWS: u16 = 6;
 const PAGE: u16 = 10;
 
-pub(super) type Copier = Arc<dyn Fn(&str) -> Result<String> + Send + Sync>;
+pub(super) type Copier = Arc<dyn Fn(&str) -> Result<Copied> + Send + Sync>;
 pub(super) type Reopener = Arc<dyn Fn(&Reopen) -> Result<String> + Send + Sync>;
 
 #[derive(Clone, Debug, Default)]
@@ -34,10 +35,14 @@ pub(super) struct CommentPanel {
 
 // A clipboard program where there is one, else the terminal through OSC 52, which also reaches a laptop over ssh.
 pub(super) fn default_copier() -> Copier {
-    Arc::new(|text| match crate::hub::console::copy_here(text)? {
-        crate::hub::card::Copied::Confirmed => Ok("Copied the reply".to_string()),
-        crate::hub::card::Copied::ByTerminal => Ok("Sent the reply to your terminal's clipboard".to_string()),
-    })
+    Arc::new(crate::hub::console::copy_here)
+}
+
+pub(super) fn copied(what: &str, how: Copied) -> String {
+    match how {
+        Copied::Confirmed => format!("Copied {what}"),
+        Copied::ByTerminal => format!("Sent {what} to your terminal's clipboard"),
+    }
 }
 
 pub(super) fn default_reopener() -> Reopener {
@@ -265,9 +270,9 @@ impl App {
     }
 
     fn copy_reply(&mut self, comment: &Comment) {
-        let copied = (self.copier)(&comment.reply_text());
+        let said = (self.copier)(&comment.reply_text()).map(|how| copied("the reply", how));
         self.subject = Some(super::notices::Subject::plain("comment"));
-        self.show(copied.map(|said| Notice::new(Tone::Done, said).next(format!("Paste it as your reply on GitHub ({} opens the comment), then mark it sent.", keys::key(Act::OpenImage))).to_string()));
+        self.show(said.map(|said| Notice::new(Tone::Done, said).next(format!("Paste it as your reply on GitHub ({} opens the comment), then mark it sent.", keys::key(Act::OpenImage))).to_string()));
     }
 
     fn settle_comment(&mut self, result: Result<Comment>, said: &str) {
@@ -292,8 +297,8 @@ impl App {
 
     fn open_on_github(&mut self, comment: &Comment) {
         self.subject = Some(super::notices::Subject::plain("comment"));
+        let Some(viewer) = self.viewer else { return self.open_link(&comment.url) };
         let unopened = Notice::new(Tone::NotNow, "Open the comment in your browser").detail("url", &comment.url).to_string();
-        let Some(viewer) = self.viewer else { return self.show_as(Ok(unopened), true) };
         let url = comment.url.clone();
         self.in_background("Opening the comment in your browser".to_string(), move || crate::issues::open_url(viewer, &url).map(|_| String::new()))
             .ask_again(move |_| Some(Mode::Message(unopened)));
@@ -547,7 +552,7 @@ mod tests {
         let mut app = test_app(tasks);
         app.comment_dir = Some(state.clone());
         app.comments = comments::open(&state);
-        app.copier = Arc::new(|_| Ok("Copied the reply".to_string()));
+        app.copier = Arc::new(|_| Ok(Copied::Confirmed));
         (app, state)
     }
 
@@ -713,7 +718,7 @@ mod tests {
         let seen = copied.clone();
         app.copier = Arc::new(move |text| {
             seen.lock().unwrap().push(text.to_string());
-            Ok("Copied the reply".to_string())
+            Ok(Copied::Confirmed)
         });
         let rows = rows_of(&mut app, 100, 34);
         assert!(rows.iter().any(|row| row.contains("↩ johan · fixed in 7c9e2f1  ") && row.contains("reply ready · y copy")), "{}", rows.join("\n"));

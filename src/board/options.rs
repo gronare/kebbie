@@ -286,8 +286,7 @@ impl App {
 
     pub(super) fn run_choice(&mut self, chosen: &Choice) {
         match (&chosen.link, chosen.act, chosen.run) {
-            (Some(url), _, _) if self.viewer.is_none() => self.say(format!("No browser where the board runs; the address: {url}")),
-            (Some(url), _, _) => self.open_file(url),
+            (Some(url), _, _) => self.open_link(url),
             (None, _, Some(Run::MockDone)) => self.mock_done(),
             (None, Some(act), _) => self.act(act),
             (None, None, Some(Run::WriteOut)) => {
@@ -306,6 +305,17 @@ impl App {
 }
 
 impl App {
+    // Every link the board opens goes through here: with no browser where the board runs (over ssh, headless) the address goes to the clipboard of the machine the user sits at, through OSC 52.
+    pub(super) fn open_link(&mut self, url: &str) {
+        if self.viewer.is_some() {
+            return self.open_file(url);
+        }
+        match (self.copier)(url) {
+            Ok(how) => self.say(format!("{}: {url}", super::comments::copied("the address", how))),
+            Err(error) => self.say(format!("Could not copy the address ({error}): {url}")),
+        }
+    }
+
     fn mock_done(&mut self) {
         let Some(item) = self.selected_task().filter(|item| item.mock_url().is_some()) else { return };
         let Some(id) = item.question.as_ref().map(|question| question.id.clone()) else { return };
@@ -722,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn a_link_key_opens_its_address_and_without_a_browser_says_it() {
+    fn a_link_key_opens_its_address_and_without_a_browser_copies_it_to_the_users_clipboard() {
         let dir = std::env::temp_dir().join(format!("kebbie-menu-link-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let opener = dir.join("open");
@@ -737,9 +747,16 @@ mod tests {
         let read = std::iter::repeat_with(|| std::fs::read_to_string(&opened).ok().filter(|text| !text.is_empty())).find(|read| read.is_some() || { std::thread::sleep(std::time::Duration::from_millis(20)); started.elapsed() > std::time::Duration::from_secs(30) }).flatten();
         assert_eq!(read.as_deref(), Some("obsidian://open?file=Projects%2Fsearch%20filters.md"));
         app.viewer = None;
+        let copied = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = copied.clone();
+        app.copier = std::sync::Arc::new(move |text| {
+            seen.lock().unwrap().push(text.to_string());
+            Ok(crate::hub::card::Copied::ByTerminal)
+        });
         app.mode = Mode::Options(0);
         press(&mut app, key(KeyCode::Char('5')));
-        assert!(app.notice.as_ref().is_some_and(|(text, _)| text.ends_with("https://github.com/acme/web/pull/7")), "over ssh the address is said instead");
+        assert_eq!(copied.lock().unwrap().as_slice(), ["https://github.com/acme/web/pull/7"], "over ssh the whole address goes to the clipboard of the machine the user sits at");
+        assert!(app.notice.as_ref().is_some_and(|(text, _)| text == "Sent the address to your terminal's clipboard: https://github.com/acme/web/pull/7"), "{:?}", app.notice);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
