@@ -124,7 +124,7 @@ mod tests {
         assert!(matches!(&app.mode, Mode::Filter { buffer } if buffer == "one"));
         assert!(app.filter.as_ref().is_some_and(|(column, text)| *column == Column::Work && text == "one"), "the pasted filter filters at once");
 
-        app.mode = Mode::Input { purpose: Purpose::Message("w1:p1".to_string(), "billing".to_string()), label: String::new(), buffer: "see ".to_string() };
+        app.mode = Mode::Input { purpose: Purpose::Message("billing@app".to_string(), "billing".to_string()), label: String::new(), buffer: "see ".to_string() };
         assert_eq!(app.take_paste(DROPPED.to_string()), None);
         assert!(matches!(&app.mode, Mode::Input { buffer, .. } if *buffer == format!("see {DROPPED}")));
 

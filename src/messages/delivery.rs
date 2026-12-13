@@ -10,7 +10,7 @@ use crate::peers::{self, Session};
 use crate::questions;
 use crate::sh::Result;
 use crate::status::LEAD_LABEL;
-use super::{HAND_KIND, Lock, Message, NOTICE_KIND, PROMPT_KIND, ROTATE_BYTES, RULES_KIND, USER_LABEL, append_in, by_task, holds, load, load_in, new_id, now};
+use super::{HAND_KIND, Lock, Message, NOTICE_KIND, PROMPT_KIND, QUEUED_KIND, ROTATE_BYTES, RULES_KIND, USER_LABEL, append_in, by_task, holds, load, load_in, new_id, now};
 
 pub const WAITING: &str = "is waiting for an answer";
 
@@ -137,6 +137,19 @@ fn wakes(messages: &[Message], address: &str) -> bool {
     messages.iter().any(|message| message.held && message.to == address && !quiet_notice(message, messages))
 }
 
+fn queued(message: &Message) -> bool {
+    message.kind.as_deref() == Some(QUEUED_KIND)
+}
+
+fn working(session: &Session) -> bool {
+    session.status.as_deref() == Some("working")
+}
+
+// The user's queued word does not hold back what sessions send each other, which goes as it did before.
+fn earlier_held(messages: &[Message], address: &str) -> bool {
+    messages.iter().any(|message| message.held && message.to == address && !queued(message) && !quiet_notice(message, messages))
+}
+
 pub fn question_hold(about: Option<&str>, open_question: Option<&str>) -> Option<&'static str> {
     open_question.filter(|id| about != Some(*id)).map(|_| QUESTION_HOLD)
 }
@@ -206,7 +219,12 @@ pub(super) fn flush_typing_in(dir: &Path, sessions: &[Session], type_into: TypeI
     held.sort_by_key(|message| message.kind.as_deref() != Some(PROMPT_KIND));
     let mut typed_into = HashSet::new();
     let mut for_lead: Vec<&Message> = Vec::new();
+    let mut gone_with: HashSet<&str> = HashSet::new();
+    let all_queued: Vec<&Message> = held.iter().copied().filter(|message| queued(message)).collect();
     for message in held {
+        if gone_with.contains(message.id.as_str()) {
+            continue;
+        }
         if message.kind.as_deref() == Some(super::DEVICE_KIND) {
             continue;
         }
@@ -220,7 +238,36 @@ pub(super) fn flush_typing_in(dir: &Path, sessions: &[Session], type_into: TypeI
             note_why(dir, message, READY_HOLD)?;
             continue;
         }
-        if let Some(why) = question_hold(message.about.as_deref(), open_question).or_else(|| reach_hold(dir, session, session_of)) {
+        if queued(message) && working(session) {
+            note_why(dir, message, TURN_HOLD)?;
+            continue;
+        }
+        if queued(message) && session.address != LEAD_LABEL && reach_hold(dir, session, session_of).is_none() {
+            let batch: Vec<&Message> = all_queued.iter().copied().filter(|other| other.to == message.to).collect();
+            gone_with.extend(batch.iter().map(|other| other.id.as_str()));
+            let text = batch.iter().map(|other| typed_form(other)).collect::<Vec<_>>().join("\n\n");
+            match deliver(dir, session, &text, type_into, session_of) {
+                Ok(via) => {
+                    if via != Via::Inbox {
+                        note_typed(dir, &session.address);
+                        typed_into.insert(session.address.clone());
+                    }
+                    for other in &batch {
+                        append_in(dir, &json!({ "id": other.id, "at": now(), "state": "delivered", "via": via.word() }), ROTATE_BYTES)?;
+                    }
+                    delivered += batch.len();
+                }
+                Err(why) if !typed_into.contains(&session.address) => {
+                    for other in &batch {
+                        note_why(dir, other, kebbies_own(dir, &session.address, why))?;
+                    }
+                }
+                Err(_) => {}
+            }
+            continue;
+        }
+        let question = if queued(message) { None } else { question_hold(message.about.as_deref(), open_question) };
+        if let Some(why) = question.or_else(|| reach_hold(dir, session, session_of)) {
             note_why(dir, message, why)?;
             continue;
         }
@@ -347,7 +394,7 @@ pub fn drop_held_for_ended(address: &str) -> Result<()> {
 pub(super) fn drop_held_for_ended_in(dir: &Path, address: &str) -> Result<()> {
     let _lock = if holds(dir) { None } else { Lock::take_in(dir, true)? };
     let kebbies = |message: &Message| match message.kind.as_deref() {
-        Some(PROMPT_KIND | HAND_KIND | NOTICE_KIND) => message.to == address,
+        Some(PROMPT_KIND | HAND_KIND | NOTICE_KIND | QUEUED_KIND) => message.to == address,
         Some(RULES_KIND) => crate::tasks::rules_check_task(&message.text) == Some(address),
         _ => false,
     };
@@ -389,7 +436,7 @@ pub(super) fn send_reaching_in(dir: &Path, from: &str, recipients: &[&Session], 
         let messages = load_in(dir);
         let open = questions::open_now(&messages);
         let question = open.iter().find(|question| question.from == session.address);
-        let earlier_held = wakes(&messages, &session.address);
+        let earlier_held = earlier_held(&messages, &session.address);
         let answering = question.is_some_and(|question| about == Some(question.id.as_str()));
         let quiet: Vec<&Message> = messages.iter().filter(|message| message.to == session.address && quiet_notice(message, &messages)).collect();
         let typed = quiet.iter().map(|notice| typed_form(notice)).chain([typed_text(from, &session.address, text)]).collect::<Vec<_>>().join("\n\n");
@@ -467,4 +514,50 @@ pub fn outside_sender(cwd: &Path, agent: Option<crate::agent::Agent>) -> String 
         Some(agent) => format!("a {} session in {dir}", agent.name()),
         None => format!("a shell in {dir}"),
     }
+}
+
+pub const TURN_HOLD: &str = "waits for its turn to end";
+const EARLIER_QUEUED: &str = "goes after your earlier queued messages";
+
+// What the user writes to a session from the board: it goes in now while the session is at rest, and waits for the turn to end while it works, where the user can still change it or steer with it.
+pub fn queue_from_user(address: &str, text: &str) -> Result<String> {
+    if text.trim().is_empty() {
+        return Err("an empty message is not sent".to_string());
+    }
+    let sessions = peers::sessions()?;
+    let session = sessions.iter().find(|session| session.address == address).ok_or_else(|| format!("{address} has no session kebbie knows"))?;
+    let dir = state_dir()?;
+    let _lock = Lock::take_in(&dir, true)?;
+    queue_in(&dir, session, text.trim(), &mut crate::inbox::prompt, &crate::inbox::herdr_session)
+}
+
+pub(super) fn queue_in(dir: &Path, session: &Session, text: &str, type_into: TypeInto, session_of: SessionOf) -> Result<String> {
+    let address = &session.address;
+    let earlier = load_in(dir).iter().any(|message| message.held && &message.to == address && queued(message));
+    let outcome = if working(session) {
+        Err(TURN_HOLD)
+    } else if earlier {
+        Err(EARLIER_QUEUED)
+    } else {
+        match deliver(dir, session, &delivered(USER_LABEL, text), type_into, session_of) {
+            Ok(via) => {
+                if via != Via::Inbox {
+                    note_typed(dir, address);
+                }
+                Ok(via)
+            }
+            Err(why) => Err(kebbies_own(dir, address, why)),
+        }
+    };
+    let mut record = json!({ "id": new_id("queued"), "at": now(), "from": USER_LABEL, "to": address, "text": text, "kind": QUEUED_KIND, "state": if outcome.is_ok() { "delivered" } else { "held" } });
+    match outcome {
+        Ok(via) => record["via"] = json!(via.word()),
+        Err(why) => record["why"] = json!(why),
+    }
+    append_in(dir, &record, ROTATE_BYTES)?;
+    Ok(match outcome {
+        Ok(_) => "Sent".to_string(),
+        Err(TURN_HOLD) => "Queued: it goes in when its turn ends".to_string(),
+        Err(why) => format!("Queued: its Claude {why}; it goes in once that clears"),
+    })
 }

@@ -452,7 +452,7 @@ A question that asks first, as reset, drop and done do, takes `y` to go ahead an
 | `y` | The mock is done: its Claude gets Done as your answer and writes its plan from the mock. | It shows you a mock. |
 | `s` | Answer its question: the questions window, at this task's question. | It has an open question, its own or kebbie's on its review or an obstacle, and it shows you no mock. |
 | `g` | Go to its Space. On a task whose Space or Claude is gone, restart it and resume its conversation. | Always. |
-| `c` | Chat: message its Claude. | Always. |
+| `c` | Chat: message its Claude. While it works, your message waits for its turn to end; see [Your own messages](#your-own-messages). | Always. |
 | `r` | Open the review split next to its Claude, or go to the one already open in its Space. | Always. |
 | `s` | Show the sign-off card as it stands: Built, Decisions and Also noticed, in the task's words. | It has a card and no open question. |
 | `w` | Start or stop the dev server. | `worktree.dev_server` is set. |
@@ -507,6 +507,15 @@ kebbie's messages reach a Claude that kebbie started on Claude Code 2.1.224 or l
 - kebbie then checks the conversation for it as it does for a typed message. After 10 minutes without it, the board says it was not delivered; a rules check or a hand-over is held and sent again.
 - A Claude at a prompt of its own, such as a permission it asks for, gets the message through its inbox too. Claude Code keeps it until the prompt closes, answered or declined, and hands it over before Claude's next step, so a task that keeps asking for the same command hears the lead. Nothing is typed into the prompt; without an inbox the message waits until the prompt closes.
 - kebbie starts the lead and its tasks with `crossSessionInbound` set to `accept`, so any process of your user on the machine can message them. That is the same trust as typing into their panes, and the sandbox, when on, limits what a task can reach.
+
+### Your own messages
+
+What you send a task with `c` goes in at once while its Claude is at rest. While it works, the message waits for the turn to end, so a turn is never redirected by a line you meant for after it:
+
+- The row says `1 queued from you`, and the message panel marks it `queued · goes in when its turn ends`.
+- Once the turn ends it goes in, even while the task waits for your answer to its question. Several go in together as one prompt, in the order you wrote them. A task that ends drops what you queued for it.
+- Messages between sessions, the lead's among them, go as before and never wait behind yours.
+- `kebbie tell --force` and `kebbie tell --steer` deliver what you queued along with their own message.
 
 For an older Claude Code, or when the inbox refuses a message, kebbie types it instead:
 

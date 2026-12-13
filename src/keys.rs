@@ -262,7 +262,7 @@ pub const TABLE: &[Binding] = &[
     Binding { act: Act::New, on: &[Work], help: "new task", hint: Hint::No },
     Binding { act: Act::New, on: &[Backlog], help: "on the Backlog page: a new item, one line the lead writes out (a new task when no backlog takes new items)", hint: Hint::No },
     Binding { act: Act::Go, on: BOARD, help: "go to the task's Space, or start the backlog item", hint: Hint::No },
-    Binding { act: Act::Chat, on: &[Work], help: "chat: message the task's Claude", hint: Hint::No },
+    Binding { act: Act::Chat, on: &[Work], help: "chat: message the task's Claude; while it works the message waits for its turn to end", hint: Hint::No },
     Binding { act: Act::Review, on: &[Work], help: "open the task's review next to its Claude, or go to the one already open", hint: Hint::No },
     Binding { act: Act::Card, on: &[Work], help: "the task's waiting question in the questions window, else its sign-off card with its images in a window: ← → image, ↑ ↓ scroll, p goes on to push; a task with nothing to push shows its card with kebbie's offer to close it, and d closes it", hint: Hint::No },
     Binding { act: Act::Note, on: &[Work], help: "the task's vault note in a window, its markdown rendered: headings, lists, code blocks, tables, and wikilinks as their words; ↑ ↓ pgup pgdn scroll, esc back", hint: Hint::No },

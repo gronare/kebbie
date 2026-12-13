@@ -99,6 +99,52 @@ fn steering_stops_a_working_turn_first_then_delivers_what_is_held_and_the_messag
 }
 
 #[test]
+fn your_queued_message_to_a_task_that_ended_is_dropped_with_kebbies_own() {
+    let dir = state("queued-ended");
+    let mut never = |_: &str, _: &str, _: &str| -> std::result::Result<Via, crate::typing::Refused> { panic!() };
+    queue_in(&dir, &session(Some("w1:p1"), Some("working")), "use totals", &mut never, &s1).unwrap();
+    drop_held_for_ended_in(&dir, "billing@web").unwrap();
+    assert!(!load_in(&dir)[0].held, "a later task by the same name never gets it as your word");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn your_board_message_to_a_working_session_waits_for_its_turn_to_end_and_goes_even_past_its_open_question() {
+    let dir = state("queued");
+    let typed = std::cell::RefCell::new(Vec::new());
+    let mut type_into = |_: &str, text: &str, _: &str| { typed.borrow_mut().push(text.to_string()); Ok(Via::Typed) };
+    let working = session(Some("w1:p1"), Some("working"));
+    assert_eq!(queue_in(&dir, &working, "use the totals field", &mut type_into, &s1).unwrap(), "Queued: it goes in when its turn ends");
+    assert!(typed.borrow().is_empty(), "nothing reaches a running turn");
+    let queued = load_in(&dir);
+    assert!((queued[0].held, queued[0].from.as_str(), queued[0].kind.as_deref(), queued[0].why.as_deref()) == (true, USER_LABEL, Some(QUEUED_KIND), Some(TURN_HOLD)));
+    let idle = session(Some("w1:p1"), Some("idle"));
+    assert_eq!(queue_in(&dir, &idle, "and add a test", &mut type_into, &s1).unwrap(), "Queued: its Claude goes after your earlier queued messages; it goes in once that clears", "a later word never overtakes an earlier one");
+    let mut lead_typed = |_: &str, text: &str, _: &str| { typed.borrow_mut().push(text.to_string()); Ok(Via::Typed) };
+    let said = send_reaching_in(&dir, LEAD_LABEL, &[&working], "rebase on main", std::slice::from_ref(&working), None, None, &mut lead_typed, &s1).unwrap();
+    assert_eq!(said, ["Told billing@web."], "a session's message goes as before, not behind your queued one");
+    typed.borrow_mut().clear();
+    flush_typing_in(&dir, std::slice::from_ref(&working), &mut type_into, &|_, _| false, &|_, _| true, &s1).unwrap();
+    assert!(typed.borrow().is_empty() && load_in(&dir).iter().filter(|message| message.held).count() == 2, "still working, still waiting");
+    let mut log = fs::OpenOptions::new().append(true).open(log_in(&dir)).unwrap();
+    std::io::Write::write_all(&mut log, format!("{}\n", json!({ "id": "q1", "at": 5, "from": "billing@web", "to": "you", "text": "Which?", "state": "asked", "question": { "options": [], "recommend": 1 } })).as_bytes()).unwrap();
+    flush_typing_in(&dir, std::slice::from_ref(&idle), &mut type_into, &|_, _| false, &|_, _| true, &s1).unwrap();
+    assert_eq!(typed.borrow().as_slice(), ["[from you] use the totals field\n\n[from you] and add a test"], "once the turn ends your words go in together as one prompt, its open question notwithstanding");
+    assert!(!load_in(&dir).iter().any(|message| message.held && message.kind.as_deref() == Some(QUEUED_KIND)));
+    typed.borrow_mut().clear();
+    let fresh = state("queued-idle");
+    assert_eq!(queue_in(&fresh, &idle, "go on", &mut type_into, &s1).unwrap(), "Sent");
+    assert_eq!(typed.borrow().as_slice(), ["[from you] go on"]);
+    assert!(!load_in(&fresh)[0].held);
+    let mut draft = |_: &str, _: &str, _: &str| Err(crate::typing::Refused::Draft);
+    assert!(queue_in(&fresh, &idle, "later", &mut draft, &s1).unwrap().contains("is still taking the messages kebbie typed"), "right after typing, the box holds kebbie's own text");
+    let _ = fs::remove_file(typed_file(&fresh, "billing@web"));
+    assert!(queue_in(&fresh, &idle, "later", &mut draft, &s1).unwrap().contains("goes after your earlier queued messages"), "the one held before goes first");
+    fs::remove_dir_all(&dir).unwrap();
+    fs::remove_dir_all(&fresh).unwrap();
+}
+
+#[test]
 fn a_hand_over_its_claude_did_not_take_is_typed_again_once_its_turn_ends_unless_it_took_it_after_all() {
     let dir = state("hand-again");
     let task = |status: &str| Session { address: "billing@web".to_string(), task: Some("billing".to_string()), pane: Some("p_1".to_string()), status: Some(status.to_string()), agent: Some(crate::agent::Agent::Claude), asks: None };

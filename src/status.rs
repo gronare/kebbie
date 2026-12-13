@@ -201,6 +201,7 @@ pub struct Item {
     pub queued: Option<Queued>,
     pub held_by_draft: Option<String>,
     pub held_messages: usize,
+    pub queued_from_you: Vec<Message>,
     pub unsent_start: bool,
     pub phase: Option<crate::phase::Record>,
     pub landed: Option<tasks::LandedUnsure>,
@@ -265,7 +266,7 @@ impl Item {
             name: wait.task.clone(), title, place: name_of(&wait.repo), repo: Some(wait.repo.clone()), path: None, workspace: None, agent: None, git: None,
             report: None, question: None, asked: String::new(), ci: None, recover: None, routine: None, push_waits: None,
             queued: Some(Queued { after, blocked: wait.blocked.clone(), waiting, names, base, at, backlog: wait.backlog.is_some(), notes: wait.notes.clone() }),
-            held_by_draft: None, held_messages: 0, unsent_start: false, phase: None, landed: None, ci_outside: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(), mock: None,
+            held_by_draft: None, held_messages: 0, queued_from_you: Vec::new(), unsent_start: false, phase: None, landed: None, ci_outside: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(), mock: None,
         }
     }
 
@@ -816,7 +817,7 @@ impl Item {
             let to = git.push_to.as_ref().map(|branch| format!(" to {branch}")).unwrap_or_default();
             return format!("{} · ready to push{to}{dirty}{behind}{review}{turn}", plural(git.ahead, "commit"));
         }
-        let mut parts: Vec<String> = self.git_error().map(|_| GIT_UNREAD.to_string()).into_iter().chain(self.back_to_work()).chain(self.build_wait.map(crate::builds::board_note)).chain(self.obstacle.as_ref().filter(|_| surface == Surface::Lead).map(crate::obstacle::Shown::note)).chain(crate::tasks::rollout::note(&self.subtasks.stages)).chain(self.staged.then(|| STAGED.to_string())).chain(self.phase_note()).chain(self.ci_note()).chain(self.recover_note()).chain(self.push_note()).chain(self.landed.filter(|why| !why.waits_for_you()).and(self.landed_note())).collect();
+        let mut parts: Vec<String> = self.git_error().map(|_| GIT_UNREAD.to_string()).into_iter().chain(self.back_to_work()).chain(self.build_wait.map(crate::builds::board_note)).chain((!self.queued_from_you.is_empty()).then(|| format!("{} queued from you", self.queued_from_you.len()))).chain(self.obstacle.as_ref().filter(|_| surface == Surface::Lead).map(crate::obstacle::Shown::note)).chain(crate::tasks::rollout::note(&self.subtasks.stages)).chain(self.staged.then(|| STAGED.to_string())).chain(self.phase_note()).chain(self.ci_note()).chain(self.recover_note()).chain(self.push_note()).chain(self.landed.filter(|why| !why.waits_for_you()).and(self.landed_note())).collect();
         if git.ahead > 0 {
             parts.push(plural(git.ahead, "commit"));
         }
@@ -1149,7 +1150,11 @@ pub fn running_url(repo: &Path, worktree: &Path) -> Option<String> {
 }
 
 fn held_messages(log: &[Message], address: &str) -> usize {
-    log.iter().filter(|message| message.held && message.to == address && message.kind.as_deref() != Some(messages::NOTICE_KIND)).count()
+    log.iter().filter(|message| message.held && message.to == address && !matches!(message.kind.as_deref(), Some(messages::NOTICE_KIND | messages::QUEUED_KIND))).count()
+}
+
+pub(crate) fn queued_from_you(log: &[Message], address: &str) -> Vec<Message> {
+    log.iter().filter(|message| message.held && message.to == address && message.kind.as_deref() == Some(messages::QUEUED_KIND)).cloned().collect()
 }
 
 // What this task asked the user since it last started, answered or not, so a link a question carried stays among the row's links.
@@ -1305,6 +1310,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 queued: None,
                 held_by_draft: held_by_draft(&log, &task, &address),
                 held_messages: held_messages(&log, &address),
+                queued_from_you: queued_from_you(&log, &address),
                 unsent_start: state.as_deref().is_some_and(|state| crate::typing::unsent_in(state, &address).is_some()),
                 landed: state.as_deref().and_then(|state| tasks::landed_mark(state, &address, &slot.path)),
                 ci_outside: state.as_deref().and_then(|state| tasks::ci_outside_reason(state, &address)),
@@ -1391,6 +1397,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
             queued: None,
             held_by_draft: None,
             held_messages: 0,
+            queued_from_you: Vec::new(),
             unsent_start: false,
             phase: None,
             landed: None,
@@ -1474,6 +1481,7 @@ pub(crate) mod tests {
             queued: None,
             held_by_draft: None,
             held_messages: 0,
+            queued_from_you: Vec::new(),
             unsent_start: false,
             phase: None,
             landed: None,
@@ -1554,6 +1562,17 @@ pub(crate) mod tests {
         item.agent = task(Some("idle"), None, 0).agent;
         assert_eq!(item.summary(), "1 commit · 2 uncommitted files · 1 untracked file");
         assert_eq!(task(None, None, 0).summary(), "no Space · nothing yet");
+    }
+
+    #[test]
+    fn your_queued_messages_show_on_the_row_and_are_not_counted_as_held() {
+        let mut item = task(Some("working"), None, 0);
+        in_phase(&mut item, Phase::Working);
+        let queued = |id: &str| json!({ "id": id, "at": 1, "from": "you", "to": "billing@web", "text": "use totals", "state": "held", "kind": messages::QUEUED_KIND, "why": messages::TURN_HOLD });
+        let log = messages::fold(&[queued("q1"), queued("q2"), json!({ "id": "m1", "at": 2, "from": "lead", "to": "billing@web", "text": "x", "state": "held" })].iter().map(Value::to_string).collect::<Vec<_>>().join("\n"));
+        item.queued_from_you = queued_from_you(&log, "billing@web");
+        assert_eq!(item.summary(), "2 queued from you");
+        assert_eq!(held_messages(&log, "billing@web"), 1, "the user's own queued word is not a held message waiting behind a question");
     }
 
     #[test]

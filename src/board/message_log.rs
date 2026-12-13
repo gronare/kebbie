@@ -132,13 +132,17 @@ pub(super) fn messages_lines(app: &App, fold: Fold, rows: usize, width: usize) -
                 let line = fit(vec![
                     Span::styled(format!("{} ", clock(message.at)), style(if fresh { YELLOW } else { MUTED })),
                     Span::styled(message.from.clone(), style(TEAL)), Span::styled(" → ", style(MUTED)), Span::styled(message.to.clone(), style(TEAL)),
-                    Span::raw("  "), Span::styled(message_text(message), style(SUBTEXT)),
-                ], width);
+                    Span::raw("  "),
+                ].into_iter().chain(queued_mark(message)).chain([Span::styled(message_text(message), style(SUBTEXT))]).collect(), width);
                 lines.push(if app.in_messages && index == selected { line.style(Style::new().bg(SURFACE)) } else { line });
             }
             (lines, start)
         }
     }
+}
+
+fn queued_mark(message: &messages::Message) -> Option<Span<'static>> {
+    (message.held && message.kind.as_deref() == Some(messages::QUEUED_KIND)).then(|| Span::styled("queued · goes in when its turn ends · ", style(YELLOW)))
 }
 
 pub(super) fn fold_file() -> Option<PathBuf> {

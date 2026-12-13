@@ -109,11 +109,10 @@ impl App {
             Purpose::CommentWords(_) | Purpose::CommentAnswer(_) if text.is_empty() => {}
             Purpose::CommentWords(_) | Purpose::CommentReply(_) | Purpose::CommentAnswer(_) => self.submit_comment(purpose, text),
             Purpose::Message(_, _) if text.is_empty() => {}
-            Purpose::Message(pane, name) => {
+            Purpose::Message(address, name) => {
                 self.about("message", &name);
-                let to = name.clone();
-                self.in_background(format!("Typing your message to {name}"), move || crate::typing::prompt(&pane, &text, &to).map(|_| Notice::new(Tone::Done, "Sent").to_string())
-                    .map_err(|refused| Notice::new(Tone::Failed, "Nothing was sent").next(format!("Its Claude {}.", refused.reason())).you("Send it again once its input box is clear.").detail("message", &text).to_string()));
+                self.in_background(format!("Sending your message to {name}"), move || crate::messages::queue_from_user(&address, &text).map(|said| Notice::new(Tone::Done, &said).to_string())
+                    .map_err(|error| Notice::new(Tone::Failed, "Nothing was sent").next(error).detail("message", &text).to_string()));
             }
         }
     }

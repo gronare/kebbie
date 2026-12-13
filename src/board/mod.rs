@@ -1120,9 +1120,9 @@ impl App {
                         }
                     }
                     Act::Chat => {
-                        if let Some(agent) = item.agent {
-                            let label = format!("Message to {}", item.name);
-                            self.mode = Mode::Input { purpose: Purpose::Message(agent.pane, item.name), label, buffer: String::new() };
+                        if item.agent.is_some() {
+                            let label = format!("Message to {} · it waits for its turn to end while it works", item.name);
+                            self.mode = Mode::Input { purpose: Purpose::Message(subtasks::address_of(&item), item.name), label, buffer: String::new() };
                         }
                     }
                     Act::Review => self.open_review(&item),

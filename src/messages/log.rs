@@ -245,6 +245,8 @@ pub const PROMPT_KIND: &str = "prompt";
 pub const NOTICE_KIND: &str = "notice";
 pub const RULES_KIND: &str = "rules-check";
 pub const HAND_KIND: &str = "hand-over";
+// The user's own message from the board to a session mid-turn, held until the turn ends.
+pub const QUEUED_KIND: &str = "queued";
 
 // A report goes to the lead through the log only: typed into its chat, every turn of every task would start a turn of the lead.
 pub fn log_report(from: &str, report: &Report, text: &str) -> Result<()> {
