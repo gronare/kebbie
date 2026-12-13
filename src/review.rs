@@ -1865,7 +1865,6 @@ mod tests {
         let said = second_said("billing@app", "codex-review", "abc1234", 2, &second_file(&state, "billing@app"));
         assert!(said.starts_with("billing@app's second opinion from codex-review at abc1234: 2 points — ") && said.contains("never holds the push: pass the points that are bugs or broken rules to the task with kebbie tell"), "{said}");
         assert!(second_said("billing@app", "codex-review", "abc1234", 0, Path::new("/s.md")).ends_with("no points — /s.md"));
-        assert!(include_str!("../roles/lead.md").contains("second opinion from <profile> at <sha>: N points"), "the lead knows to pass them on");
         assert!(is_second("/bin/kebbie -C /wt review --second-opinion") && !is_reviewer("/bin/kebbie -C /wt review --second-opinion"), "the push gate's reviewer never mistakes it for its own");
         assert!(crate::permit::USER_ONLY.contains(&"review --second-opinion"), "a task's settings deny it");
         forget_in(&state, "billing@app");

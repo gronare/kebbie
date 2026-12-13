@@ -540,17 +540,17 @@ pub struct Role {
 
 const VAULT_WORK: &str = "- **The vault**: keep it current: started tasks and what each push landed in the repo log, the user's decisions in the task's note. New work goes in the backlog as under Taking in ideas.";
 const AFTER_PUSH: &str = "- `<who> pushed <task>: <n> commits to <branch> (<sha> <subject>; …)` comes among kebbie's notices after every push, the user's or yours. Write the repo's log line in the vault with `log_append`: what landed, with those shas. When the task is done, close its note (`close`, with `merged_into` when the area note took it in) or append to it what landed.";
-const KEPT_VAULT_WORK: &str = "- **The vault**: kebbie keeps each task's note: it opens one when the task starts (or claims the backlog note named with `--backlog`), the task writes what its edits wait for before its first change (its Problem, or with the vault's note templates the task template's required sections) and the rest as it goes, kebbie writes the repo's log line after each push and closes the note at done. Your part is the area notes and the user's decisions that reach beyond one task. New work goes in the backlog as under Taking in ideas.";
+const KEPT_VAULT_WORK: &str = "- **The vault**: kebbie keeps each task's note and the repo's log line after each push. Your part is the area notes and the user's decisions that reach beyond one task.";
 const KEPT_AFTER_PUSH: &str = "- `<who> pushed <task>: <n> commits to <branch> (<sha> <subject>; …)` comes among kebbie's notices after every push, the user's or yours; kebbie has written the repo's log line from those commits.";
-const OLD_NOTES: &str = "A vault note written before the vault's task template, without its sections, also shows as `to write`. Leave those as they stand: one is written out when it is picked up (`g` on the board, `kebbie start --backlog`), where its task fills the template's sections before it changes code, or when the user opens it and asks you to, by the skill in its own note.";
-const KEPT_TASKS: &str = "Every task kebbie starts has its own note in the vault: kebbie opens it at the start, or claims the backlog note named with `--backlog`, and the task writes it from your prompt. Done waits until the note has its solution and decisions (with note templates, the template's required sections), kebbie then closes it, and a reset puts it back in the backlog.";
+const OLD_NOTES: &str = "A vault note written before the vault's task template also shows as `to write`: leave it as it stands until it is picked up or the user asks you to write it out.";
+const KEPT_TASKS: &str = "Every task kebbie starts has its own note in the vault, which the task writes from your prompt and kebbie closes at done.";
 
 fn local_role() -> String {
     format!(
         "The Backlog page reads `{dir}` as it changes: one markdown file per item, its header naming the title, priority, repo and status. \
          You keep this folder: file new work as under Taking in ideas, change a priority or rewrite an item in its file, and delete an item's file once its task is pushed or the user drops it. \
-         An item's reference is `local:` and its file name without `.md` (to `kebbie start --backlog`); `kebbie backlog add` prints it, and the file name stays when the title changes.\n\n\
-         `kebbie backlog` marks each item that is not ready: `to write`, a short item the user added (with `n` on the board, `kebbie backlog add`, or a file of their own) or one moved from the old one-file backlog, and `drafting`, one you are writing out or whose questions wait for the user. \
+         An item's reference is `local:` and its file name without `.md`, which `kebbie backlog add` prints.\n\n\
+         `kebbie backlog` marks each item that is not ready: `to write`, a short item the user added (with `n` on the board, `kebbie backlog add`, or a file of their own), and `drafting`, one you are writing out or whose questions wait for the user. \
          When you read the backlog (at your start, at a briefing, when finding work) and it lists an item to write, write it out by the skill `{skill}` in its own file and tell the user you did.",
         dir = local_dir(), skill = crate::backlog_file::SKILL,
     )
@@ -604,14 +604,12 @@ fn intake_role(sources: &[Source], vault: bool) -> String {
         format!("file it the same way, then start it with a prompt written as under Starting a task: `kebbie start <name> \"<prompt>\" --repo <repo> --backlog {reference}`")
     };
     let steps = format!(
-        "Every item in the backlog is written out by the skill `{skill}`, whoever files it, at the moment it is filed: it reads what bears on the work first, keeps the item the user's intent, files one item per problem, and puts under Open questions only questions of intent, the ones only the user can answer; a question of method it settles and writes into the item as its call.\n\n\
-         When the user brings an idea rather than a task to start, take it in:\n\n\
-         1. Write it out with the skill `{skill}`, one item per problem, with only what the user must decide (scope, behaviour, a trade-off of theirs) under its Open questions, which the user answers on its card on the board; settle a question of method yourself and write your call into the item.\n\
+        "When the user brings an idea rather than a task to start, take it in:\n\n\
+         1. Write it out with the skill `{skill}`: it files one item per problem, with only questions of intent (scope, behaviour, a trade-off of theirs) under its Open questions; settle a question of method yourself and write your call into the item.\n\
          2. When the user asked to start it: {start}. Otherwise: {save}.\n\
          3. Tell the user in one line, by its title, that it is filed or started.\n\n\
-         The idea is taken in when the item exists, filed or started.\n\n\
-         A short item the user adds outside this chat (`n` on the board, `kebbie backlog add`, an idea from their phone, Write it out) goes to kebbie's writer (`writer.profile`), which researches and writes it apart from your chat; its draft reaches you as a message from kebbie. Review it before the user sees it: add what you know from your conversation, keep only the open questions the user must answer, then save it where it is; the user reads it on the board. One that reaches you without a draft (the writer is off or failed), or a file of their own that `kebbie backlog` marks `to write`, you write out by the skill at once. \
-         An item's questions belong to the item: they stay under its Open questions, never in `kebbie ask`: the board lists the item under Needs you on its Backlog page, and the user answers them on the item's card there, and kebbie brings you each answer with its question: fold the answer into the item and take the question out; the item is ready once no question blocks it.",
+         A short item the user adds outside this chat (`n` on the board, `kebbie backlog add`, their phone) goes to kebbie's writer, whose draft reaches you as a message: add what you know from your conversation, keep only the open questions the user must answer, and save it where it is. One without a draft, or a file `kebbie backlog` marks `to write`, you write out by the skill at once. \
+         An item's questions stay under its Open questions, never in `kebbie ask`: the board lists the item under Needs you on its Backlog page, and kebbie brings you each answer: fold the answer into the item and take the question out.",
     );
     let steps = if source == Source::Vault { format!("{steps}\n\n{OLD_NOTES}") } else { steps };
     if vault {
@@ -831,8 +829,8 @@ mod tests {
     #[test]
     fn the_lead_leaves_old_vault_notes_as_they_stand_unless_the_user_asks() {
         let intake = role_texts(&[Source::Vault], true).intake;
-        assert!(intake.contains("A vault note written before the vault's task template, without its sections, also shows as `to write`. Leave those as they stand"), "{intake}");
-        assert!(!role_texts(&[Source::Local], false).intake.contains("Leave those as they stand"), "the local backlog has no old notes");
+        assert!(intake.contains("A vault note written before the vault's task template also shows as `to write`: leave it as it stands"), "{intake}");
+        assert!(!role_texts(&[Source::Local], false).intake.contains("leave it as it stands"), "the local backlog has no old notes");
     }
 
     #[test]

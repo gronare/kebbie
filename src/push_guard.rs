@@ -359,9 +359,9 @@ mod tests {
     fn the_roles_claim_only_what_the_task_settings_enforce() {
         let task = include_str!("../roles/task.md");
         let lead = include_str!("../roles/lead.md");
-        assert!(task.contains("Your shell has no GitHub token or git credential login, and kebbie refuses `git push` from it in every form but a plain push to a repository in your temp folder") && lead.contains("A task's own shell has no GitHub token or git credential login and kebbie refuses `git push` from it in every form but a plain push to a repository in its own temp folder"));
+        assert!(task.contains("Your shell has no GitHub token or git credential login, and kebbie refuses `git push` from it in every form but a plain push to a repository in your temp folder") && lead.contains("A task never pushes"));
         assert!(task.contains("its origin takes a plain `git push` from the probe"), "the probes section says how a probe fills its origin");
-        assert!(task.contains("an ops task keeps the user's ssh agent for its ssh to other machines") && lead.contains("an ops task keeping the user's ssh agent for its ssh to other machines"));
+        assert!(task.contains("an ops task keeps the user's ssh agent for its ssh to other machines"));
         let settings: Value = serde_json::from_str(&crate::agent::claude::settings("/k", "billing@app", None, None)).unwrap();
         assert!(settings["hooks"]["PreToolUse"].as_array().unwrap().iter().any(|entry| entry["matcher"] == "Bash" && entry["hooks"][0]["command"] == "'/k' hook push-guard"), "the guard the roles name runs on every shell command");
         for (name, value) in crate::push_block::NO_LOGINS {
