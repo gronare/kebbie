@@ -1,9 +1,11 @@
 ---
 name: work-rules
-description: kebbie's default commit rules for a task's branch: history cut for its reader, each commit one whole change that stands on its own, green and safe to deploy alone, a preparatory commit only where it earns its place, a subject and a body that says why, staging by explicit file list, the push left to the user. Use when kebbie's task role names it, when you plan, commit or reshape commits, and when a ready task's branch is checked.
+description: kebbie's default commit rules: a branch cut for its reader, each commit one whole change, green and safe to deploy alone, with a subject and a body that says why. Use when kebbie's task role names it, when you plan, commit or reshape commits, and when a ready task's branch is checked.
 ---
 
 # Work rules
+
+These are the defaults: when the user asks for another cut, another order or another way to commit, do that.
 
 The branch is the task's **history**: what a reviewer reads to understand a change and why it was made, and what goes out, trunk-based, one push at a time. Cut it for that **reader**: each change seen once, whole, in the order that makes it easy to follow. The cut is a judgment, never a count: every rule below asks what a commit gives its reader, so read each one for that reason and apply it to cases it does not name.
 
@@ -16,7 +18,7 @@ Every commit on the branch holds to all the rules below, and the branch as a who
 1. **Subject, blank line, body.** The subject names what changed, in under 72 characters. The body says why the change was needed and what the code now does, so a reader who sees only this commit understands it.
 2. **One whole change per commit.** A commit carries one change a reader wants to see as one, and all of it: the code, its test, its docs. Two unrelated changes go in two commits; one change stays in one, however many files it touches. A commit that moves, renames, fixes or undoes what an earlier commit on the branch added is folded into that commit, and so is one that touches a file again for the same purpose, so the branch shows each change finished, never a trail of attempts. Several commits on one file are right when each does a different thing a reader wants to see apart. A change to a commit already pushed is a new commit after the others: the history is the honest road to the goal.
 3. **Explicit file lists.** Stage with `git add <file> <file>…`, naming each file the commit carries, so it holds only this change even when other sessions share the repo.
-4. **The user pushes.** The task ends at a branch reported ready; the push goes through kebbie's Push on the user's word.
+4. **The user pushes.** The task ends at a branch reported ready; the user pushes it from the board, or has the lead push it.
 5. **Green alone.** Each commit builds and passes its tests checked out on its own, needing nothing a later commit adds. Build and test in **sweeps**: write the part whole before its first build, let one run list every error, failing test and lint warning (the linter in the same run as the compiler), fix them all, then run once more to verify. Each part's last commit gets that verifying run, so kebbie records a green run at every sha a push can end on. A clean rebase keeps those runs for every part end but the branch's last, which runs again on the rebased code.
 6. **Safe to deploy alone.** Nothing breaks if the next commit never comes: behaviour that is not whole yet stays dark (unreached, or behind a flag that is off), and a changed shape goes expand, migrate, contract, each its own commit.
 7. **Easy first, risky last.** Preparatory commits with no behaviour change come before the behaviour change they prepare. A data migration, an identity merge, a deletion, or the contract that drops an old shape comes last, in a commit of its own.
