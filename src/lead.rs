@@ -999,7 +999,7 @@ mod tests {
 
     #[test]
     fn every_role_opens_with_the_users_word() {
-        for role in ["lead.md", "task.md", "project-lead.md", "fault-watch.md", "review-assess.md"] {
+        for role in ["lead.md", "task.md", "project-lead.md", "fault-watch.md", "review-assess.md", "verify-weigh.md"] {
             assert!(fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("roles").join(role)).unwrap().starts_with(USERS_WORD), "{role} opens with the user's word");
         }
     }
