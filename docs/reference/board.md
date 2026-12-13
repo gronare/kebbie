@@ -315,7 +315,7 @@ A task you made wait for others with [`kebbie wait`](commands.md#kebbie-wait-nam
 The row, marked `⧗`, carries a title from its backlog item or the first sentence of its prompt, which it keeps once started until Claude names the session. See [`kebbie after`](commands.md#kebbie-after-name).
 
 - Its second line, whole, says why it waits and what starts it: `Waits for Billing totals (ready to push): it uses the rounding field. Starts by itself once it is pushed and CI is green.` The reason is the one given with `kebbie start --why`.
-- It starts by itself once each task it waits for has ended as done.
+- It starts by itself once each task it waits for has ended as done, or is out and waits only on your verification.
 - A task queued with `--at` waits for that time as well, or only for it, and the row says when: `Starts 15:00 today.`, `Starts Fri 24 Oct 09:00.`
 - When a task it waits for is dropped, reset or gone, the row moves to Needs you with the reason instead.
 

@@ -26,6 +26,8 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### Fixed
 
 - A link you open from the board's menu, a vault plan or a review comment goes to your own clipboard when the board runs over ssh or on a machine without a browser, so a long address opens whole however the pane wraps it.
+- A queued task starts once the task it waits for is out with green CI and waits only on your verification, after its push or of its last stage.
+- A fix task that waits only on your verification no longer takes one of the two places fix tasks build in, so the next fix starts.
 - L on the board resumes the lead, and a restart resumes a task, when Claude Code runs its conversation in the background: kebbie stops that background session first and keeps the conversation, where you had to run claude stop yourself and the lead started a new conversation.
 - A push that rebases a task onto a newer main keeps the green test run at each part end, so the review asks for a new run only on the branch's last commit instead of at every part end.
 - A task that built nothing closes with Done on the board when its setup left uncommitted files: Done names them, discards them on your yes, and closes the task's note rather than putting it back in the backlog. Drop says what it does.

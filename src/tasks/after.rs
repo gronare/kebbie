@@ -234,6 +234,11 @@ pub(crate) enum DepState {
     Gone,
 }
 
+// A task that waits only on the user's verification, after its push or of its last stage, has its whole branch on main with green CI: it is done for whoever waits on it.
+pub(crate) fn out_for_the_users_check(state: &Path, address: &str) -> bool {
+    crate::verify_after::waiting(state, address) || super::rollout::out_but_verified(state, address)
+}
+
 #[derive(Default)]
 pub(crate) struct Facts {
     pub ends: HashMap<String, Message>,
@@ -281,6 +286,10 @@ impl Facts {
         facts
     }
 
+    pub(crate) fn verifying(&self, address: &str) -> bool {
+        self.state.as_deref().is_some_and(|state| out_for_the_users_check(state, address))
+    }
+
     pub(crate) fn state(&self, address: &str, since: u64) -> DepState {
         if let Some(end) = self.ends.get(address).filter(|end| end.at >= since) {
             return match messages::ended_how(end) {
@@ -293,7 +302,9 @@ impl Facts {
                 how => DepState::Ended(how.unwrap_or("ended").to_string()),
             };
         }
-        if self.open.contains(address) || self.state.as_deref().is_some_and(|state| super::finish::closing(state, address)) {
+        if self.verifying(address) {
+            DepState::Done
+        } else if self.open.contains(address) || self.state.as_deref().is_some_and(|state| super::finish::closing(state, address)) {
             DepState::Open
         } else if self.queued.contains(address) {
             DepState::Queued
@@ -407,6 +418,7 @@ fn not_done(state: &DepState) -> &'static str {
 
 pub(crate) fn intro(wait: &Wait, facts: &Facts, anyway: Option<&By>) -> String {
     wait.after.iter().map(|dep| match facts.state(&dep.address, wait.at) {
+        DepState::Done if !facts.ends.contains_key(&dep.address) && facts.verifying(&dep.address) => format!("This task waited for {}, whose whole branch is on main with green CI; it stays open only for the user's verification.", dep.address),
         DepState::Done => landed_lines(&dep.address, facts.ends.get(&dep.address)),
         DepState::Ended(how) => format!("This task waited for {}, which was {how}; {} started it anyway.", dep.address, anyway.map_or("kebbie", |by| by.word())),
         state => format!("This task waited for {}, which was not done ({}) when {} started it anyway: build on main as it is, and expect {} to land later.", dep.address, not_done(&state), anyway.map_or("kebbie", |by| by.word()), dep.address),
@@ -1451,6 +1463,33 @@ mod tests {
         let mut item = crate::status::tests::task(Some("idle"), Some("ready"), 0);
         item.ci = crate::ci::load(&state, &address);
         assert_eq!(label(&DepState::Open, Some(&item)), "ci running");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_task_out_with_green_ci_that_waits_only_on_the_users_verification_lets_its_followers_start() {
+        let (dir, origin, slot, _) = task_with_a_commit("billing");
+        let state = crate::lead::state_dir().unwrap();
+        let address = peers::address("billing", &name_of(&dir));
+        let wait = Wait { task: "search".to_string(), repo: dir.clone(), after: vec![Dep { address: address.clone(), repo: dir.clone() }], prompt: "Search".to_string(), mode: None, profile: None, backlog: None, by: By::User, at: 100, blocked: None, gone_since: None, why: None, starts_at: None, out_of_the_way: Vec::new(), notes: Vec::new() };
+        let soft = Wait { task: "docs".to_string(), out_of_the_way: vec![address.clone()], ..wait.clone() };
+        crate::verify_after::name(&state, &address, "the invoice page loads").unwrap();
+        let pushed = crate::ci::Pushed { target: "main".to_string(), commits: "abcdef0 Add refunds".to_string(), ..crate::ci::Pushed::default() };
+        crate::ci::save(&state, &crate::ci::Watch { address: address.clone(), repo: dir.clone(), slug: "acme/api".to_string(), sha: "abcdef0123".to_string(), started_at: 0, checked_at: None, close: true, runs: Vec::new(), state: crate::ci::State::Running, error: None, erring_since: None, following: None, pushed }).unwrap();
+        let gh = state.join("gh-green");
+        crate::executable::write(&gh, "#!/bin/sh\necho '[{\"databaseId\":1,\"name\":\"CI\",\"workflowName\":\"CI\",\"status\":\"completed\",\"conclusion\":\"success\",\"url\":\"u\"}]'\n").unwrap();
+        let events = crate::ci::tick_with(&state, &gh.to_string_lossy(), 100);
+        assert!(events.iter().any(|event| event.text.contains("waits on your verification")), "{events:?}");
+        assert!(super::super::find_task(&dir, Some("billing"), &dir).is_ok() && crate::ci::load(&state, &address).is_none(), "open for the user's check, its CI watch gone");
+        let waits = [wait.clone(), soft.clone()];
+        let facts = Facts::read(&state, &[], &waits);
+        assert_eq!(next(&wait, &facts, 500), Next::Start, "a wait the user asked for is met once the whole branch is on main with green CI");
+        assert_eq!(next(&soft, &facts, 500), Next::Start, "and so is a wait for a free place");
+        assert!(intro(&wait, &facts, None).contains("stays open only for the user's verification"), "{}", intro(&wait, &facts, None));
+        crate::verify_after::reopen(&state, &address);
+        assert_eq!(next(&wait, &Facts::read(&state, &[], &waits), 500), Next::Wait, "fixing what the user saw, it is open again");
+        crate::verify_after::forget(&state, &address);
+        crate::kebbie_questions::forget(&address);
         cleanup(dir, origin, &slot);
     }
 

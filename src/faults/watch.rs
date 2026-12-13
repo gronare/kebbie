@@ -581,6 +581,11 @@ fn active(state: &Path, task: &str) -> Option<String> {
         .or_else(|| crate::tasks::queued_addresses(state).into_iter().find(|address| named(address)))
 }
 
+// A fix whose push is out and waits only on the user's verification builds nothing, so it holds no place among the AT_ONCE; it stays among the started ones, since the user's Something is wrong sets it building again.
+pub fn building(state: &Path, live: impl Fn(&str) -> Option<String>) -> Result<Vec<String>> {
+    Ok(super::in_flight(state, |task| live(task).is_some())?.into_iter().filter(|task| live(task).is_some_and(|address| !crate::tasks::out_for_the_users_check(state, &address))).collect())
+}
+
 fn fix_name(issue: &Issue) -> String {
     let earlier = issue.history.iter().filter(|line| line.starts_with("fix task ")).count();
     if earlier == 0 { format!("fault-{}", issue.id) } else { format!("fault-{}-{}", issue.id, earlier + 1) }
@@ -648,7 +653,7 @@ pub fn queue_fix(state: &Path, issue: &Issue, came_back: bool, pointed: bool, ch
         return Ok("no checkout of kebbie's repo on this machine, so the issue waits for kebbie's maintainers".to_string());
     };
     let name = fix_name(issue);
-    let fixing = super::in_flight(state, |task| active(state, task).is_some())?;
+    let fixing = building(state, |task| active(state, task))?;
     let waits = waits_for(&fixing);
     let quotes: Vec<String> = super::occurrences(state, &issue.id).into_iter().rev().take(5).map(|occurrence| format!("{} ({})", occurrence.quote, occurrence.from)).collect();
     let prompt = fix_prompt(issue, came_back, &quotes);

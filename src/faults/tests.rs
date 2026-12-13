@@ -523,6 +523,25 @@ fn two_fix_tasks_build_at_a_time_and_the_rest_wait_in_one_line() {
     let queue_fix = &source[source.find("\npub fn queue_fix(").unwrap()..];
     let queue_fix = &queue_fix[..queue_fix.find("\n}\n").unwrap()];
     assert!(queue_fix.contains("after: &after,") && queue_fix.contains("after_out_of_the_way: true"), "a fix waits for the one ahead only for its place, so it starts however that one ends");
+    assert!(queue_fix.contains("let fixing = building(state, |task| active(state, task))?;"), "the place in line counts only the fixes that build");
+}
+
+#[test]
+fn a_fix_out_and_waiting_only_on_the_users_verification_holds_no_place_in_line() {
+    let state = state("verifying");
+    for task in ["fault-aa0001", "fault-aa0002"] {
+        started_fix(&state, task).unwrap();
+    }
+    let live = |task: &str| Some(format!("{task}@kebbie"));
+    assert_eq!(watch::waits_for(&watch::building(&state, live).unwrap()), ["fault-aa0002"], "two fixes building: the next one waits");
+    crate::verify_after::name(&state, "fault-aa0002@kebbie", "the queue starts").unwrap();
+    assert!(crate::verify_after::hold(&state, "fault-aa0002@kebbie", Some("abc Fix the queue")).is_some());
+    assert_eq!(watch::building(&state, live).unwrap(), ["fault-aa0001"], "the one waiting on the user's verification builds nothing");
+    assert!(watch::waits_for(&watch::building(&state, live).unwrap()).is_empty(), "so the next fix starts at once");
+    assert_eq!(in_flight(&state, |_| true).unwrap(), ["fault-aa0001", "fault-aa0002"], "it stays among the started ones, for the user's Something is wrong sets it building again");
+    crate::verify_after::reopen(&state, "fault-aa0002@kebbie");
+    assert_eq!(watch::building(&state, live).unwrap(), ["fault-aa0001", "fault-aa0002"], "fixing what the user saw, it builds again");
+    fs::remove_dir_all(state).unwrap();
 }
 
 #[test]

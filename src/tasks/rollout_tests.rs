@@ -353,3 +353,23 @@ fn a_stage_check_on_a_mockup_or_one_the_reader_sent_back_is_refused_and_never_as
     rolled_out(&state, &address, &["row".to_string()], None, 110);
     assert!(crate::kebbie_questions::load(&state).is_empty(), "a check the reader sent back never reaches the user");
 }
+
+#[test]
+fn a_task_whose_every_stage_is_out_and_waits_only_on_the_users_verification_is_out_for_those_queued_behind_it() {
+    let state = crate::sh::test_dir("rollout-out-verified");
+    let save = |stages: Vec<StagePlan>| super::super::plan::changed(&state, "billing@app", |_| Ok((Some(Plan { base: "base".to_string(), parts: vec![part("add"), part("drop")], stages, ..Plan::default() }), ()))).unwrap();
+    assert!(!out_but_verified(&state, "billing@app"), "no stages, no plan");
+    save(vec![pushed(stage("add", RequirementKind::Deploy, &["add"]), StageState::Met), pushed(stage("drop", RequirementKind::Verified, &["drop"]), StageState::Waiting)]);
+    assert!(out_but_verified(&state, "billing@app"), "the last stage is out and waits on the user's verification");
+    save(vec![pushed(stage("add", RequirementKind::Verified, &["add"]), StageState::Waiting), stage("drop", RequirementKind::Deploy, &["drop"])]);
+    assert!(!out_but_verified(&state, "billing@app"), "a stage still to push keeps it open");
+    save(vec![pushed(stage("add", RequirementKind::Deploy, &["add"]), StageState::Met), pushed(stage("drop", RequirementKind::Verified, &["drop"]), StageState::Failed)]);
+    assert!(!out_but_verified(&state, "billing@app"), "a stage the user saw fail keeps it open");
+    save(vec![pushed(stage("add", RequirementKind::Deploy, &["add"]), StageState::Met), pushed(stage("drop", RequirementKind::Check, &["drop"]), StageState::Waiting)]);
+    assert!(!out_but_verified(&state, "billing@app"), "a check the task still runs keeps it open");
+    let wait = super::super::after::Wait { task: "search".to_string(), repo: std::path::PathBuf::from("/repos/app"), after: vec![super::super::after::Dep { address: "billing@app".to_string(), repo: std::path::PathBuf::from("/repos/app") }], prompt: "Search".to_string(), mode: None, profile: None, backlog: None, by: super::super::intent::By::User, at: 100, blocked: None, gone_since: None, why: None, starts_at: None, out_of_the_way: Vec::new(), notes: Vec::new() };
+    save(vec![pushed(stage("add", RequirementKind::Deploy, &["add"]), StageState::Met), pushed(stage("drop", RequirementKind::Verified, &["drop"]), StageState::Waiting)]);
+    let facts = super::super::after::Facts { open: ["billing@app".to_string()].into(), state: Some(state.clone()), ..Default::default() };
+    assert_eq!(super::super::after::next(&wait, &facts, 500), super::super::after::Next::Start, "a task queued after it starts");
+    std::fs::remove_dir_all(state).unwrap();
+}

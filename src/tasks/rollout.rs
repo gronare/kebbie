@@ -613,6 +613,14 @@ pub fn all_met(state: &Path, address: &str) -> bool {
     plan::load(state, address).is_none_or(|plan| shown(&plan.stages).iter().all(|stage| stage.state == StageState::Met))
 }
 
+// Every stage is out with green CI and each one not met waits only on the user's verification, so the whole branch is on main.
+pub(crate) fn out_but_verified(state: &Path, address: &str) -> bool {
+    plan::load(state, address).is_some_and(|plan| {
+        let stages = shown(&plan.stages);
+        !stages.is_empty() && stages.iter().all(|stage| stage.state == StageState::Met || (stage.state == StageState::Waiting && stage.requirement.kind == RequirementKind::Verified))
+    })
+}
+
 // The user's answer on a stage's verification: Verified meets it, anything said against it fails it.
 pub fn verified(state: &Path, address: &str, id: &str, now: u64) -> Result<String> {
     let mut title = String::new();
