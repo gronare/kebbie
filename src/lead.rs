@@ -999,8 +999,10 @@ mod tests {
 
     #[test]
     fn every_role_opens_with_the_users_word() {
-        for role in ["lead.md", "task.md", "project-lead.md", "fault-watch.md", "review-assess.md", "verify-weigh.md", "issue-check.md"] {
-            assert!(fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("roles").join(role)).unwrap().starts_with(USERS_WORD), "{role} opens with the user's word");
+        let roles: Vec<_> = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("roles")).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|extension| extension == "md")).collect();
+        assert!(roles.len() >= 8, "{roles:?}");
+        for role in roles {
+            assert!(fs::read_to_string(&role).unwrap().starts_with(USERS_WORD), "{} opens with the user's word", role.display());
         }
     }
 
