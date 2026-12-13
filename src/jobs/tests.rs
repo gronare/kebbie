@@ -602,6 +602,7 @@ fn inbox_round(dir: &Path) -> Vec<String> {
         accept_subtask: &|_, _| unreachable!(),
         found: &|_, _| unreachable!(),
         review_send: &|_, _| unreachable!(),
+        mcp: &|_, _, _| unreachable!(),
         lead: &|_, _, _| unreachable!(),
         relay: &|| {},
         notify: &|_| {},

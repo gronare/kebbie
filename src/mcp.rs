@@ -1,0 +1,177 @@
+use kebbie_hub_protocol::Kind;
+use serde_json::{Value, json};
+
+use crate::permit::Caller;
+use crate::sh::Result;
+
+pub type Refused<'a> = &'a dyn Fn(Kind) -> Option<String>;
+type Answer<'a> = &'a dyn Fn(&Caller, &str, Option<usize>, &str) -> Result<String>;
+
+pub const PROTOCOL_VERSION: &str = "2025-06-18";
+
+// What each tool does, given as functions so tests drive the protocol without touching the user's tasks.
+pub struct Tools<'a> {
+    pub status: &'a dyn Fn(&Caller) -> Result<String>,
+    pub next: &'a dyn Fn(&Caller) -> Result<String>,
+    pub questions: &'a dyn Fn(&Caller) -> Result<String>,
+    pub answer: Answer<'a>,
+    pub tell: &'a dyn Fn(&Caller, &str, &str, bool) -> Result<String>,
+    pub refused: Refused<'a>,
+}
+
+fn is_lead(to: &str) -> bool {
+    to == "lead" || crate::peers::is_lead_label(to)
+}
+
+// The kind of hub command a tool stands in for, so hub.commands holds for a connector as for the phone; reading needs none.
+fn needs(tool: &str, arguments: &Value) -> Option<Kind> {
+    match tool {
+        "answer" => Some(Kind::Answer),
+        "tell" if arguments.get("to").and_then(Value::as_str).is_some_and(is_lead) => Some(Kind::LeadMessage),
+        "tell" => Some(Kind::Answer),
+        _ => None,
+    }
+}
+
+fn list(refused: Refused) -> Value {
+    let none = json!({ "type": "object", "properties": {} });
+    let all = json!({ "tools": [
+        { "name": "status", "description": "Every kebbie task on this machine: its state, what it reports and what it waits for from you.", "inputSchema": none },
+        { "name": "next", "description": "What waits for you now, in the order to take it: questions, pushes, devices to approve.", "inputSchema": none },
+        { "name": "questions", "description": "The questions open for you, each with its id and options, to answer with the answer tool.", "inputSchema": none },
+        { "name": "answer", "description": "Answer an open question by its id: pick an option by its number, and add a comment where the option takes one.", "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": { "type": "string", "description": "The question's id, as questions lists it." },
+                "choice": { "type": "integer", "minimum": 1, "description": "The option's number, from 1; leave it out for a free answer." },
+                "comment": { "type": "string", "description": "Your words with the answer." }
+            },
+            "required": ["id"]
+        } },
+        { "name": "tell", "description": "Write to the lead, or to a task by its name, as you. A working session gets it when its turn ends, unless you steer.", "inputSchema": {
+            "type": "object",
+            "properties": {
+                "to": { "type": "string", "description": "lead, a task's name, or task@repo." },
+                "text": { "type": "string", "description": "The message." },
+                "steer": { "type": "boolean", "description": "Stop the session's turn and send at once, to correct it mid-turn." }
+            },
+            "required": ["to", "text"]
+        } }
+    ] });
+    let taken = |tool: &Value| match tool["name"].as_str() {
+        Some("answer") => refused(Kind::Answer).is_none(),
+        Some("tell") => refused(Kind::LeadMessage).is_none() || refused(Kind::Answer).is_none(),
+        _ => true,
+    };
+    let tools: Vec<Value> = all["tools"].as_array().into_iter().flatten().filter(|tool| taken(tool)).cloned().collect();
+    json!({ "tools": tools })
+}
+
+fn text_of(arguments: &Value, key: &str) -> Option<String> {
+    arguments.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+fn call(caller: &Caller, params: &Value, tools: &Tools) -> std::result::Result<Value, (i64, String)> {
+    let name = params.get("name").and_then(Value::as_str).ok_or((-32602, "tools/call needs a tool name".to_string()))?;
+    let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    if let Some(text) = needs(name, &arguments).and_then(tools.refused) {
+        return Ok(json!({ "content": [{ "type": "text", "text": text }], "isError": true }));
+    }
+    let required = |key: &str| text_of(&arguments, key).filter(|value| !value.trim().is_empty()).ok_or((-32602, format!("{name} needs {key}")));
+    let ran = match name {
+        "status" => (tools.status)(caller),
+        "next" => (tools.next)(caller),
+        "questions" => (tools.questions)(caller),
+        "answer" => {
+            let id = required("id")?;
+            let choice = match arguments.get("choice") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(value.as_u64().filter(|number| *number >= 1).ok_or((-32602, "choice is an option's number, from 1".to_string()))? as usize - 1),
+            };
+            (tools.answer)(caller, &id, choice, &text_of(&arguments, "comment").unwrap_or_default())
+        }
+        "tell" => (tools.tell)(caller, &required("to")?, &required("text")?, arguments.get("steer").and_then(Value::as_bool).unwrap_or(false)),
+        other => return Err((-32602, format!("kebbie has no tool {other}"))),
+    };
+    let (text, failed) = match ran {
+        Ok(text) => (text, false),
+        Err(error) => (error, true),
+    };
+    Ok(json!({ "content": [{ "type": "text", "text": text }], "isError": failed }))
+}
+
+// One JSON-RPC message in, its response out; a notification gets none.
+pub fn respond(caller: &Caller, request: &str, tools: &Tools) -> Option<String> {
+    let Ok(request) = serde_json::from_str::<Value>(request) else {
+        return Some(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "kebbie could not read the request as JSON" } }).to_string());
+    };
+    let id = request.get("id").cloned()?;
+    let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+    let outcome = match request.get("method").and_then(Value::as_str) {
+        Some("initialize") => Ok(json!({ "protocolVersion": PROTOCOL_VERSION, "capabilities": { "tools": {} }, "serverInfo": { "name": "kebbie", "version": env!("CARGO_PKG_VERSION") } })),
+        Some("ping") => Ok(json!({})),
+        Some("tools/list") => Ok(list(tools.refused)),
+        Some("tools/call") => call(caller, &params, tools),
+        Some(method) => Err((-32601, format!("kebbie does not serve {method}"))),
+        None => Err((-32600, "the request names no method".to_string())),
+    };
+    Some(match outcome {
+        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        Err((code, message)) => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }),
+    }.to_string())
+}
+
+fn name_of(caller: &Caller) -> String {
+    match caller {
+        Caller::Hub { name, .. } => name.clone(),
+        other => crate::permit::describe(other),
+    }
+}
+
+fn questions_text() -> Result<String> {
+    let messages = crate::messages::load();
+    let open = crate::questions::open_now(&messages);
+    if open.is_empty() {
+        return Ok("No question waits for you.".to_string());
+    }
+    Ok(open.iter().map(|question| format!("id {} from {}:\n{}", question.id, question.from, crate::questions::text(question))).collect::<Vec<_>>().join("\n\n"))
+}
+
+// A message to the lead goes in as the user's own prompt, as the phone's does; one to a task arrives from the user.
+fn tell(caller: &Caller, to: &str, text: &str, steer: bool) -> Result<String> {
+    let typed = crate::lead_thread::typed(&name_of(caller), text);
+    if steer {
+        return crate::messages::steer_as(&Caller::User, to, Some(&typed));
+    }
+    if is_lead(to) {
+        let state = crate::lead::state_dir()?;
+        crate::messages::hold_for_lead_in(&state, &typed)?;
+        let _ = crate::messages::flush();
+        return Ok("Held for the lead; it goes in as your word once the lead is free.".to_string());
+    }
+    let sessions = crate::peers::sessions()?;
+    let recipients = crate::peers::resolve(to, crate::messages::USER_LABEL, &sessions)?;
+    let said: Result<Vec<String>> = recipients.iter().map(|session| crate::messages::queue_from_user(&session.address, &typed).map(|said| format!("{}: {said}", session.address))).collect();
+    Ok(said?.join("\n"))
+}
+
+fn allowed(caller: &Caller) -> Result<()> {
+    match caller {
+        Caller::User | Caller::Hub { .. } => Ok(()),
+        other => Err(format!("kebbie's tools act as the user; {} cannot use them", crate::permit::describe(other))),
+    }
+}
+
+pub fn respond_here(caller: &Caller, request: &str, refused: Refused) -> Option<String> {
+    respond(caller, request, &Tools {
+        status: &|caller| allowed(caller).and_then(|_| crate::status::text()),
+        next: &|caller| allowed(caller).and_then(|_| crate::next::print()),
+        questions: &|caller| allowed(caller).and_then(|_| questions_text()),
+        answer: &|caller, id, choice, comment| allowed(caller).and_then(|_| crate::questions::answer_as(caller, id, choice, comment).map_err(String::from)),
+        tell: &|caller, to, text, steer| allowed(caller).and_then(|_| tell(caller, to, text, steer)),
+        refused,
+    })
+}
+
+#[cfg(test)]
+mod tests;

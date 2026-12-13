@@ -304,6 +304,7 @@ impl Asked {
             Kind::FoundDismiss => format!("dismissal of {}, found by tasks", self.task),
             Kind::LeadMessage => "message to the lead".to_string(),
             Kind::Away => format!("switch of away mode {}", self.task),
+            Kind::Mcp => "call to kebbie's tools".to_string(),
             other => other.name().to_string(),
         }
     }
@@ -674,5 +675,6 @@ auto_approve = \"24h\"
         assert_eq!(answer.described(), "an answer to billing, \"Per invoice\"");
         assert_eq!(Asked { kind: Kind::Push, task: "cache".to_string(), said: None }.described(), "a push of cache");
         assert_eq!(Asked { kind: Kind::ItemAnswers, task: "Projects/retry.md".to_string(), said: None }.described(), "a set of answers on the backlog item Projects/retry.md");
+        assert_eq!(Asked { kind: Kind::Mcp, task: String::new(), said: None }.described(), "a call to kebbie's tools");
     }
 }

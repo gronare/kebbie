@@ -9,6 +9,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A message you send a working task with c on the board waits for its turn to end, and its row shows it queued, rather than landing mid-turn.
 - In the c window, tab steers instead: it stops the task's turn and sends at once; ↑ picks a queued message to change, drop or steer with.
 - The lead can stop a working task's turn and get your correction in at once, with kebbie tell --steer, rather than waiting for the turn to end.
+- Claude on claude.ai, in Claude Desktop and in the Claude app can use kebbie as a connector through the hub: it shows status and what waits for you, answers questions and writes to the lead or a task, once you approve the connector as a device.
 - What you ask the lead in its chat, or from your phone, is your word: for the rest of that turn it may push the task you named, in a repo without push permission too, send, link or report a kebbie issue and save a memory rule, while a task's message with the same text opens nothing.
 - The open task lists the programs it started that still run, with their ports, on Linux.
 - The lead no longer reviews a ready task's diff and tests again before you push; it still checks tasks that depend on each other across their branches.

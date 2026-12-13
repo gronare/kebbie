@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use kebbie_hub_api::{HubInfo, Inbox, ResultStored, ResultUpload};
-use kebbie_hub_protocol::{AcceptSubtask, ReviewSend, AccountKey, Answer, AppliedCommands, BLOB_OVERHEAD, BlobRef, CommandResult, DeviceDecision, Dropped, Envelope, Header, Id, Idea, ItemEdit, ItemWrite, Kind, MAX_BLOB_BYTES, Machine, Outcome, Payload, PromptAnswer, PushApproval, REVIEW_MEDIA_TYPE, Reason, Refusal, ReviewComments, ReviewOpen, ReviewRead, StartItem, StartTask, Trust, VerifiedDevice, authorize, seal};
+use kebbie_hub_protocol::{AcceptSubtask, ReviewSend, AccountKey, Answer, AppliedCommands, BLOB_OVERHEAD, BlobRef, CommandResult, DeviceDecision, DeviceKind, Dropped, Envelope, Header, Id, Idea, ItemEdit, ItemWrite, Kind, MAX_BLOB_BYTES, Machine, McpRequest, Outcome, Payload, PromptAnswer, PublicKeys, PushApproval, REVIEW_MEDIA_TYPE, Reason, Refusal, ReviewComments, ReviewOpen, ReviewRead, StartItem, StartTask, Trust, VerifiedDevice, authorize, seal};
 use serde::{Deserialize, Serialize};
 
 use super::devices::{self, Asked, Decision, Locked, Policy};
@@ -57,6 +57,8 @@ pub struct Ledger {
     pub held: BTreeMap<String, Held>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub unsent: std::collections::BTreeSet<Unsent>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub connectors: BTreeMap<Id, PublicKeys>,
 }
 
 pub fn held_key(device: &Id, command: &Id) -> String {
@@ -105,6 +107,7 @@ pub struct Hands<'a> {
     pub accept_subtask: &'a dyn Fn(&Caller, &AcceptSubtask) -> Done,
     pub found: &'a dyn Fn(&Caller, &Payload) -> Done,
     pub review_send: &'a dyn Fn(&Caller, &ReviewSend) -> Done,
+    pub mcp: &'a dyn Fn(&Caller, &McpRequest, crate::mcp::Refused) -> Done,
     pub lead: &'a dyn Fn(&Caller, &ToLead, &Payload) -> Taken,
     pub relay: &'a dyn Fn(),
     pub notify: &'a dyn Fn(&str),
@@ -166,6 +169,7 @@ pub fn accepts(policy: HubCommands) -> Vec<Kind> {
         HubCommand::Edit => vec![Kind::ItemEdit, Kind::FoundDismiss, Kind::ItemWrite],
         HubCommand::Review => vec![Kind::ReviewOpen, Kind::ReviewComments, Kind::ReviewRead, Kind::AcceptStep, Kind::AcceptSubtask, Kind::ReviewSend],
         HubCommand::Lead => vec![Kind::LeadMessage, Kind::Away],
+        HubCommand::Mcp => vec![Kind::Mcp],
     }).collect()
 }
 
@@ -275,6 +279,10 @@ pub fn handle(dir: &Path, identity: &Identity, account: &AccountKey, accepts: &[
         Ok((outcome, asking, approved))
     })?;
     devices::settled(dir, &approved);
+    if let Some(cert) = header.cert.as_ref().filter(|cert| cert.kind == DeviceKind::Connector && !matches!(outcome, Err(Refusal::Drop(_)))) {
+        let (device, keys) = cert.recipient();
+        ledger.connectors.insert(device, keys);
+    }
     for (device, name) in asking {
         (hands.notify)(&format!("{name} wants to make changes on {}: approve or deny it under N on the board, or with kebbie hub devices", identity.name));
         let added = devices::clock(now, &crate::recover::local_offset);
@@ -283,6 +291,7 @@ pub fn handle(dir: &Path, identity: &Identity, account: &AccountKey, accepts: &[
     let handled = match outcome {
         Err(Refusal::Drop(dropped)) => Handled::Dropped(dropped),
         Err(Refusal::Replay(result)) => Handled::Replayed(*result),
+        Err(Refusal::Waiting(_)) if header.kind == Kind::Mcp => Handled::Refused(result(header, (Outcome::Refused { reason: Reason::NotApproved }, format!("{} has not approved this connector yet: approve it under N on its board or with kebbie hub devices approve, then ask again", identity.name)), None)),
         Err(Refusal::Waiting(verified)) => {
             let device = verified.device.id().clone();
             ledger.held.entry(held_key(&device, &header.id)).or_insert_with(|| Held { envelope: envelope.clone(), device: device.clone(), asked: Asked::of(&verified.payload, devices::question_label) });
@@ -328,6 +337,7 @@ pub fn handle(dir: &Path, identity: &Identity, account: &AccountKey, accepts: &[
                     Payload::AcceptSubtask(accept) => (hands.accept_subtask)(&caller, accept),
                     Payload::FoundStart(_) | Payload::FoundAdd(_) | Payload::FoundDismiss(_) | Payload::FoundKeep(_) => (hands.found)(&caller, &verified.payload),
                     Payload::ReviewSend(send) => (hands.review_send)(&caller, send),
+                    Payload::Mcp(request) => (hands.mcp)(&caller, request, &|kind| (!accepts.contains(&kind)).then(|| not_taken(kind, &identity.name, accepts))),
                     Payload::DeviceDecision(decision) => device_decision(dir, &identity.name, policy, decision, now),
                     _ => (Outcome::Refused { reason: Reason::NotAllowed }, not_taken(header.kind, &identity.name, accepts)),
                 }),
@@ -370,14 +380,17 @@ fn note(header: &Header, handled: &Handled) -> String {
     }
 }
 
-fn sealed(identity: &Identity, account: &AccountKey, result: &CommandResult) -> Result<Envelope> {
+// A connector's results are sealed to it too, as the hub opens them with its key to answer the MCP client.
+fn sealed(identity: &Identity, account: &AccountKey, result: &CommandResult, connector: Option<&PublicKeys>) -> Result<Envelope> {
     let header = Header::new(result.command.clone(), Kind::Result, identity.machine.clone(), identity.machine.clone(), crate::messages::now());
-    seal(header, &Payload::Result(result.clone()), &identity.secret(), &[account.recipient(), (identity.machine.clone(), identity.public())]).map_err(|error| error.to_string())
+    let mut recipients = vec![account.recipient(), (identity.machine.clone(), identity.public())];
+    recipients.extend(connector.map(|keys| (result.device.clone(), *keys)));
+    seal(header, &Payload::Result(result.clone()), &identity.secret(), &recipients).map_err(|error| error.to_string())
 }
 
 // A result the hub holds already, or for a command it has forgotten, needs no second post.
-fn deliver(client: &Client, identity: &Identity, account: &AccountKey, result: &CommandResult) -> Result<()> {
-    let envelope = sealed(identity, account, result)?;
+fn deliver(client: &Client, identity: &Identity, account: &AccountKey, result: &CommandResult, connector: Option<&PublicKeys>) -> Result<()> {
+    let envelope = sealed(identity, account, result, connector)?;
     match client.post::<_, ResultStored>("/v1/m/results", &ResultUpload { envelope }) {
         Ok(_) => Ok(()),
         Err(HubError::Status { status: 404, code }) if code == "unknown-command" => Ok(()),
@@ -394,7 +407,7 @@ pub fn send_unsent(dir: &Path, client: &Client, identity: &Identity, account: &A
     for unsent in &pending.unsent {
         match pending.applied.result(&unsent.device, &unsent.command) {
             None => sent.push(unsent.clone()),
-            Some(result) => match deliver(client, identity, account, result) {
+            Some(result) => match deliver(client, identity, account, result, pending.connectors.get(&unsent.device)) {
                 Ok(()) => sent.push(unsent.clone()),
                 Err(error) => {
                     failed = Some(error);
@@ -591,6 +604,7 @@ fn keeper_hands<T>(state: &Path, run: impl FnOnce(&Hands) -> T) -> T {
         accept_subtask: &super::review::accept,
         found: &super::backlog::found,
         review_send: &super::review::send,
+        mcp: &|caller, request, refused| (Outcome::Done, crate::mcp::respond_here(caller, &request.request, refused).unwrap_or_default()),
         lead: &super::lead::take,
         relay: &relay,
         notify: &notify,
@@ -827,9 +841,13 @@ mod tests {
             seen.backlog.borrow_mut().push((caller.clone(), Payload::ReviewSend(send.clone())));
             (Outcome::Done, "Review asked for".to_string())
         };
+        let mcp = |caller: &Caller, request: &McpRequest, _: crate::mcp::Refused| {
+            seen.backlog.borrow_mut().push((caller.clone(), Payload::Mcp(request.clone())));
+            (Outcome::Done, r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}"#.to_string())
+        };
         let relay = || seen.relays.set(seen.relays.get() + 1);
         let notify = |text: &str| seen.told.borrow_mut().push(text.to_string());
-        run(&Hands { answer, push: &push, prompt: &prompt, idea: &idea, item_answers: &item_answers, start_item: &start_item, start: &start, item_edit: &item_edit, item_write: &item_write, review_open: &review_open, review_comments: &review_comments, review_read: &review_read, accept_subtask: &accept_subtask, found: &found, review_send: &review_send, lead, relay: &relay, notify: &notify })
+        run(&Hands { answer, push: &push, prompt: &prompt, idea: &idea, item_answers: &item_answers, start_item: &start_item, start: &start, item_edit: &item_edit, item_write: &item_write, review_open: &review_open, review_comments: &review_comments, review_read: &review_read, accept_subtask: &accept_subtask, found: &found, review_send: &review_send, mcp: &mcp, lead, relay: &relay, notify: &notify })
     }
 
     fn review_of(address: &str) -> kebbie_hub_protocol::Review {
@@ -1129,6 +1147,42 @@ mod tests {
         assert_eq!(account.result(&edit).outcome, Outcome::Refused { reason: Reason::NotAllowed }, "edits follow hub.commands");
     }
 
+    #[test]
+    fn a_connectors_mcp_call_runs_as_the_user_from_it_and_its_answer_opens_with_the_connectors_own_key() {
+        let mut account = Account::connected();
+        let seen = Seen::new();
+        let (signing, encryption) = account.browser.account_secret().unwrap();
+        let connector = DeviceKey::generate();
+        let (key_signing, key_encryption) = connector.to_bytes();
+        let cert = DeviceCert::issue(&SecretKeys::from_bytes(signing, encryption), &account.account, Id::new(Prefix::Device).unwrap(), "claude.ai", DeviceKind::Connector, connector.public(), now()).unwrap();
+        account.browser.use_device(connector, cert.clone());
+        let request = McpRequest { request: r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.to_string() };
+        let waiting = account.send(&Payload::Mcp(request.clone()));
+        rusqlite::Connection::open(account.hub.hub.config().database()).unwrap().execute("INSERT INTO connectors (device_id, account_id, client_id, secret, created_at) VALUES (?1, ?2, 'client', x'00', 1)", (cert.device.as_str(), account.account.as_str())).unwrap();
+        account.round_under(&seen, HubCommands::default(), DEVICE);
+        let refused = account.result(&waiting);
+        assert_eq!(refused.outcome, Outcome::Refused { reason: Reason::NotApproved }, "a call cannot wait for the approval as the hub stops waiting first");
+        assert!(refused.text.starts_with("mac has not approved this connector yet"), "{}", refused.text);
+        assert!(seen.backlog.borrow().is_empty() && ledger(&account.dir).held.is_empty(), "nothing ran and nothing waits");
+        let account_key = account.browser.account_key().unwrap().clone();
+        let to_connector = sealed(&account.identity, &account_key, &refused, ledger(&account.dir).connectors.get(&cert.device)).unwrap();
+        assert!(kebbie_hub_protocol::open(&to_connector, &cert.device, DeviceKey::from_bytes(key_signing, key_encryption).keys(), &account.identity.machine, &account.identity.public(), now()).is_ok(), "the hub opens a refusal too");
+        let sent = account.send(&Payload::Mcp(request.clone()));
+        account.round(&seen, HubCommands::default());
+        let result = account.result(&sent);
+        assert_eq!((result.outcome, result.text.as_str()), (Outcome::Done, r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}"#));
+        let caller = Caller::Hub { account: account.account.as_str().to_string(), name: "claude.ai".to_string() };
+        assert_eq!(seen.backlog.borrow().as_slice(), [(caller, Payload::Mcp(request.clone()))]);
+        let kept = ledger(&account.dir).connectors;
+        assert_eq!(kept.get(&cert.device), Some(&cert.recipient().1), "the machine keeps the connector's keys for its results");
+        let envelope = sealed(&account.identity, &account_key, &result, kept.get(&cert.device)).unwrap();
+        let opened = kebbie_hub_protocol::open(&envelope, &cert.device, DeviceKey::from_bytes(key_signing, key_encryption).keys(), &account.identity.machine, &account.identity.public(), now()).unwrap();
+        assert_eq!(opened, Payload::Result(result));
+        let off = account.send(&Payload::Mcp(request));
+        account.round(&seen, HubCommands::of(&[HubCommand::Answer, HubCommand::Lead]));
+        assert_eq!(account.result(&off).outcome, Outcome::Refused { reason: Reason::NotAllowed }, "the connector follows hub.commands");
+    }
+
     fn opened(account: &mut Account, seen: &Seen) -> BlobRef {
         let sent = account.send(&Payload::ReviewOpen(ReviewOpen { address: "retry@shop".to_string(), subtask: None }));
         account.round(seen, HubCommands::default());
@@ -1208,7 +1262,7 @@ mod tests {
             let review_send = |_: &Caller, _: &ReviewSend| unreachable!();
             let start = |_: &Caller, _: &StartTask| unreachable!();
             let lead = |_: &Caller, _: &ToLead, _: &Payload| unreachable!();
-            round(&account.dir, 0, &accepts(word("answer-and-push")), ACCOUNT, &Hands { answer: &answer, push: &push, prompt: &prompt, idea: &idea, item_answers: &item_answers, start_item: &start_item, start: &start, item_edit: &item_edit, item_write: &item_write, review_open: &review_open, review_comments: &review_comments, review_read: &review_read, accept_subtask: &accept_subtask, found: &found, review_send: &review_send, lead: &lead, relay: &relay, notify: &notify }, &now)
+            round(&account.dir, 0, &accepts(word("answer-and-push")), ACCOUNT, &Hands { answer: &answer, push: &push, prompt: &prompt, idea: &idea, item_answers: &item_answers, start_item: &start_item, start: &start, item_edit: &item_edit, item_write: &item_write, review_open: &review_open, review_comments: &review_comments, review_read: &review_read, accept_subtask: &accept_subtask, found: &found, review_send: &review_send, mcp: &|_, _, _| unreachable!(), lead: &lead, relay: &relay, notify: &notify }, &now)
         }));
         assert!(crashed.is_err());
         assert_eq!(seen.answers.borrow().len(), 1, "applied once, then cut off before it was recorded");
@@ -1567,7 +1621,7 @@ mod tests {
 
     #[test]
     fn hub_commands_drives_what_the_machine_takes_and_names_what_it_refuses() {
-        assert_eq!(accepts(HubCommands::default()), [Kind::Answer, Kind::ItemAnswer, Kind::ItemAnswers, Kind::Push, Kind::PromptAnswer, Kind::Idea, Kind::StartItem, Kind::FoundStart, Kind::FoundAdd, Kind::FoundKeep, Kind::Start, Kind::ItemEdit, Kind::FoundDismiss, Kind::ItemWrite, Kind::ReviewOpen, Kind::ReviewComments, Kind::ReviewRead, Kind::AcceptStep, Kind::AcceptSubtask, Kind::ReviewSend, Kind::LeadMessage, Kind::Away], "every kind unless set");
+        assert_eq!(accepts(HubCommands::default()), [Kind::Answer, Kind::ItemAnswer, Kind::ItemAnswers, Kind::Push, Kind::PromptAnswer, Kind::Idea, Kind::StartItem, Kind::FoundStart, Kind::FoundAdd, Kind::FoundKeep, Kind::Start, Kind::ItemEdit, Kind::FoundDismiss, Kind::ItemWrite, Kind::ReviewOpen, Kind::ReviewComments, Kind::ReviewRead, Kind::AcceptStep, Kind::AcceptSubtask, Kind::ReviewSend, Kind::LeadMessage, Kind::Away, Kind::Mcp], "every kind unless set");
         assert_eq!(accepts(HubCommands::of(&[HubCommand::Edit])), [Kind::ItemEdit, Kind::FoundDismiss, Kind::ItemWrite]);
         assert_eq!(accepts(HubCommands::of(&[HubCommand::Lead])), [Kind::LeadMessage, Kind::Away], "the lead takes your messages and the away switch together");
         assert_eq!(not_taken(Kind::AcceptStep, "devbox", &accepts(word("answer"))), "Not done: devbox takes no reviews from the hub. Review it at the machine, or allow reviews in its kebbie settings.");

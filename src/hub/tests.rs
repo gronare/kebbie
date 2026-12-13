@@ -103,7 +103,7 @@ fn a_machine_connected_from_the_link_pins_the_account_and_seals_its_board_to_it(
     let shown = super::status_text(&state, Some("mac"), now()).unwrap();
     let (signing, encryption) = account.prints();
     assert!(shown.contains(&format!("account:  {} · signing key {signing} · encryption key {encryption}", key.account)), "{shown}");
-    assert!(shown.contains("\ncommands: answer, push, prompt, idea, start, edit, review, lead (hub.commands = [\"answer\", \"push\", \"prompt\", \"idea\", \"start\", \"edit\", \"review\", \"lead\"])\n"), "the default policy shows under the account: {shown}");
+    assert!(shown.contains("\ncommands: answer, push, prompt, idea, start, edit, review, lead, mcp (hub.commands = [\"answer\", \"push\", \"prompt\", \"idea\", \"start\", \"edit\", \"review\", \"lead\", \"mcp\"])\n"), "the default policy shows under the account: {shown}");
 
     let mut working = task(Some("working"), Some("working"), 1);
     working.name = "search".to_string();

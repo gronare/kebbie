@@ -107,10 +107,11 @@ pub enum HubCommand {
     Edit,
     Review,
     Lead,
+    Mcp,
 }
 
 impl HubCommand {
-    pub const ALL: [HubCommand; 8] = [HubCommand::Answer, HubCommand::Push, HubCommand::Prompt, HubCommand::Idea, HubCommand::Start, HubCommand::Edit, HubCommand::Review, HubCommand::Lead];
+    pub const ALL: [HubCommand; 9] = [HubCommand::Answer, HubCommand::Push, HubCommand::Prompt, HubCommand::Idea, HubCommand::Start, HubCommand::Edit, HubCommand::Review, HubCommand::Lead, HubCommand::Mcp];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -122,17 +123,18 @@ impl HubCommand {
             HubCommand::Edit => "edit",
             HubCommand::Review => "review",
             HubCommand::Lead => "lead",
+            HubCommand::Mcp => "mcp",
         }
     }
 
-    fn bit(self) -> u8 {
+    fn bit(self) -> u16 {
         1 << self as u8
     }
 }
 
 // The kinds of command this machine takes from the hub; the three single words of earlier versions still read as the sets they named.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HubCommands(u8);
+pub struct HubCommands(u16);
 
 impl Default for HubCommands {
     fn default() -> Self {

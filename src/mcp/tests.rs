@@ -1,0 +1,128 @@
+use std::cell::RefCell;
+
+use serde_json::{Value, json};
+
+use super::*;
+
+struct Seen {
+    calls: RefCell<Vec<String>>,
+}
+
+fn with_tools<T>(seen: &Seen, run: impl FnOnce(&Tools) -> T) -> T {
+    with_refused(seen, &|_| None, run)
+}
+
+fn with_refused<T>(seen: &Seen, refused: crate::mcp::Refused, run: impl FnOnce(&Tools) -> T) -> T {
+    let mark = |line: String| seen.calls.borrow_mut().push(line);
+    run(&Tools {
+        status: &|caller| {
+            mark(format!("status by {}", crate::permit::describe(caller)));
+            Ok("kebbie-mcp@kebbie  working".to_string())
+        },
+        next: &|_| Ok("PUSH, IN THIS ORDER".to_string()),
+        questions: &|_| Ok("id q1 from a@kebbie".to_string()),
+        answer: &|caller, id, choice, comment| {
+            mark(format!("answer {id} {choice:?} {comment:?} by {}", crate::permit::describe(caller)));
+            if id == "gone" { Err("No open question gone".to_string()) } else { Ok("Answered".to_string()) }
+        },
+        tell: &|_, to, text, steer| {
+            mark(format!("tell {to}: {text}{}", if steer { " (steered)" } else { "" }));
+            Ok(format!("Told {to}."))
+        },
+        refused,
+    })
+}
+
+fn phone() -> Caller {
+    Caller::Hub { account: "acc".to_string(), name: "claude.ai".to_string() }
+}
+
+fn ask(seen: &Seen, request: Value) -> Value {
+    let response = with_tools(seen, |tools| respond(&phone(), &request.to_string(), tools)).expect("a request gets a response");
+    serde_json::from_str(&response).unwrap()
+}
+
+fn call(seen: &Seen, name: &str, arguments: Value) -> Value {
+    ask(seen, json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": name, "arguments": arguments } }))
+}
+
+#[test]
+fn the_tool_list_names_each_tool_with_a_schema_claude_can_call() {
+    let seen = Seen { calls: RefCell::new(Vec::new()) };
+    let listed = ask(&seen, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }));
+    let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["status", "next", "questions", "answer", "tell"]);
+    assert!(listed["result"]["tools"].as_array().unwrap().iter().all(|tool| tool["inputSchema"]["type"] == "object"));
+    assert_eq!(listed["id"], 1);
+}
+
+#[test]
+fn a_call_runs_the_tool_as_the_caller_the_hub_names_and_returns_its_text() {
+    let seen = Seen { calls: RefCell::new(Vec::new()) };
+    let status = call(&seen, "status", json!({}));
+    assert_eq!(status["result"]["content"][0]["text"], "kebbie-mcp@kebbie  working");
+    assert_eq!(status["result"]["isError"], false);
+    assert_eq!(seen.calls.borrow().as_slice(), ["status by the user, from claude.ai"]);
+}
+
+#[test]
+fn an_answer_counts_its_option_from_one_and_passes_the_comment() {
+    let seen = Seen { calls: RefCell::new(Vec::new()) };
+    call(&seen, "answer", json!({ "id": "q1", "choice": 2, "comment": "kör" }));
+    call(&seen, "answer", json!({ "id": "q2" }));
+    assert_eq!(seen.calls.borrow().as_slice(), ["answer q1 Some(1) \"kör\" by the user, from claude.ai", "answer q2 None \"\" by the user, from claude.ai"]);
+}
+
+#[test]
+fn a_message_waits_for_the_turn_unless_it_steers() {
+    let seen = Seen { calls: RefCell::new(Vec::new()) };
+    call(&seen, "tell", json!({ "to": "fix@shop", "text": "vänta" }));
+    call(&seen, "tell", json!({ "to": "fix@shop", "text": "stopp", "steer": true }));
+    assert_eq!(seen.calls.borrow().as_slice(), ["tell fix@shop: vänta", "tell fix@shop: stopp (steered)"]);
+}
+
+#[test]
+fn a_tool_that_fails_says_why_as_an_error_result_and_bad_arguments_are_refused() {
+    let seen = Seen { calls: RefCell::new(Vec::new()) };
+    let failed = call(&seen, "answer", json!({ "id": "gone" }));
+    assert_eq!((failed["result"]["isError"].clone(), failed["result"]["content"][0]["text"].clone()), (json!(true), json!("No open question gone")));
+    assert_eq!(call(&seen, "answer", json!({ "id": "q1", "choice": 0 }))["error"]["code"], -32602);
+    assert_eq!(call(&seen, "tell", json!({ "to": "lead" }))["error"]["code"], -32602);
+    assert_eq!(call(&seen, "rm", json!({}))["error"]["code"], -32602);
+    assert_eq!(seen.calls.borrow().len(), 1);
+}
+
+#[test]
+fn a_notification_gets_no_response_and_unreadable_json_or_an_unknown_method_an_error() {
+    let seen = Seen { calls: RefCell::new(Vec::new()) };
+    assert_eq!(with_tools(&seen, |tools| respond(&phone(), r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, tools)), None);
+    let broken: Value = serde_json::from_str(&with_tools(&seen, |tools| respond(&phone(), "{", tools)).unwrap()).unwrap();
+    assert_eq!(broken["error"]["code"], -32700);
+    assert_eq!(ask(&seen, json!({ "jsonrpc": "2.0", "id": "a", "method": "resources/list" }))["error"]["code"], -32601);
+    assert_eq!(ask(&seen, json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {} }))["result"]["serverInfo"]["name"], "kebbie");
+}
+
+#[test]
+fn only_the_user_or_the_hub_on_their_behalf_uses_the_tools() {
+    assert!(allowed(&phone()).is_ok());
+    assert!(allowed(&Caller::User).is_ok());
+    for caller in [Caller::Lead, Caller::Task("a@kebbie".to_string()), Caller::Agent, Caller::Keeper] {
+        assert!(allowed(&caller).is_err(), "{caller:?}");
+    }
+}
+
+#[test]
+fn a_tool_hub_commands_leaves_out_is_not_listed_and_refused_with_the_machines_own_words() {
+    let seen = Seen { calls: RefCell::new(Vec::new()) };
+    let refused = |kind: Kind| (kind == Kind::Answer).then(|| "Not answered: mac takes no answers from the hub.".to_string());
+    let respond_to = |request: Value| -> Value { serde_json::from_str(&with_refused(&seen, &refused, |tools| respond(&phone(), &request.to_string(), tools)).unwrap()).unwrap() };
+    let listed = respond_to(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }));
+    let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["status", "next", "questions", "tell"], "tell still reaches the lead");
+    let answered = respond_to(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "answer", "arguments": { "id": "q1" } } }));
+    assert_eq!((answered["result"]["isError"].clone(), answered["result"]["content"][0]["text"].clone()), (json!(true), json!("Not answered: mac takes no answers from the hub.")));
+    let to_task = respond_to(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "tell", "arguments": { "to": "fix@shop", "text": "hej" } } }));
+    assert_eq!(to_task["result"]["isError"], true, "a message to a task goes with answers");
+    respond_to(json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "tell", "arguments": { "to": "lead", "text": "hej" } } }));
+    assert_eq!(seen.calls.borrow().as_slice(), ["tell lead: hej"]);
+}
