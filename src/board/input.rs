@@ -17,7 +17,6 @@ use super::terminal::outside;
 use super::widgets::{MAUVE, MUTED, TEXT, modal, style};
 
 pub(super) enum Purpose {
-    Message(String, String),
     BacklogName(Entry),
     ClaimedName(Entry),
     BacklogLaterName(Entry),
@@ -108,12 +107,6 @@ impl App {
             }
             Purpose::CommentWords(_) | Purpose::CommentAnswer(_) if text.is_empty() => {}
             Purpose::CommentWords(_) | Purpose::CommentReply(_) | Purpose::CommentAnswer(_) => self.submit_comment(purpose, text),
-            Purpose::Message(_, _) if text.is_empty() => {}
-            Purpose::Message(address, name) => {
-                self.about("message", &name);
-                self.in_background(format!("Sending your message to {name}"), move || crate::messages::queue_from_user(&address, &text).map(|said| Notice::new(Tone::Done, &said).to_string())
-                    .map_err(|error| Notice::new(Tone::Failed, "Nothing was sent").next(error).detail("message", &text).to_string()));
-            }
         }
     }
 }

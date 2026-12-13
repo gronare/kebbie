@@ -40,6 +40,10 @@ impl App {
                 buffer.push_str(&text);
                 None
             }
+            Mode::Chat(chat) if chat.picked.is_none() => {
+                chat.buffer.push_str(&text);
+                None
+            }
             Mode::NewTask(new) if new.choice.is_none() => {
                 new.text.push_str(&text);
                 None
@@ -98,7 +102,6 @@ mod tests {
     use super::*;
     use super::super::Column;
     use super::super::editor::{MessageEditor, Rewrite};
-    use super::super::input::Purpose;
     use super::super::test_support::{press, served, test_app};
 
     const DROPPED: &str = r"/var/folders/T/Screenshot\ 2026-10-22\ at\ 10.02.13.png";
@@ -124,9 +127,11 @@ mod tests {
         assert!(matches!(&app.mode, Mode::Filter { buffer } if buffer == "one"));
         assert!(app.filter.as_ref().is_some_and(|(column, text)| *column == Column::Work && text == "one"), "the pasted filter filters at once");
 
-        app.mode = Mode::Input { purpose: Purpose::Message("billing@app".to_string(), "billing".to_string()), label: String::new(), buffer: "see ".to_string() };
+        let mut chat = crate::board::chat::Chat::new("billing@app".to_string(), "billing".to_string());
+        chat.buffer = "see ".to_string();
+        app.mode = Mode::Chat(Box::new(chat));
         assert_eq!(app.take_paste(DROPPED.to_string()), None);
-        assert!(matches!(&app.mode, Mode::Input { buffer, .. } if *buffer == format!("see {DROPPED}")));
+        assert!(matches!(&app.mode, Mode::Chat(chat) if chat.buffer == format!("see {DROPPED}")));
 
         app.mode = Mode::Normal;
         app.open_new_task();

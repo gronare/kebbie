@@ -517,6 +517,17 @@ What you send a task with `c` goes in at once while its Claude is at rest. While
 - Messages between sessions, the lead's among them, go as before and never wait behind yours.
 - `kebbie tell --force` and `kebbie tell --steer` deliver what you queued along with their own message.
 
+In the `c` window:
+
+| Key | Does |
+| --- | --- |
+| `⏎` | Queue the message, or send it at once while its Claude is at rest. |
+| `tab` | Switch to steering: `⏎` then stops the turn with Esc and sends the message at once, with what you queued before it, as [`kebbie tell --steer`](commands.md#the-lead-and-away-mode) does. Refused while its Claude shows a prompt of its own. |
+| `↑` `↓` | Pick one of your queued messages, listed above the line. |
+| `e` | Change the picked message; `⏎` keeps the change and it stays queued, `esc` leaves it as it was. |
+| `S` | Steer now with what you queued, without a new message. |
+| `x` | Drop the picked message. |
+
 For an older Claude Code, or when the inbox refuses a message, kebbie types it instead:
 
 - It types into a Claude's input box only when the box is empty. While you have a draft there, a message to that Claude waits and goes in once the box is clear.

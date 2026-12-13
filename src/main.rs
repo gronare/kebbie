@@ -836,7 +836,7 @@ fn run(arguments: &Arguments) -> Result<String> {
             let text = messages::tell_text(&after[1..], &mut std::io::stdin())?;
             match flag {
                 Some("--force") => messages::tell_forced(to, Some(&text)),
-                Some(_) => messages::tell_steered(to, &text),
+                Some(_) => messages::tell_steered(to, Some(&text)),
                 None => messages::tell(&cwd, to, &text),
             }
         }

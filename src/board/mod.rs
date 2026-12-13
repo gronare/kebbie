@@ -3,6 +3,7 @@ mod background;
 mod beside;
 mod bug_report;
 mod card;
+mod chat;
 mod clock;
 mod columns;
 mod comments;
@@ -125,6 +126,7 @@ enum Mode {
     SubtaskOptions(usize),
     ReviewMenu(Box<send_review::ReviewMenu>),
     Input { purpose: Purpose, label: String, buffer: String },
+    Chat(Box<chat::Chat>),
     Message(String),
     ConfirmDrop { path: PathBuf, name: String, force: bool, nudged: bool },
     ConfirmReset { path: PathBuf, name: String, nudged: bool },
@@ -863,6 +865,7 @@ impl App {
                 self.mode = checking;
             },
             Mode::Input { purpose, label, buffer } => self.handle_input(purpose, label, buffer, key, terminal),
+            Mode::Chat(chat) => self.handle_chat(chat, key),
         }
     }
 
@@ -1121,8 +1124,7 @@ impl App {
                     }
                     Act::Chat => {
                         if item.agent.is_some() {
-                            let label = format!("Message to {} · it waits for its turn to end while it works", item.name);
-                            self.mode = Mode::Input { purpose: Purpose::Message(subtasks::address_of(&item), item.name), label, buffer: String::new() };
+                            self.mode = Mode::Chat(Box::new(chat::Chat::new(subtasks::address_of(&item), item.name)));
                         }
                     }
                     Act::Review => self.open_review(&item),
@@ -1858,7 +1860,7 @@ mod tests {
         item.path = Some(PathBuf::from("/nowhere/wt1.app"));
         let mut app = test_app(vec![item]);
         app.handle_normal(key(KeyCode::Char('c')));
-        assert!(matches!(&app.mode, Mode::Input { purpose: Purpose::Message(..), .. }), "c messages the task's Claude");
+        assert!(matches!(&app.mode, Mode::Chat(_)), "c messages the task's Claude");
         app.mode = Mode::Normal;
         app.handle_normal(key(KeyCode::Char('n')));
         assert!(matches!(&app.mode, Mode::NewTask(_)), "n starts a new task");

@@ -142,6 +142,9 @@ pub fn fold(log: &str) -> Vec<Message> {
                     _ => {
                         message.held = held;
                         message.why = record["why"].as_str().filter(|_| held).map(str::to_string);
+                        if let Some(text) = record["edited"].as_str() {
+                            message.text = text.to_string();
+                        }
                         message.forced |= record["forced"] == true;
                     }
                 }

@@ -74,27 +74,55 @@ fn steering_stops_a_working_turn_first_then_delivers_what_is_held_and_the_messag
     let order = std::cell::RefCell::new(Vec::new());
     let mut interrupt = |session: &Session| { order.borrow_mut().push(format!("esc {}", session.address)); Ok(()) };
     let mut type_forced = |_: &str, text: &str, _: &str| { order.borrow_mut().push(text.to_string()); Ok(None) };
-    let said = steer_in(&dir, USER_LABEL, &session(Some("w1:p1"), Some("working")), "use the totals field", &mut interrupt, &mut type_forced).unwrap();
+    let said = steer_in(&dir, USER_LABEL, &session(Some("w1:p1"), Some("working")), Some("use the totals field"), &mut interrupt, &mut type_forced).unwrap();
     assert_eq!(order.borrow().as_slice(), ["esc billing@web", "[from lead] text of m1\n\n[from you] use the totals field"]);
     assert_eq!(said, "Steered (its turn stopped) billing@web: 1 message held, then yours.");
     let messages = load_in(&dir);
     assert!(!messages[0].held && messages.last().unwrap().forced, "what was held goes with it");
     order.borrow_mut().clear();
-    let idle = steer_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("idle")), "go on", &mut interrupt, &mut type_forced).unwrap();
+    let idle = steer_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("idle")), Some("go on"), &mut interrupt, &mut type_forced).unwrap();
     assert_eq!((order.borrow().len(), idle.as_str()), (1, "Steered billing@web: your message."), "an idle session has no turn to stop");
-    let blocked = steer_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("blocked")), "x", &mut |_| panic!("Esc would answer Claude's own prompt"), &mut |_, _, _| panic!()).unwrap_err();
+    let blocked = steer_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("blocked")), Some("x"), &mut |_| panic!("Esc would answer Claude's own prompt"), &mut |_, _, _| panic!()).unwrap_err();
     assert!(blocked.contains("where Esc would answer it; nothing was sent"), "{blocked}");
-    assert!(steer_in(&dir, LEAD_LABEL, &session(None, None), "x", &mut |_| panic!(), &mut |_, _, _| panic!()).unwrap_err().contains("no Claude running"));
-    let stuck = steer_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("working")), "keep this", &mut |_| Err("billing@web: its turn was still running 8 seconds after Esc".to_string()), &mut |_, _, _| panic!("nothing is typed into a running turn")).unwrap();
+    assert!(steer_in(&dir, LEAD_LABEL, &session(None, None), Some("x"), &mut |_| panic!(), &mut |_, _, _| panic!()).unwrap_err().contains("no Claude running"));
+    let stuck = steer_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("working")), Some("keep this"), &mut |_| Err("billing@web: its turn was still running 8 seconds after Esc".to_string()), &mut |_, _, _| panic!("nothing is typed into a running turn")).unwrap();
     assert!(stuck.contains("still running 8 seconds after Esc. Your message is held"), "{stuck}");
     let kept = load_in(&dir).into_iter().last().unwrap();
     assert!((kept.text.as_str(), kept.held, kept.why.as_deref()) == ("keep this", true, Some(STILL_RUNNING)), "a turn that would not stop loses nothing");
     let lock_held = std::cell::Cell::new(false);
-    steer_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("working")), "x", &mut |_| { lock_held.set(Lock::take_in(&dir, false).unwrap().is_none()); Ok(()) }, &mut |_, _, _| Ok(None)).unwrap();
+    steer_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("working")), Some("x"), &mut |_| { lock_held.set(Lock::take_in(&dir, false).unwrap().is_none()); Ok(()) }, &mut |_, _, _| Ok(None)).unwrap();
     assert!(lock_held.get(), "the message lock is held while Esc stops the turn, so no flush delivers into it meanwhile");
     use crate::permit::Caller;
     assert_eq!((steerer(&Caller::User), steerer(&Caller::Lead)), (Ok(USER_LABEL), Ok(LEAD_LABEL)));
     assert!(steerer(&Caller::Task("shop@web".to_string())).unwrap_err().contains("Tell the lead"), "a task never stops another session's turn");
+    assert_eq!(steer_in(&dir, USER_LABEL, &session(Some("w1:p1"), Some("working")), None, &mut |_| panic!("nothing to steer with stops nothing"), &mut |_, _, _| panic!()).unwrap(), "billing@web has nothing held; nothing to steer with.");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn your_queued_message_can_be_changed_dropped_or_steered_with_until_it_goes_in() {
+    let dir = state("queued-edit");
+    let mut never = |_: &str, _: &str, _: &str| -> std::result::Result<Via, crate::typing::Refused> { panic!("nothing reaches a running turn") };
+    let working = session(Some("w1:p1"), Some("working"));
+    queue_in(&dir, &working, "use totals", &mut never, &s1).unwrap();
+    queue_in(&dir, &working, "and a tset", &mut never, &s1).unwrap();
+    let ids: Vec<String> = load_in(&dir).iter().map(|message| message.id.clone()).collect();
+    edit_queued_in(&dir, &ids[1], Some("and a test")).unwrap();
+    let edited = load_in(&dir);
+    assert!((edited[1].text.as_str(), edited[1].held, edited[1].why.as_deref()) == ("and a test", true, Some(TURN_HOLD)), "it stays queued, with its new words");
+    assert!(edit_queued_in(&dir, &ids[1], Some("  ")).unwrap_err().contains("x drops it"));
+    write_log(&dir, &[]);
+    queue_in(&dir, &working, "use totals", &mut never, &s1).unwrap();
+    queue_in(&dir, &working, "drop me", &mut never, &s1).unwrap();
+    let ids: Vec<String> = load_in(&dir).iter().map(|message| message.id.clone()).collect();
+    edit_queued_in(&dir, &ids[1], None).unwrap();
+    assert!(!load_in(&dir)[1].held, "dropped");
+    assert!(edit_queued_in(&dir, &ids[1], Some("again")).unwrap_err().contains("gone in already, or was dropped"));
+    let typed = std::cell::RefCell::new(Vec::new());
+    let said = steer_in(&dir, USER_LABEL, &working, None, &mut |_| Ok(()), &mut |_, text, _| { typed.borrow_mut().push(text.to_string()); Ok(None) }).unwrap();
+    assert_eq!(typed.borrow().as_slice(), ["[from you] use totals"]);
+    assert_eq!(said, "Steered (its turn stopped) billing@web: 1 message held.");
+    assert!(!load_in(&dir).iter().any(|message| message.held));
     fs::remove_dir_all(&dir).unwrap();
 }
 
