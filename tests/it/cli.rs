@@ -1503,6 +1503,7 @@ fn one_keeper_starts_detached_shows_its_routines_and_stops() {
     let status = stdout(&lab.run(&["keeper", "--status"]));
     assert!(status.starts_with(&format!("keeper: running, pid {pid}, up ")), "{status}");
     assert!(status.contains(&format!("binary: {}", Path::new(KEBBIE).canonicalize().unwrap().display())) && status.contains("  messages  every 3s   last "), "{status}");
+    assert!(status.contains("  programs  every 1m"), "the keeper looks for programs tasks left behind: {status}");
     let doctor = stdout(&lab.run(&["doctor"]));
     assert!(doctor.lines().any(|line| line.starts_with("ok") && line.split_whitespace().nth(1) == Some("keeper") && line.contains(&format!("running, pid {pid}, up "))), "{doctor}");
     let calls = lab.herdr_calls();

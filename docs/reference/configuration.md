@@ -410,6 +410,7 @@ networks = ["wireguard"]
 - once an hour, linking kebbie in herdr again when herdr links it from a folder that is gone;
 - the push lines and local-main staging, CI watches, comments on pushed commits, closing landed tasks and rebasing the tasks that follow main;
 - once a minute, closing the herdr Space a closed task left on a free worktree, when closing it as the task closed failed or was cut off;
+- once a minute on Linux, stopping the programs a task left running on a free worktree no Claude or Codex works in, and those of a task whose Space herdr no longer lists and whose agent is gone, five minutes after its claim at the earliest; it spares what sits at a terminal, so a shell or editor you have open there stays;
 - relaying a task's Claude's own prompts to the lead, resuming tasks an API error stopped, and the rules check on a ready report;
 - rechecking kebbie issues after an update, the scheduled `[[routines]]`, and starting the queued tasks whose wait is over;
 - posting the board to a [kebbie hub](../how-to/see-your-board-on-your-phone.md), sending error signals and bug reports to kebbie's maintainers, and with `report.inbox_token` fetching the reports inbox.

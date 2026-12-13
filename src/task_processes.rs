@@ -107,6 +107,14 @@ pub fn started_in<'a>(worktree: &Path, tmp: &Path, all: &'a [Process], exempt: &
     }).collect()
 }
 
+// Whether a task's agent still works in the worktree: one that lost its Space is gone with it.
+pub fn agent_in(worktree: &Path, tmp: &Path, all: &[Process]) -> bool {
+    let worktree = worktree.canonicalize().unwrap_or_else(|_| worktree.to_path_buf());
+    let tmp = tmp.canonicalize().unwrap_or_else(|_| tmp.to_path_buf());
+    all.iter().any(|process| !process.zombie && AGENTS.contains(&process.program.as_str())
+        && (process.cwd.as_ref().is_some_and(|cwd| cwd.starts_with(&worktree)) || process.tmpdir.as_ref().is_some_and(|dir| dir.starts_with(&tmp))))
+}
+
 // The caller and every process above it, which a sweep never stops: kebbie done runs inside the task it ends.
 pub fn me_and_above(all: &[Process]) -> HashSet<u32> {
     let me = std::process::id();
@@ -272,6 +280,15 @@ pub(crate) mod tests {
         zombie.zombie = true;
         let all = [inside(process(3, 1, "bash")), inside(process(4, 3, "bash")), zombie];
         assert_eq!(found(&all, &[3, 4]), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn an_agent_working_in_the_worktree_or_carrying_its_temp_folder_is_its_agent() {
+        let elsewhere = Process { cwd: Some(PathBuf::from("/w/wt2.app")), ..process(4, 1, "claude") };
+        let tmp = Path::new("/tmp/kebbie-1/wt1.app-abc");
+        assert!(agent_in(Path::new("/w/wt1.app"), tmp, &[inside(process(4, 1, "claude"))]));
+        assert!(agent_in(Path::new("/w/wt1.app"), tmp, &[Process { tmpdir: Some(tmp.to_path_buf()), ..elsewhere.clone() }]));
+        assert!(!agent_in(Path::new("/w/wt1.app"), tmp, &[elsewhere, inside(process(5, 1, "ruby"))]));
     }
 
     #[test]

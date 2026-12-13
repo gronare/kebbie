@@ -8,6 +8,7 @@ mod history;
 mod intent;
 mod landed;
 mod left_spaces;
+mod leftovers;
 mod launch;
 mod line;
 mod order;
@@ -44,6 +45,7 @@ pub(crate) use follow::{follow, follows, tick as follow_tick, toggle as toggle_f
 pub(crate) use history::{Commit, commits, draft_squash_message, reword, squash};
 pub(crate) use intent::{By as PushBy, Pending as PendingPush, Work as PushWork, after_red_ci, left as push_left, left_count as push_left_count, REPUSHES, pending as pending_push};
 pub(crate) use left_spaces::{EVERY as LEFT_SPACES_EVERY, tick as left_spaces_tick};
+pub(crate) use leftovers::{EVERY as LEFTOVERS_EVERY, tick as leftovers_tick};
 pub(crate) use line::{complete as complete_pushes, heads as push_heads};
 pub(crate) use permitted::tick as push_permitted;
 pub(crate) use park::{all as parked_all, Parked, UNPARKED, load as park_of, morning_in as park_morning_in, park, park_address, unpark, unpark_address, until as park_until};
