@@ -144,6 +144,7 @@ pub(super) fn tidy(repo: &Path, worktree: &Path, upstream: &str, folders: &[Stri
 
 // The worktree is back on upstream before the release command runs, so the repo's own version of it runs and never one the task changed; in a sandboxed worktree a program path git does not track as upstream has it is not run at all.
 pub(super) fn release_with(repo: &Path, slot: &Slot, upstream: &str, folders: &[String], command: Option<String>, sandboxed: bool) -> Result<Option<String>> {
+    let stopped = stop_programs(&slot.path, std::path::Path::new("/proc"));
     let on = git(&slot.path, &["branch", "--show-current"]).unwrap_or_default();
     let claimed = task_record(&slot.path).and_then(|record| record.metadata().ok()?.modified().ok());
     git_writing(&slot.path, &["switch", "--quiet", "--detach", &crate::repo::tracking(upstream)])?;
@@ -175,8 +176,14 @@ pub(super) fn release_with(repo: &Path, slot: &Slot, upstream: &str, folders: &[
         kept = kept.into_iter().chain(deleted(repo, &on)).reduce(|one, other| format!("{one}; {other}"));
     }
     let freed = tidy(repo, &slot.path, upstream, folders);
-    let said: Vec<String> = ran.into_iter().chain(kept).chain(freed).collect();
+    let said: Vec<String> = stopped.into_iter().chain(ran).chain(kept).chain(freed).collect();
     Ok((!said.is_empty()).then(|| said.join("; ")))
+}
+
+// What the task started goes before its worktree is switched back, so no server keeps a port, a file or the temp folder the next task gets.
+pub(super) fn stop_programs(worktree: &Path, procs: &Path) -> Option<String> {
+    let tmp = super::launch::task_tmp(worktree).ok()?;
+    crate::task_processes::stop_in(procs, worktree, &tmp, &std::collections::HashSet::new())
 }
 
 // The slot is free by now, so a branch that will not go is said in the freed line and never fails the release.
@@ -438,6 +445,19 @@ mod tests {
         assert_eq!(freed.as_deref(), Some("removed target/ (2.5 MB)"));
         assert!(!slot.path.join("target").exists() && slot.path.join("Cargo.toml").exists());
         assert_eq!(release(&dir, &find_free(&dir, &slot), &upstream).ok().flatten(), None, "nothing left to free");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_release_stops_what_the_task_left_running_in_its_worktree_and_says_so() {
+        if !Path::new("/proc").is_dir() {
+            return;
+        }
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let server = crate::task_processes::tests::detached_in(&slot.path);
+        let freed = release_with(&dir, &slot, &upstream, &[], None, false).unwrap().unwrap_or_default();
+        assert!(server.gone(), "the detached server in the worktree outlived the release: {freed}");
+        assert!(freed.starts_with(&format!("stopped 1 program: sleep (pid {})", server.pid)), "{freed}");
         cleanup(dir, origin, &slot);
     }
 

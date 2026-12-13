@@ -28,7 +28,9 @@ kebbie keeps no list of worktrees. It reads git:
 
 `kebbie start` takes a free one, or adds a new one with `git worktree add --detach` when none is free. `done`, `drop` and `reset` give it back.
 
-Giving one back removes its build output, by default a Rust worktree's `target/`, so nine worktrees do not each keep tens of gigabytes. [`worktree.clean_on_release`](../reference/configuration.md) names the folders, and only what git ignores and tracks nothing in goes. What the setup made outside the worktree, such as its own database copy, goes by the repo's own [`worktree.release_command`](../reference/configuration.md#worktrees), run before that.
+Giving one back first stops the programs its task left running there: what carries the worktree's temp folder, as every command the task's agent runs does, and what works or runs from inside the worktree, detached from a terminal or started by the agent, such as a dev server, a test preloader or a linter's daemon. They are asked to end, and after 3 seconds made to. The freed line names each, as `freed: stopped 2 programs: puma (pid 4121, :3002), spring (pid 4130)`. A shell or editor you have open in the worktree stays, as does the session running `kebbie done` and the agent, which ends with its Space. This reads the process table under `/proc`, so it runs on Linux only.
+
+Giving one back then removes its build output, by default a Rust worktree's `target/`, so nine worktrees do not each keep tens of gigabytes. [`worktree.clean_on_release`](../reference/configuration.md) names the folders, and only what git ignores and tracks nothing in goes. What the setup made outside the worktree, such as its own database copy, goes by the repo's own [`worktree.release_command`](../reference/configuration.md#worktrees), run before that.
 
 You can inspect or repair the pool with plain git, and nothing in kebbie's state can disagree with it.
 

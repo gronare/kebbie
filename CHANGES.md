@@ -25,6 +25,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- done, drop and reset stop the programs a task left running, such as its dev server, on Linux.
 - A link you open from the board's menu, a vault plan or a review comment goes to your own clipboard when the board runs over ssh or on a machine without a browser, so a long address opens whole however the pane wraps it.
 - A queued task starts once the task it waits for is out with green CI and waits only on your verification, after its push or of its last stage.
 - A fix task that waits only on your verification no longer takes one of the two places fix tasks build in, so the next fix starts.

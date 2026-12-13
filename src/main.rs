@@ -110,6 +110,7 @@ mod shell_write;
 mod signals;
 mod status;
 mod task_note;
+mod task_processes;
 mod tasks;
 #[cfg(test)]
 mod test_seal;
