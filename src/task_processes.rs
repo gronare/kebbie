@@ -27,13 +27,30 @@ pub struct Process {
     pub cwd: Option<PathBuf>,
     pub exe: Option<PathBuf>,
     pub tmpdir: Option<PathBuf>,
+    pub serves: Vec<PathBuf>,
 }
 
+// The Unix sockets listening on the machine, by inode, so a herdr can be told by the socket it serves.
+fn listening(procs: &Path) -> HashMap<String, PathBuf> {
+    std::fs::read_to_string(procs.join("net/unix")).unwrap_or_default().lines().skip(1).filter_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        (fields.get(3) == Some(&"00010000")).then_some(())?;
+        Some((fields.get(6)?.to_string(), PathBuf::from(fields.get(7)?)))
+    }).collect()
+}
+
+fn served(dir: &Path, sockets: &HashMap<String, PathBuf>) -> Vec<PathBuf> {
+    std::fs::read_dir(dir.join("fd")).into_iter().flatten().flatten()
+        .filter_map(|fd| std::fs::read_link(fd.path()).ok())
+        .filter_map(|link| sockets.get(link.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?).cloned())
+        .collect()
+}
 
 // This user's processes, read from a /proc-shaped folder; None where there is none to read, as on macOS.
 pub fn table(procs: &Path) -> Option<Vec<Process>> {
     let me = unsafe { libc::getuid() };
     let entries = std::fs::read_dir(procs).ok()?;
+    let mut sockets = None;
     Some(entries.flatten().filter_map(|entry| {
         let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
         let dir = entry.path();
@@ -43,6 +60,7 @@ pub fn table(procs: &Path) -> Option<Vec<Process>> {
         let fields: Vec<&str> = rest.split_whitespace().collect();
         let program = head.split_once('(').map(|(_, name)| name.to_string()).unwrap_or_default();
         let environ = std::fs::read(dir.join("environ")).unwrap_or_default();
+        let serves = if program == HERDR { served(&dir, sockets.get_or_insert_with(|| listening(procs))) } else { Vec::new() };
         Some(Process {
             pid,
             parent: fields.get(1)?.parse().ok()?,
@@ -53,6 +71,7 @@ pub fn table(procs: &Path) -> Option<Vec<Process>> {
             cwd: std::fs::read_link(dir.join("cwd")).ok(),
             exe: std::fs::read_link(dir.join("exe")).ok(),
             tmpdir: environ.split(|byte| *byte == 0).find_map(|var| var.strip_prefix(b"TMPDIR=")).filter(|dir| !dir.is_empty()).map(|dir| PathBuf::from(String::from_utf8_lossy(dir).into_owned())),
+            serves,
         })
     }).collect())
 }
@@ -88,7 +107,7 @@ fn the_agents_own(process: &Process, chain: &[&Process]) -> bool {
     false
 }
 
-// What a task started: a process carrying the worktree's temp folder, as every command its agent runs does, or one working or run from inside the worktree, and what those started in turn; never kebbie or herdr, what a kebbie other than the task's build guard runs (the board's git, a release command), the agent's own, the exempt (the caller and its ancestors), nor a zombie.
+// What a task started: a process carrying the worktree's temp folder, as every command its agent runs does, or one working or run from inside the worktree, and what those started in turn; never kebbie, herdr unless it serves a probe's socket in the temp folder, what a kebbie other than the task's build guard runs (the board's git, a release command), the agent's own, the exempt (the caller and its ancestors), nor a zombie.
 pub fn started_in<'a>(worktree: &Path, tmp: &Path, all: &'a [Process], exempt: &HashSet<u32>, reach: Reach) -> Vec<&'a Process> {
     let worktree = worktree.canonicalize().unwrap_or_else(|_| worktree.to_path_buf());
     let tmp = tmp.canonicalize().unwrap_or_else(|_| tmp.to_path_buf());
@@ -98,7 +117,8 @@ pub fn started_in<'a>(worktree: &Path, tmp: &Path, all: &'a [Process], exempt: &
         || process.cwd.as_ref().is_some_and(|cwd| cwd.starts_with(&worktree))
         || process.exe.as_ref().is_some_and(|exe| exe.starts_with(&worktree));
     all.iter().filter(|process| {
-        if process.zombie || exempt.contains(&process.pid) || process.program == KEBBIE || process.program == HERDR {
+        let probes_herdr = |process: &Process| process.serves.iter().any(|socket| socket.starts_with(&tmp));
+        if process.zombie || exempt.contains(&process.pid) || process.program == KEBBIE || (process.program == HERDR && !probes_herdr(process)) {
             return false;
         }
         let chain = ancestors(process, &pids);
@@ -218,7 +238,7 @@ pub(crate) mod tests {
     use super::*;
 
     fn process(pid: u32, parent: u32, program: &str) -> Process {
-        Process { pid, parent, started: 1, program: program.to_string(), zombie: false, terminal: false, cwd: None, exe: None, tmpdir: None }
+        Process { pid, parent, started: 1, program: program.to_string(), zombie: false, terminal: false, cwd: None, exe: None, tmpdir: None, serves: Vec::new() }
     }
 
     fn inside(mut process: Process) -> Process {
@@ -304,6 +324,24 @@ pub(crate) mod tests {
         assert!(agent_in(Path::new("/w/wt1.app"), tmp, &[inside(process(4, 1, "claude"))]));
         assert!(agent_in(Path::new("/w/wt1.app"), tmp, &[Process { tmpdir: Some(tmp.to_path_buf()), ..elsewhere.clone() }]));
         assert!(!agent_in(Path::new("/w/wt1.app"), tmp, &[elsewhere, inside(process(5, 1, "ruby"))]));
+    }
+
+    #[test]
+    fn a_herdr_a_probe_started_in_the_temp_folder_is_the_tasks_and_yours_is_never() {
+        let tmp = PathBuf::from("/tmp/kebbie-1/wt1.app-abc");
+        let probe = Process { tmpdir: Some(tmp.clone()), serves: vec![tmp.join("tmp.x/cfg/herdr/sessions/probe/herdr.sock")], ..process(10, 1, "herdr") };
+        let yours = Process { tmpdir: Some(tmp.clone()), serves: vec![PathBuf::from("/home/u/.config/herdr/herdr.sock")], ..inside(process(11, 1, "herdr")) };
+        let client = Process { tmpdir: Some(tmp), ..process(12, 1, "herdr") };
+        assert_eq!(found(&[probe, yours, client], &[], Reach::Stop), vec![10], "a herdr serving your socket, or none, is never stopped, even started from the task");
+    }
+
+    #[test]
+    fn listening_unix_sockets_are_read_by_inode() {
+        let procs = std::env::temp_dir().join(format!("kebbie-net-unix-{}", std::process::id()));
+        std::fs::create_dir_all(procs.join("net")).unwrap();
+        std::fs::write(procs.join("net/unix"), "Num       RefCount Protocol Flags    Type St Inode Path\n0000: 00000002 00000000 00010000 0001 01 307587 /home/u/.config/herdr/herdr.sock\n0000: 00000003 00000000 00000000 0001 03 184299873\n0000: 00000003 00000000 00000000 0001 03 99 /tmp/connected.sock\n").unwrap();
+        assert_eq!(listening(&procs), HashMap::from([("307587".to_string(), PathBuf::from("/home/u/.config/herdr/herdr.sock"))]));
+        std::fs::remove_dir_all(procs).unwrap();
     }
 
     #[test]
