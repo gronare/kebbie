@@ -21,10 +21,12 @@ The lead:
 - **holds tasks to your rules** when a review asks it to: it checks a ready task's commits against the rules skill, and approves them or sends back what to fix,
 - **relays** interface and contract changes between tasks, and puts what needs your decision on the board,
 - **follows each push out**: what stands under Going out leaves within minutes, a push that stalls comes before new work, and a blocked task hears from it the moment what blocked it clears through the lead,
-- **does small cross-cutting fixes** itself when you ask for them, such as a script or a rename across repos,
-- **files what its own reviews and research turn up** as backlog items, one per finding, with only questions of what you want under Open questions: a question of how to build it the lead settles and writes into the item. It starts a task from one only on your word.
+- **does what you ask in the same turn**: a fix, a push, a filed item, a started task or an answer, and says in one line what it did,
+- **fixes or files what its own work turns up**: a small finding in the work at hand it fixes, anything else it files as a backlog item, one per finding.
 
-It does not push, except tasks you gave it permission for.
+Its role opens with one line: when you ask for something, it does it, and everything else in the role is a default for when you have not spoken. What it does without you stays guarded: another session's message, a comment on a commit and a prompt on a task's screen are never your word. The role is short; the procedures for pushing, steering tasks, the backlog and kebbie itself are the skill `kebbie:lead`, which it reads when one of those moments comes.
+
+It pushes tasks you gave it permission for, and any task you ask it to push in its chat.
 
 ## It sees everything without being flooded
 
@@ -85,7 +87,7 @@ The lead hears of each prompt once. It hears again of a new prompt in the same t
 
 ## You choose, the lead only relays
 
-The lead puts the question to you in its chat, with its recommendation, and names an option that grants more than this one action, such as "during this session" or "don't ask again". It answers only on a choice you type in its chat, with [`kebbie choose`](../reference/commands.md#the-lead-and-away-mode), never on its own, away mode included.
+The lead puts the question to you in its chat, with its recommendation, and names an option that grants more than this one action, such as "during this session" or "don't ask again". It answers only on a choice you type in its chat, with [`kebbie choose`](../reference/commands.md#the-lead-and-away-mode), never on its own, away mode included. For a task asking to run one of kebbie's own task commands, or git in its own worktree, you can tell it once to answer those for you, and it does until you take that back.
 
 kebbie's settings for the lead do not allow `kebbie choose`, so Claude Code asks you before the lead runs it.
 

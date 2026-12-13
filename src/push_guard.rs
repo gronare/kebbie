@@ -358,7 +358,7 @@ mod tests {
     #[test]
     fn the_roles_claim_only_what_the_task_settings_enforce() {
         let task = include_str!("../roles/task.md");
-        let lead = include_str!("../roles/lead.md");
+        let lead = include_str!("../skills/lead/PUSH.md");
         assert!(task.contains("Your shell has no GitHub token or git credential login, and kebbie refuses `git push` from it in every form but a plain push to a repository in your temp folder") && lead.contains("A task never pushes"));
         assert!(task.contains("its origin takes a plain `git push` from the probe"), "the probes section says how a probe fills its origin");
         assert!(task.contains("an ops task keeps the user's ssh agent for its ssh to other machines"));

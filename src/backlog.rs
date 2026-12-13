@@ -517,8 +517,8 @@ pub fn done_notice(task: &str, item: &str) -> String {
 fn role_wanted(source: Source) -> &'static str {
     match source {
         Source::Local => "the local backlog folder",
-        Source::Vault => "the vault backlog (the vault's backlog tool)",
-        Source::Linear => "the user's open Linear issues (assigned to them, not done; Linear's MCP)",
+        Source::Vault => "the vault backlog",
+        Source::Linear => "the user's open Linear issues",
     }
 }
 
@@ -530,118 +530,38 @@ fn role_finding(source: Source) -> &'static str {
     }
 }
 
+// The lead role's {finding} part and its This machine lines on the backlog and the vault; the skill kebbie:lead's BACKLOG.md branches on these lines.
 pub struct Role {
     pub finding: String,
-    pub backlog: String,
-    pub intake: String,
-    pub vault_work: String,
-    pub after_push: String,
+    pub facts: Vec<String>,
 }
 
-const VAULT_WORK: &str = "- **The vault**: keep it current: started tasks and what each push landed in the repo log, the user's decisions in the task's note. New work goes in the backlog as under Taking in ideas.";
-const AFTER_PUSH: &str = "- `<who> pushed <task>: <n> commits to <branch> (<sha> <subject>; …)` comes among kebbie's notices after every push, the user's or yours. Write the repo's log line in the vault with `log_append`: what landed, with those shas. When the task is done, close its note (`close`, with `merged_into` when the area note took it in) or append to it what landed.";
-const KEPT_VAULT_WORK: &str = "- **The vault**: kebbie keeps each task's note and the repo's log line after each push. Your part is the area notes and the user's decisions that reach beyond one task.";
-const KEPT_AFTER_PUSH: &str = "- `<who> pushed <task>: <n> commits to <branch> (<sha> <subject>; …)` comes among kebbie's notices after every push, the user's or yours; kebbie has written the repo's log line from those commits.";
-const OLD_NOTES: &str = "A vault note written before the vault's task template also shows as `to write`: leave it as it stands until it is picked up or the user asks you to write it out.";
-const KEPT_TASKS: &str = "Every task kebbie starts has its own note in the vault, which the task writes from your prompt and kebbie closes at done.";
-
-fn local_role() -> String {
-    format!(
-        "The Backlog page reads `{dir}` as it changes: one markdown file per item, its header naming the title, priority, repo and status. \
-         You keep this folder: file new work as under Taking in ideas, change a priority or rewrite an item in its file, and delete an item's file once its task is pushed or the user drops it. \
-         An item's reference is `local:` and its file name without `.md`, which `kebbie backlog add` prints.\n\n\
-         `kebbie backlog` marks each item that is not ready: `to write`, a short item the user added (with `n` on the board, `kebbie backlog add`, or a file of their own), and `drafting`, one you are writing out or whose questions wait for the user. \
-         When you read the backlog (at your start, at a briefing, when finding work) and it lists an item to write, write it out by the skill `{skill}` in its own file and tell the user you did.",
-        dir = local_dir(), skill = crate::backlog_file::SKILL,
-    )
-}
-
-fn fetched_role(sources: &[Source], also: bool) -> String {
-    format!(
-        "The board's Backlog tab {}shows what you save with `kebbie backlog save`. When the user asks you to refresh it, or when it is more than a day old at a briefing: \
-         take {} and pipe them as one JSON array to `kebbie backlog save`. Each entry: `source` ({}), `title`, `priority` (`urgent`, `high`, `medium`, `low` or `none`), \
-         `area` (the folder name of the repo the work happens in; not the vault area when the two differ, since starting the task looks the repo up by this name), \
-         `ref` ({}), `summary` (one line) and `age` (e.g. `3 d`, `1 mo`).",
-        if also { "also " } else { "" },
-        joined(sources, role_wanted, " and "), joined(sources, |source| if source == Source::Vault { "`vault`" } else { "`linear`" }, " or "), joined(sources, reference, " or "),
-    )
-}
-
-struct Filed {
-    save: &'static str,
-    grown: &'static str,
-    reference: &'static str,
-}
-
-fn filed_in(source: Source) -> Filed {
+fn filing_fact(source: Option<Source>) -> String {
     match source {
-        Source::Vault => Filed {
-            save: "write it as a task note in the vault's Projects/ with the vault tools",
-            grown: "write a task note for it in the vault's Projects/ by the skill, status `active`",
-            reference: "<the note's path>",
-        },
-        _ => Filed {
-            save: "save it with `kebbie backlog add --priority <priority> --repo <repo> \"<Title>\" -`, the item's sections on stdin",
-            grown: "write an item for it by the skill and save it with `kebbie backlog add`",
-            reference: "<the ref kebbie backlog add printed>",
-        },
+        Some(Source::Vault) => "New backlog items are filed as task notes in the vault's Projects/ with the vault tools.".to_string(),
+        Some(_) => "New backlog items are saved with `kebbie backlog add`.".to_string(),
+        None => format!("No backlog takes new items: an idea is started or left; `\"local\"` or `\"vault\"` under `[board.backlog] sources` in {} turns one on.", config::path().display()),
     }
 }
 
-fn intake_role(sources: &[Source], vault: bool) -> String {
-    let skill = crate::backlog_file::SKILL;
-    let Some(source) = config::filing(sources) else {
-        return format!(
-            "When the user brings an idea rather than a task to start, draft a task prompt for it, show it, and start it with `kebbie start` on yes. \
-             No backlog takes new items, so there is nowhere to file it: say so, and that `\"local\"` or `\"vault\"` under `[board.backlog] sources` in {} turns one on.",
-            config::path().display(),
-        );
-    };
-    let Filed { save, grown, reference } = filed_in(source);
-    let start = if vault && source == Source::Vault {
-        "start it with the written item as its prompt, as under Starting a task: `kebbie start <name> \"<prompt>\" --repo <repo>`; kebbie makes the task's note from it".to_string()
-    } else {
-        format!("file it the same way, then start it with a prompt written as under Starting a task: `kebbie start <name> \"<prompt>\" --repo <repo> --backlog {reference}`")
-    };
-    let steps = format!(
-        "When the user brings an idea rather than a task to start, take it in:\n\n\
-         1. Write it out with the skill `{skill}`: it files one item per problem, with only questions of intent (scope, behaviour, a trade-off of theirs) under its Open questions; settle a question of method yourself and write your call into the item.\n\
-         2. When the user asked to start it: {start}. Otherwise: {save}.\n\
-         3. Tell the user in one line, by its title, that it is filed or started.\n\n\
-         A short item the user adds outside this chat (`n` on the board, `kebbie backlog add`, their phone) goes to kebbie's writer, whose draft reaches you as a message: add what you know from your conversation, keep only the open questions the user must answer, and save it where it is. One without a draft, or a file `kebbie backlog` marks `to write`, you write out by the skill at once. \
-         An item's questions stay under its Open questions, never in `kebbie ask`: the board lists the item under Needs you on its Backlog page, and kebbie brings you each answer: fold the answer into the item and take the question out.",
-    );
-    let steps = if source == Source::Vault { format!("{steps}\n\n{OLD_NOTES}") } else { steps };
-    if vault {
-        return format!("{steps}\n\n{KEPT_TASKS}");
-    }
-    format!(
-        "{steps}\n\n\
-         A task started without a backlog item stays a plain task. When it grows into a project (it spans sessions or carries decisions), {grown}, and link it: \
-         `kebbie -C <repo> link <task> {reference}`. A linked task counts as started from that item: kebbie tells you when it is done, so you log it and close or update the item, \
-         and a reset puts the item back in the backlog.",
-    )
+fn notes_fact(vault: bool) -> &'static str {
+    if vault { "kebbie keeps the task notes: a vault note per task, and the repo's log line after each push." } else { "You keep the task notes: a vault note per task, and the repo's log line after each push." }
 }
 
-// Filled into roles/lead.md: {finding}, {backlog}, {intake}, {vault_work} and {after_push}; vault is whether kebbie keeps the tasks' notes itself.
 pub fn role_texts(sources: &[Source], vault: bool) -> Role {
-    let intake = intake_role(sources, vault);
-    let (vault_work, after_push) = if vault { (KEPT_VAULT_WORK, KEPT_AFTER_PUSH) } else { (VAULT_WORK, AFTER_PUSH) };
-    let (vault_work, after_push) = (vault_work.to_string(), after_push.to_string());
+    let notes = notes_fact(vault).to_string();
     if sources.is_empty() {
-        let backlog = format!("No backlog source is configured (`[board.backlog] sources` in {}), so the Backlog tab stays empty and there is nothing to refresh.", config::path().display());
-        return Role { finding: "with no backlog the user names the work; until they do, say in one line that no backlog source is configured".to_string(), backlog, intake, vault_work, after_push };
+        let none = format!("No backlog source is configured (`[board.backlog] sources` in {}), so the Backlog tab stays empty.", config::path().display());
+        return Role { finding: "with no backlog the user names the work; until they do, say in one line that no backlog source is configured".to_string(), facts: vec![none, filing_fact(None), notes] };
     }
-    let local = sources.contains(&Source::Local);
-    let fetched = fetched(sources);
-    let mut parts = Vec::new();
-    if local {
-        parts.push(local_role());
+    let mut backlog = format!("The backlog is {}.", joined(sources, role_wanted, " and "));
+    if sources.contains(&Source::Local) {
+        backlog.push_str(&format!(" The local folder is `{}`.", local_dir()));
     }
-    if !fetched.is_empty() {
-        parts.push(fetched_role(&fetched, local));
+    if !fetched(sources).is_empty() {
+        backlog.push_str(" The Backlog tab shows what you save with `kebbie backlog save`.");
     }
-    Role { finding: format!("{}; name the one you recommend and why, in a line. The user starts it from the board or on their word to you", joined(sources, role_finding, " and ")), backlog: parts.join("\n\n"), intake, vault_work, after_push }
+    Role { finding: format!("{}; name the one you recommend and why, in a line. The user starts it from the board or by asking you", joined(sources, role_finding, " and ")), facts: vec![backlog, filing_fact(config::filing(sources)), notes] }
 }
 
 // One item's line in kebbie backlog: its state, the questions that wait on the user whatever the state, and its file.
@@ -827,13 +747,6 @@ mod tests {
     }
 
     #[test]
-    fn the_lead_leaves_old_vault_notes_as_they_stand_unless_the_user_asks() {
-        let intake = role_texts(&[Source::Vault], true).intake;
-        assert!(intake.contains("A vault note written before the vault's task template also shows as `to write`: leave it as it stands"), "{intake}");
-        assert!(!role_texts(&[Source::Local], false).intake.contains("leave it as it stands"), "the local backlog has no old notes");
-    }
-
-    #[test]
     fn the_board_texts_tell_a_local_backlog_from_a_fetched_one() {
         assert_eq!(from(&[Source::Local, Source::Linear]), "Linear");
         assert!(refresh_label(&[Source::Local]).contains("nothing for the lead to refresh"));
@@ -864,45 +777,32 @@ mod tests {
     }
 
     #[test]
-    fn labels_and_the_role_follow_the_sources() {
+    fn labels_and_the_role_facts_follow_the_sources() {
         assert_eq!(from(&[Source::Vault]), "the vault");
-        let Role { finding, backlog, intake, .. } = role_texts(&[Source::Vault], false);
+        let Role { finding, facts } = role_texts(&[Source::Vault], false);
         assert!(finding.starts_with("the vault backlog by priority; name the one you recommend"), "{finding}");
-        assert!(!backlog.contains("Linear") && backlog.contains("`source` (`vault`)") && !backlog.contains("backlog.md"));
-        assert!(intake.contains("task note in the vault's Projects/") && intake.contains("--backlog <the note's path>") && !intake.contains("Linear") && !intake.contains("local:"), "{intake}");
-        let Role { finding, backlog, intake, .. } = role_texts(&[], false);
-        assert!(!finding.contains("Linear") && !backlog.contains("Linear") && backlog.contains("No backlog source") && intake.contains("nowhere to file it"));
-        assert!(role_texts(&[Source::Linear, Source::Vault], false).backlog.contains("Linear issues (assigned to them, not done; Linear's MCP) and the vault backlog"));
-        let linear_first = role_texts(&[Source::Linear, Source::Vault], false).intake;
-        assert!(linear_first.contains("task note in the vault's Projects/") && !linear_first.contains("Linear issue"), "Linear is only read; new items go to the vault: {linear_first}");
-        assert!(role_texts(&[Source::Linear], false).intake.contains("nowhere to file it"));
+        assert_eq!(facts[..2], ["The backlog is the vault backlog. The Backlog tab shows what you save with `kebbie backlog save`.", "New backlog items are filed as task notes in the vault's Projects/ with the vault tools."]);
+        let Role { finding, facts } = role_texts(&[], false);
+        assert!(!finding.contains("Linear") && facts[0].starts_with("No backlog source is configured") && facts[1].starts_with("No backlog takes new items"), "{facts:?}");
+        let linear_first = role_texts(&[Source::Linear, Source::Vault], false).facts;
+        assert!(linear_first[0].contains("Linear issues and the vault backlog") && linear_first[1].contains("task notes in the vault"), "Linear is only read; new items go to the vault: {linear_first:?}");
+        assert!(role_texts(&[Source::Linear], false).facts[1].starts_with("No backlog takes new items"));
+        let local = role_texts(&[Source::Local], false);
+        assert!(local.finding.starts_with("the local backlog") && local.facts[0].contains("The local folder is `") && !local.facts[0].contains("kebbie backlog save") && local.facts[1].contains("`kebbie backlog add`"), "{:?}", local.facts);
     }
 
     #[test]
     fn with_the_vault_on_kebbie_keeps_the_notes_and_the_log_so_the_lead_does_not() {
-        let on = role_texts(&[Source::Vault], true);
-        assert!(!on.after_push.contains("log_append") && on.after_push.contains("kebbie has written the repo's log line") && !on.after_push.contains("area note"), "kebbie logs each push; no area-note chore rides on it: {}", on.after_push);
-        assert!(on.vault_work.contains("kebbie keeps each task's note") && !on.vault_work.contains("repo log, the user's"), "{}", on.vault_work);
-        assert!(!on.intake.contains("plain task") && on.intake.contains("Every task kebbie starts has its own note in the vault") && !on.intake.contains("status `active`") && on.intake.contains("kebbie makes the task's note from it"), "{}", on.intake);
-        let off = role_texts(&[Source::Vault], false);
-        assert!(off.after_push.contains("log_append") && off.intake.contains("plain task"), "without the vault plugin the lead logs as before");
+        assert!(role_texts(&[Source::Vault], true).facts[2].starts_with("kebbie keeps the task notes") && role_texts(&[Source::Vault], false).facts[2].starts_with("You keep the task notes"));
         assert!(task_prompt(&entry("vault"), &[Source::Vault], true).contains("kebbie has made it this task's note") && !task_prompt(&entry("vault"), &[Source::Vault], true).contains("set its status"));
     }
 
     #[test]
-    fn with_the_local_source_the_lead_keeps_the_file_itself() {
-        let Role { finding, backlog, intake, .. } = role_texts(&[Source::Local], false);
-        assert!(finding.starts_with("the local backlog"));
-        for needed in ["one markdown file per item", "delete an item's file once its task is pushed", "`local:` and its file name", "`to write`", "`drafting`", "write it out by the skill `kebbie:write-backlog-item` in its own file and tell the user you did"] {
-            assert!(backlog.contains(needed), "{needed}: {backlog}");
+    fn the_lead_skill_branches_on_each_backlog_fact() {
+        let page = include_str!("../skills/lead/BACKLOG.md");
+        for needed in ["**Local folder**", "one markdown file per item", "delete an item's file once its task is pushed", "`local:` and its file name", "`to write`", "`drafting`", "**Vault, Linear (fetched)**", "`kebbie backlog save`", "`source` (`vault` or `linear`)", "A vault note written before the vault's task template also shows as `to write`: leave it as it stands", "Write it out with the skill `kebbie:write-backlog-item`", "A short item the user adds outside this chat", "never in `kebbie ask`: the board lists the item under Needs you on its Backlog page", "fold it into the item", "kebbie backlog add --priority <priority> --repo <repo> \"<Title>\" -", "kebbie -C <repo> link <task> <ref>", "When your role says kebbie keeps the task notes"] {
+            assert!(page.contains(needed), "{needed}");
         }
-        assert!(!backlog.contains("kebbie backlog save") && !backlog.contains("vault") && !backlog.contains("Linear"), "{backlog}");
-        assert!(intake.contains("kebbie backlog add --priority <priority> --repo <repo> \"<Title>\" -") && intake.contains("--backlog <the ref kebbie backlog add printed>") && intake.contains("kebbie -C <repo> link <task> <the ref kebbie backlog add printed>") && !intake.contains("vault"), "{intake}");
-        for needed in ["Write it out with the skill `kebbie:write-backlog-item`", "A short item the user adds outside this chat", "never in `kebbie ask`: the board lists the item under Needs you on its Backlog page", "fold the answer into the item"] {
-            assert!(intake.contains(needed), "{needed}: {intake}");
-        }
-        let local_and_linear = role_texts(&[Source::Local, Source::Linear], false).backlog;
-        assert!(local_and_linear.contains("one markdown file per item") && local_and_linear.contains("The board's Backlog tab also shows what you save") && local_and_linear.contains("`source` (`linear`)"), "{local_and_linear}");
     }
 
     #[test]

@@ -9,7 +9,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - What you ask the lead in its chat, or from your phone, is your word: for the rest of that turn it may push the task you named, in a repo without push permission too, send, link or report a kebbie issue and save a memory rule, while a task's message with the same text opens nothing.
 - The open task lists the programs it started that still run, with their ports, on Linux.
 - The lead no longer reviews a ready task's diff and tests again before you push; it still checks tasks that depend on each other across their branches.
-- The lead's role is about half as long: it keeps the rules that guard against what can still go wrong and leaves kebbie's mechanics to its docs, which the lead reaches through kebbie:using-kebbie.
+- The lead does what you ask in the same turn, rather than filing it or asking on the board first.
 - A task's role is about a third shorter: it says what to reach and where the limits are, and leaves the how to the skills that carry it.
 - A task sets up its worktree only when it builds or runs code, so a research task starts on its question at once.
 - A task starts its own dev server with kebbie server, as w does; a sandboxed task asks you first on its row.

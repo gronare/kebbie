@@ -20,6 +20,10 @@ fn lead_role() -> String {
     crate::lead::role_text_with(&file("roles/lead.md"), "kebbie", &[Source::Vault], true, crate::lead::FaultRoles { propose: true, ..Default::default() }, "English")
 }
 
+fn lead_page(page: &str) -> String {
+    file(&format!("skills/lead/{page}"))
+}
+
 fn playbook(page: &str) -> String {
     file(&format!("skills/playbook/{page}"))
 }
@@ -95,7 +99,7 @@ fn a_finding_seen_in_another_task_is_added_to_its_item_and_the_lead_raises_it_on
     let role = task_role();
     says(section(&role, "## What you notice outside your task"), &["search the backlog for it first", "add this task to its Source"], "the same failing suite was filed four ways");
     says(&file("skills/write-backlog-item/SKILL.md"), &["Search first", "One item per problem"], "the backlog skill searches before it files");
-    says(&lead_role(), &["seen in a second task", "its own problem", "once", "found twice"], "the lead heard about it once and two tasks skipped it");
+    says(&lead_page("TASKS.md"), &["seen in a second task", "its own problem", "once", "found twice"], "the lead heard about it once and two tasks skipped it");
     says(section(&role, "## What you notice outside your task"), &["Found by tasks", "/bin/kebbie found", "(found:<id>)", "counts as found again"], "a repeat counts on its item instead of filing a second one");
     says(&playbook("CARD.md"), &["(found:<id>)", "kebbie found"], "the card's Also noticed lines link to their item");
     says(&investigator(), &["seen before", "root cause"], "a recurring obstacle gets a task for its cause");
@@ -103,11 +107,11 @@ fn a_finding_seen_in_another_task_is_added_to_its_item_and_the_lead_raises_it_on
 
 #[test]
 fn an_obstacle_goes_to_the_investigator_and_the_lead_never_picks_a_way_from_memory() {
-    let lead = lead_role();
-    let obstacles = section(&lead, "## Obstacles and findings");
-    says(obstacles, &["kebbie obstacle", "obstacle · investigating", "its own investigator", "investigate.profile", "not a question of method", "from memory", "kebbie obstacles decide", "kebbie recipe"], "an obstacle reached the lead as a question");
+    let tasks = lead_page("TASKS.md");
+    let obstacles = section(&tasks, "## Obstacles");
+    says(obstacles, &["kebbie obstacle", "obstacle · investigating", "its investigator", "investigate.profile", "not a question of method", "from memory", "kebbie obstacles decide", "kebbie recipe"], "an obstacle reached the lead as a question");
     says(&playbook("OBSTACLE.md"), &["`workaround`", "`subtask`", "`task`", "`ask`", "kebbie files the real fix", "ahead of the subtask the task's commits go to now", "queues the task", "asks the user on the board", "kebbie:investigate", "subagent", "effort", "kebbie obstacles decide"], "kebbie carries out each decision, and the lead the ones that reach it");
-    says(section(&lead, "## Questions from tasks"), &["An obstacle is not a question of method"], "the method rule names its exception");
+    says(obstacles, &["An obstacle is not a question of method"], "the method rule names its exception");
 }
 
 #[test]
@@ -120,8 +124,7 @@ fn the_investigator_decides_in_line_with_the_goal_and_the_codes_quality_with_its
 
 #[test]
 fn a_review_finding_about_scope_or_intent_is_resolved_through_the_investigator_and_only_the_uncertain_reaches_the_user() {
-    let lead = lead_role();
-    says(section(&lead, "## Obstacles and findings"), &["scope or intent", "`confirm:`, `scope:` and `gap:` lines", "to its investigator itself", "only the investigator's `ask` reaches the user", "Bugs, broken rules"], "a confirm finding whose answer was in the task's note went to the user");
+    says(section(&lead_page("TASKS.md"), "## Review and findings"), &["scope or intent", "`confirm:`, `scope:` and `gap:` lines", "to its investigator itself", "only the investigator's `ask` reaches the user", "Bugs, broken rules"], "a confirm finding whose answer was in the task's note went to the user");
     let review = file("skills/review/SKILL.md");
     says(&review, &["resolved", "investigat", "`scope:`", "`gap:`", "Also noticed line", "A bug or a broken rule never takes a mark"], "the reviewer marks what the task cannot settle, and checks the card's Also noticed lines");
     for finding in ["confirm: src/links.rs:12 — drops the link", "scope: src/view.rs:88 — renames the export", "**gap:** src/push.rs:40 — only a real iPhone shows it"] {
@@ -162,7 +165,7 @@ fn a_mock_of_six_screens_says_on_each_what_to_judge_and_its_question_names_them_
 
 #[test]
 fn away_mode_investigates_obstacles_as_ever_and_only_a_question_waits() {
-    says(section(&lead_role(), "## Away mode"), &["obstacle", "investigat", "`ask`", "kept"], "the user away");
+    says(section(&lead_page("KEBBIE.md"), "## Away mode"), &["obstacle", "investigat", "`ask`", "kept"], "the user away");
 }
 
 #[test]
@@ -266,7 +269,7 @@ fn the_rules_check_and_the_reviewer_judge_the_branchs_shape_and_never_split_a_co
     says(&file("skills/review/SKILL.md"), &["fold both into a1b2c3d; rule 2 (One whole change per commit)", "and the branch's shape again, in step 5"], situation);
     let rules = crate::rules_check::brief("billing@app", Path::new("/w"), "origin/main", "abc", "", "kebbie:work-rules", Path::new("/kebbie/skills/work-rules/SKILL.md"), None, None);
     says(&rules, &["check every commit against each of its rules, then the branch as a whole for its shape", "each commit to fold and the commit they fold into", "ask for a split only where one commit carries two unrelated changes"], situation);
-    says(&lead_role(), &["until every commit, and the branch's shape, has a verdict"], situation);
+    says(&lead_page("TASKS.md"), &["until every commit, and the branch's shape, has a verdict"], situation);
 }
 
 #[test]
@@ -276,13 +279,13 @@ fn the_lead_files_one_item_per_finding_and_asks_the_user_only_questions_of_inten
     says(section(&skill, "## Steps"), &["a question of intent becomes an open question", "a question of method you settle"], "research turned every unknown into a question for the user");
     says(section(&skill, "## As kebbie's writer, and the lead's review"), &["settles each question of method itself", "splits a draft that holds several problems"], "the lead's review of a draft keeps method questions");
     let lead = lead_role();
-    let own = lead.split("- **What your own work turns up**").nth(1).and_then(|rest| rest.split("\n- **").next()).unwrap_or_default();
-    says(own, &["one item per finding", "never several findings on one card", "only questions of intent", "a question of method in it is yours", "write your call with its reason into the item"], "the lead's own findings reached the user as method questions on one card");
-    assert!(!own.contains("what needs their decision"), "the lead's own findings put whatever needs a decision under Open questions: {own}");
-    let noticed = lead.split("- **Also noticed**").nth(1).and_then(|rest| rest.split("\n- **").next()).unwrap_or_default();
-    says(noticed, &["one item per line", "only its questions of intent"], "a not-filed line was filed with method questions");
-    says(&lead, &["files one item per problem", "only questions of intent", "settle a question of method yourself"], "taking in an idea put what the lead could not settle under Open questions");
-    assert!(!lead.contains("what you could not settle under its Open questions"), "the intake still sends everything unsettled to the user");
+    let own = lead.split("- **A finding of your own**").nth(1).and_then(|rest| rest.split("\n- **").next()).unwrap_or_default();
+    says(own, &["by the skill `kebbie:write-backlog-item`", "one item per finding"], "the lead's own findings reached the user as method questions on one card");
+    let noticed = section(&lead_page("TASKS.md"), "## Also noticed").to_string();
+    says(&noticed, &["one item per line", "only its questions of intent"], "a not-filed line was filed with method questions");
+    let intake = lead_page("BACKLOG.md");
+    says(&intake, &["files one item per problem", "only questions of intent", "settle a question of method yourself"], "taking in an idea put what the lead could not settle under Open questions");
+    assert!(!intake.contains("what you could not settle under its Open questions"), "the intake still sends everything unsettled to the user");
 }
 
 #[test]
@@ -307,10 +310,10 @@ fn the_lead_registers_each_promise_it_makes_with_kebbie_promise() {
 
 #[test]
 fn the_lead_queues_work_behind_another_task_with_start_after_and_a_reason() {
-    says(&lead_role(), &["**Work that must wait for another task**", "--after <task[@repo]> --why \"<what it builds on>\"", "never hold the order yourself"], "the lead held a start in its head until the task it built on landed");
+    says(&lead_page("TASKS.md"), &["## Work that must wait for another task", "--after <task[@repo]> --why \"<what it builds on>\"", "kebbie holds the order and never you"], "the lead held a start in its head until the task it built on landed");
 }
 
 #[test]
 fn the_lead_takes_a_red_ci_a_task_inherited_and_waits_out_as_a_notice() {
-    says(&lead_role(), &["a red CI a task inherited and waits out while the task that made it fixes it", "a red on main that no open task made"], "the lead was asked to act on every task that inherited red CI from the push that made it");
+    says(&lead_page("PUSH.md"), &["red CI a task inherited and waits out while the task that made it fixes it", "a red on main that no open task made"], "the lead was asked to act on every task that inherited red CI from the push that made it");
 }

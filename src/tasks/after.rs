@@ -2061,14 +2061,15 @@ mod tests {
     }
 
     #[test]
-    fn the_lead_role_says_start_after_rather_than_holding_the_order_itself() {
-        let role = include_str!("../../roles/lead.md");
-        let starting = &role[role.find("- **Starting a task**").unwrap()..];
-        let starting = &starting[..starting.find("- **Holding tasks to the rules**").unwrap()];
-        assert!(starting.contains("--after <task[@repo]>") && starting.contains("never hold the order yourself"));
+    fn the_lead_skill_says_start_after_rather_than_holding_the_order_itself() {
+        let page = include_str!("../../skills/lead/TASKS.md");
+        let starting = &page[page.find("## Work that must wait for another task").unwrap()..];
+        let starting = &starting[..starting.find("\n## ").unwrap()];
+        assert!(starting.contains("--after <task[@repo]>") && starting.contains("kebbie holds the order and never you"));
         assert!(starting.contains("on your own initiative") && starting.contains("say so in one line"));
-        assert!(starting.contains("kebbie after <task> --now") && starting.contains("on their word"), "a blocked wait is the user's");
+        assert!(starting.contains("kebbie after <task> --now"), "a blocked wait has its command");
     }
+
 
     #[test]
     fn a_queued_task_keeps_its_profile_and_starts_with_it() {

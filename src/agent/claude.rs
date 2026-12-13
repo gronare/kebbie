@@ -1054,7 +1054,8 @@ mod tests {
             .iter().flat_map(|(file, text)| text.match_indices("{kebbie} ").map(|(at, prefix)| (file.to_string(), told_command(&text[at + prefix.len()..])))).collect();
         let skills = skill_texts(&Path::new(env!("CARGO_MANIFEST_DIR")).join("skills"));
         assert!(skills.iter().any(|(file, _)| file.ends_with("write-backlog-item/SKILL.md")), "the skills are read: {:?}", skills.iter().map(|(file, _)| file).collect::<Vec<_>>());
-        told.extend(skills.iter().flat_map(|(file, text)| text.match_indices("`kebbie ").map(|(at, prefix)| (file.clone(), told_command(&text[at + prefix.len()..])))));
+        // The lead's own pages name the lead's commands, as its role does, which no task runs.
+        told.extend(skills.iter().filter(|(file, _)| !file.contains("/skills/lead/")).flat_map(|(file, text)| text.match_indices("`kebbie ").map(|(at, prefix)| (file.clone(), told_command(&text[at + prefix.len()..])))));
         let excluded = crate::sandbox::excluded("{kebbie}", &Policy::default());
         let leaves = |command: &str| excluded.iter().any(|pattern| excluded_matches(pattern, &format!("{{kebbie}} {command}")));
         let user_only = |command: &str| crate::permit::USER_ONLY.iter().any(|guarded| command == *guarded || command.starts_with(&format!("{guarded} ")));
