@@ -213,6 +213,8 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
                                   arrives as from a Claude session in <dir> (or a Codex session, or a shell)
   kebbie tell --force <to> <text> yours or the lead's: deliver now, clearing a draft from its input box (logged word
                                   for word; Ctrl+Y in its pane brings it back), with what is held for it first
+  kebbie tell --steer <to> <text> yours or the lead's: stop its turn with Esc, then deliver as tell --force does;
+                                  refused while it shows a prompt of its own
   kebbie release <to>             yours or the lead's: deliver what is held for a session now, as tell --force does
   kebbie report --state <state> --next <step> [--after <task[@repo]>] [--after-push <check>] [--verify-after-push <check>] [--red-cause <cause>] <summary>
                                   run by a task's Claude at the end of a turn: where it stands (needs-you, ready,
@@ -826,13 +828,17 @@ fn run(arguments: &Arguments) -> Result<String> {
         Some("focus") => lead::focus_toggle().map(|_| String::new()),
         Some("peers") => peers::peers(&cwd),
         Some("tell") => {
-            // Taken as given, since a message can start with "-"; only --force right after tell is a flag.
+            // Taken as given, since a message can start with "-"; only --force or --steer right after tell is a flag.
             let after: Vec<String> = std::env::args().skip_while(|argument| argument != "tell").skip(1).collect();
-            let forced = after.first().is_some_and(|argument| argument == "--force");
-            let after = &after[usize::from(forced)..];
+            let flag = after.first().map(String::as_str).filter(|argument| matches!(*argument, "--force" | "--steer"));
+            let after = &after[usize::from(flag.is_some())..];
             let to = after.first().ok_or("kebbie tell needs a recipient: a task, task@repo or lead")?;
             let text = messages::tell_text(&after[1..], &mut std::io::stdin())?;
-            if forced { messages::tell_forced(to, Some(&text)) } else { messages::tell(&cwd, to, &text) }
+            match flag {
+                Some("--force") => messages::tell_forced(to, Some(&text)),
+                Some(_) => messages::tell_steered(to, &text),
+                None => messages::tell(&cwd, to, &text),
+            }
         }
         Some("release") => messages::tell_forced(name.ok_or("kebbie release needs the task whose held messages go through")?, None),
         Some("server") => arguments.only("server", &["--stop"]).and_then(|_| dev_server::command(&cwd, arguments.flag("--stop"))),

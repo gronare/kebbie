@@ -6,6 +6,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### What's new
 
+- The lead can stop a working task's turn and get your correction in at once, with kebbie tell --steer, rather than waiting for the turn to end.
 - What you ask the lead in its chat, or from your phone, is your word: for the rest of that turn it may push the task you named, in a repo without push permission too, send, link or report a kebbie issue and save a memory rule, while a task's message with the same text opens nothing.
 - The open task lists the programs it started that still run, with their ports, on Linux.
 - The lead no longer reviews a ready task's diff and tests again before you push; it still checks tasks that depend on each other across their branches.

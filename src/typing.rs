@@ -570,6 +570,25 @@ pub fn clear_draft(read: &mut dyn FnMut() -> Draft, press: &mut dyn FnMut() -> R
     Err(Refused::Failed(format!("its input box still held text after kebbie cleared it line by line; it began: {}", cleared.lines().next().unwrap_or_default())))
 }
 
+const STOP_POLL: Duration = Duration::from_millis(250);
+const STOP_PRESS_AGAIN: u32 = 12;
+const STOP_POLLS: u32 = 32;
+
+// Esc stops a Claude or Codex turn; it is pressed again only after three seconds, since two quick presses on an idle Claude open its rewind menu. The whole wait stays under the 10 seconds another sender waits for the message lock the steer holds.
+pub fn interrupt(working: &mut dyn FnMut() -> bool, press: &mut dyn FnMut() -> Result<()>, sleep: &mut dyn FnMut(Duration)) -> Result<()> {
+    press()?;
+    for poll in 1..=STOP_POLLS {
+        sleep(STOP_POLL);
+        if !working() {
+            return Ok(());
+        }
+        if poll == STOP_PRESS_AGAIN {
+            press()?;
+        }
+    }
+    Err(format!("its turn was still running {} seconds after Esc", (STOP_POLL * STOP_POLLS).as_secs()))
+}
+
 // Types even over the user's draft, which it clears first and returns, so the caller can log it; used only when the user or the lead forces a delivery.
 pub fn prompt_forced(target: &str, text: &str, label: &str) -> std::result::Result<Option<String>, Refused> {
     let Place { pane, agent, .. } = place(target);
@@ -824,6 +843,27 @@ mod tests {
         let source = include_str!("typing.rs");
         let forced = &source[source.find("pub fn prompt_forced").unwrap()..];
         assert!(forced.contains("&[\"ctrl+u\"]") && !forced[..forced.find("\n}\n").unwrap()].contains("ctrl+c"), "Ctrl+C would interrupt Claude's turn");
+    }
+
+    #[test]
+    fn steering_presses_esc_waits_for_the_turn_to_stop_and_presses_again_only_after_five_seconds() {
+        let polls = std::cell::Cell::new(0);
+        let presses = std::cell::Cell::new(0);
+        let waited = std::cell::Cell::new(Duration::ZERO);
+        let polls = &polls;
+        let stops_after = |n: u32| move || { polls.set(polls.get() + 1); polls.get() < n };
+        assert!(STOP_POLL * STOP_POLLS < Duration::from_secs(10), "a plain tell waits 10 seconds for the lock the steer holds");
+        assert!(interrupt(&mut stops_after(3), &mut || { presses.set(presses.get() + 1); Ok(()) }, &mut |wait| waited.set(waited.get() + wait)).is_ok());
+        assert_eq!((presses.get(), polls.get()), (1, 3), "one Esc is enough when the turn stops");
+        assert!(waited.get() < Duration::from_secs(1));
+        polls.set(0);
+        presses.set(0);
+        assert!(interrupt(&mut stops_after(30), &mut || { presses.set(presses.get() + 1); Ok(()) }, &mut |_| {}).is_ok());
+        assert_eq!(presses.get(), 2, "a second Esc after three seconds, never two in a row that would open Claude's rewind menu");
+        presses.set(0);
+        let stuck = interrupt(&mut || true, &mut || { presses.set(presses.get() + 1); Ok(()) }, &mut |_| {}).unwrap_err();
+        assert!(stuck.contains("still running 8 seconds after Esc") && presses.get() == 2, "{stuck}");
+        assert!(interrupt(&mut || panic!("a failed press reads nothing"), &mut || Err("no pane".to_string()), &mut |_| {}).is_err());
     }
 
     #[test]

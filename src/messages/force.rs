@@ -22,7 +22,7 @@ pub fn tell_forced(to: &str, text: Option<&str>) -> Result<String> {
     let dir = state_dir()?;
     let mut report = Vec::new();
     for session in recipients {
-        report.push(force_in(&dir, from, session, text.map(str::trim), &mut crate::typing::prompt_forced)?);
+        report.push(force_in(&dir, from, session, text.map(str::trim), &mut crate::typing::prompt_forced, Override::Force)?);
     }
     Ok(report.join("\n"))
 }
@@ -37,11 +37,27 @@ pub(super) fn forcer(caller: &crate::permit::Caller) -> Result<&'static str> {
 
 type TypeForced<'a> = &'a mut dyn FnMut(&str, &str, &str) -> std::result::Result<Option<String>, crate::typing::Refused>;
 
-pub(super) fn force_in(dir: &Path, from: &str, session: &Session, text: Option<&str>, type_forced: TypeForced) -> Result<String> {
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Override {
+    Force,
+    Steer,
+}
+
+impl Override {
+    fn nothing(self) -> &'static str {
+        match self {
+            Override::Force => "nothing was forced",
+            Override::Steer => "nothing was sent",
+        }
+    }
+}
+
+pub(super) fn force_in(dir: &Path, from: &str, session: &Session, text: Option<&str>, type_forced: TypeForced, how: Override) -> Result<String> {
     let address = &session.address;
-    let Some(pane) = session.pane.as_deref() else { return Err(format!("{address} has no Claude running; nothing was forced")) };
+    let nothing = how.nothing();
+    let Some(pane) = session.pane.as_deref() else { return Err(format!("{address} has no Claude running; {nothing}")) };
     if session.status.as_deref() == Some("blocked") {
-        return Err(format!("{address} shows a prompt of Claude's own (a question or a permission), where a key would pick an option; nothing was forced. Answer it in its Space first."));
+        return Err(format!("{address} shows a prompt of Claude's own (a question or a permission), where a key would pick an option; {nothing}. Answer it in its Space first."));
     }
     let messages = load_in(dir);
     let mut held: Vec<&Message> = messages.iter().filter(|message| message.held && &message.to == address).collect();
@@ -53,7 +69,7 @@ pub(super) fn force_in(dir: &Path, from: &str, session: &Session, text: Option<&
     }
     let cleared = match type_forced(pane, &parts.join("\n\n"), address) {
         Ok(cleared) => cleared,
-        Err(refused) => return Err(format!("{address} {}; nothing was forced", refused.reason())),
+        Err(refused) => return Err(format!("{address} {}; {nothing}", refused.reason())),
     };
     if let Some(draft) = &cleared {
         append_in(dir, &json!({ "id": new_id("forced"), "at": now(), "from": "kebbie", "to": address, "text": format!("Cleared {address}'s input box so {from}'s forced delivery could go in; the draft was:\n{draft}"), "state": "logged", "kind": FORCED_KIND, "forced": true }), ROTATE_BYTES)?;
@@ -62,7 +78,7 @@ pub(super) fn force_in(dir: &Path, from: &str, session: &Session, text: Option<&
         append_in(dir, &json!({ "id": message.id, "at": now(), "state": "delivered", "forced": true }), ROTATE_BYTES)?;
     }
     if let Some(text) = text {
-        append_in(dir, &json!({ "id": new_id("forced"), "at": now(), "from": from, "to": address, "text": text, "state": "delivered", "forced": true }), ROTATE_BYTES)?;
+        append_in(dir, &json!({ "id": new_id("forced"), "at": now(), "from": from, "to": address, "text": text, "state": "delivered", "forced": true, "steered": how == Override::Steer }), ROTATE_BYTES)?;
     }
     let count = if held.len() == 1 { "1 message".to_string() } else { format!("{} messages", held.len()) };
     let what = match (held.len(), text.is_some()) {
@@ -71,5 +87,9 @@ pub(super) fn force_in(dir: &Path, from: &str, session: &Session, text: Option<&
         (_, true) => format!("{count} held, then yours"),
     };
     let clearing = cleared.map(|draft| format!(" It cleared this draft from the input box (Ctrl+Y in its pane brings it back):\n{}", indented(&draft))).unwrap_or_default();
-    Ok(format!("Forced to {address}: {what}.{clearing}"))
+    let done = match how {
+        Override::Force => "Forced to",
+        Override::Steer => "Steered",
+    };
+    Ok(format!("{done} {address}: {what}.{clearing}"))
 }

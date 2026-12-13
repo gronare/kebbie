@@ -46,7 +46,7 @@ What you write in the lead's chat is your word, and kebbie's gates take it as if
 - At `kebbie issue send`, `issue link` and `issue report` the lead acts as you, and your word is also the yes that `issue report` asks for, since the lead has no terminal to answer in.
 - A new or changed rule in the lead's memory goes in, which its memory hook refuses otherwise.
 
-`kebbie approve`, `kebbie release` and `kebbie tell --force` already let the lead through, so the word changes nothing there. A refusal from Claude Code's own permission check, such as auto mode refusing a command, is outside kebbie: no word state reaches it.
+`kebbie approve`, `kebbie release`, `kebbie tell --force` and `kebbie tell --steer` already let the lead through, so the word changes nothing there. A refusal from Claude Code's own permission check, such as auto mode refusing a command, is outside kebbie: no word state reaches it.
 
 **Where it comes from.** Your prompt in the lead's chat, and a message from your paired device, which kebbie types into the chat as `(from <device>) …` and finds in its own log of device messages. Any later way in, such as an MCP, writes through the same `word::grant`, naming its own source.
 

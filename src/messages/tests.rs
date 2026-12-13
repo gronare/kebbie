@@ -47,7 +47,7 @@ fn a_forced_delivery_clears_the_draft_and_types_what_is_held_then_the_new_messag
     write_log(&dir, &[told("m1", 1, "lead", "billing@web", "held"), told("m2", 2, "kebbie", "billing@web", "held"), told("m3", 3, "lead", "shop@web", "held")]);
     let typed = std::cell::RefCell::new(Vec::new());
     let mut type_forced = |pane: &str, text: &str, _: &str| { typed.borrow_mut().push((pane.to_string(), text.to_string())); Ok(Some("my own half-written\nthought".to_string())) };
-    let said = force_in(&dir, USER_LABEL, &session(Some("w1:p1"), Some("idle")), Some("go on"), &mut type_forced).unwrap();
+    let said = force_in(&dir, USER_LABEL, &session(Some("w1:p1"), Some("idle")), Some("go on"), &mut type_forced, Override::Force).unwrap();
     assert_eq!(typed.borrow().as_slice(), [("w1:p1".to_string(), "[from lead] text of m1\n\n[from kebbie] text of m2\n\n[from you] go on".to_string())]);
     assert!(said.contains("Forced to billing@web: 2 messages held, then yours.") && said.contains("Ctrl+Y") && said.contains("my own half-written\n  thought"), "{said}");
     let messages = load_in(&dir);
@@ -56,14 +56,45 @@ fn a_forced_delivery_clears_the_draft_and_types_what_is_held_then_the_new_messag
     assert!(cleared.text.contains("the draft was:\nmy own half-written\nthought") && held_note(cleared).as_deref() == Some("forced"));
     let new = messages.last().unwrap();
     assert!((new.from.as_str(), new.text.as_str(), new.held, new.forced) == (USER_LABEL, "go on", false, true));
-    assert_eq!(force_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("idle")), None, &mut type_forced).unwrap(), "billing@web has nothing held; nothing to release.");
-    assert!(force_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("blocked")), Some("x"), &mut |_, _, _| panic!("nothing is typed into Claude's own prompt")).unwrap_err().contains("nothing was forced"));
-    assert!(force_in(&dir, LEAD_LABEL, &session(None, None), Some("x"), &mut |_, _, _| panic!()).unwrap_err().contains("no Claude running"));
-    let refused = force_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("idle")), Some("x"), &mut |_, _, _| Err(crate::typing::Refused::Unreadable)).unwrap_err();
+    assert_eq!(force_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("idle")), None, &mut type_forced, Override::Force).unwrap(), "billing@web has nothing held; nothing to release.");
+    assert!(force_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("blocked")), Some("x"), &mut |_, _, _| panic!("nothing is typed into Claude's own prompt"), Override::Force).unwrap_err().contains("nothing was forced"));
+    assert!(force_in(&dir, LEAD_LABEL, &session(None, None), Some("x"), &mut |_, _, _| panic!(), Override::Force).unwrap_err().contains("no Claude running"));
+    let refused = force_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("idle")), Some("x"), &mut |_, _, _| Err(crate::typing::Refused::Unreadable), Override::Force).unwrap_err();
     assert!(refused.contains("shows no input box kebbie can read; nothing was forced"), "{refused}");
     use crate::permit::Caller;
     assert_eq!((forcer(&Caller::User), forcer(&Caller::Lead)), (Ok(USER_LABEL), Ok(LEAD_LABEL)));
     assert!(forcer(&Caller::Task("shop@web".to_string())).is_err() && forcer(&Caller::Agent).is_err(), "a task never clears what the user typed");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn steering_stops_a_working_turn_first_then_delivers_what_is_held_and_the_message_and_refuses_claudes_own_prompt() {
+    let dir = state("steered");
+    write_log(&dir, &[told("m1", 1, "lead", "billing@web", "held")]);
+    let order = std::cell::RefCell::new(Vec::new());
+    let mut interrupt = |session: &Session| { order.borrow_mut().push(format!("esc {}", session.address)); Ok(()) };
+    let mut type_forced = |_: &str, text: &str, _: &str| { order.borrow_mut().push(text.to_string()); Ok(None) };
+    let said = steer_in(&dir, USER_LABEL, &session(Some("w1:p1"), Some("working")), "use the totals field", &mut interrupt, &mut type_forced).unwrap();
+    assert_eq!(order.borrow().as_slice(), ["esc billing@web", "[from lead] text of m1\n\n[from you] use the totals field"]);
+    assert_eq!(said, "Steered (its turn stopped) billing@web: 1 message held, then yours.");
+    let messages = load_in(&dir);
+    assert!(!messages[0].held && messages.last().unwrap().forced, "what was held goes with it");
+    order.borrow_mut().clear();
+    let idle = steer_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("idle")), "go on", &mut interrupt, &mut type_forced).unwrap();
+    assert_eq!((order.borrow().len(), idle.as_str()), (1, "Steered billing@web: your message."), "an idle session has no turn to stop");
+    let blocked = steer_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("blocked")), "x", &mut |_| panic!("Esc would answer Claude's own prompt"), &mut |_, _, _| panic!()).unwrap_err();
+    assert!(blocked.contains("where Esc would answer it; nothing was sent"), "{blocked}");
+    assert!(steer_in(&dir, LEAD_LABEL, &session(None, None), "x", &mut |_| panic!(), &mut |_, _, _| panic!()).unwrap_err().contains("no Claude running"));
+    let stuck = steer_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("working")), "keep this", &mut |_| Err("billing@web: its turn was still running 8 seconds after Esc".to_string()), &mut |_, _, _| panic!("nothing is typed into a running turn")).unwrap();
+    assert!(stuck.contains("still running 8 seconds after Esc. Your message is held"), "{stuck}");
+    let kept = load_in(&dir).into_iter().last().unwrap();
+    assert!((kept.text.as_str(), kept.held, kept.why.as_deref()) == ("keep this", true, Some(STILL_RUNNING)), "a turn that would not stop loses nothing");
+    let lock_held = std::cell::Cell::new(false);
+    steer_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("working")), "x", &mut |_| { lock_held.set(Lock::take_in(&dir, false).unwrap().is_none()); Ok(()) }, &mut |_, _, _| Ok(None)).unwrap();
+    assert!(lock_held.get(), "the message lock is held while Esc stops the turn, so no flush delivers into it meanwhile");
+    use crate::permit::Caller;
+    assert_eq!((steerer(&Caller::User), steerer(&Caller::Lead)), (Ok(USER_LABEL), Ok(LEAD_LABEL)));
+    assert!(steerer(&Caller::Task("shop@web".to_string())).unwrap_err().contains("Tell the lead"), "a task never stops another session's turn");
     fs::remove_dir_all(&dir).unwrap();
 }
 

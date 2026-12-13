@@ -785,6 +785,7 @@ It is refused when the id is taken or config.toml does not parse.
 | `kebbie defer <task>` | The lead keeps a task's question for you while you are away. |
 | `kebbie notify <text>` | Run `notify.command` with this text as a `summary` event. You or the lead only. |
 | `kebbie tell --force <to> <text>` | Yours or the lead's: deliver now, for a delivery that is stuck behind a draft. |
+| `kebbie tell --steer <to> <text>` | Yours or the lead's: stop the session's turn and deliver now, for a correction that should not wait for the turn to end. |
 | `kebbie release <to>` | Yours or the lead's: deliver what is held for a session now, as `tell --force` does, without a new message. |
 
 `kebbie lead`:
@@ -808,6 +809,8 @@ It is refused when the id is taken or config.toml does not parse.
 `kebbie decide` closes the question on the board and records it, for your summary when you are away.
 
 `kebbie tell --force` clears the draft from the receiver's input box, logged word for word (`ctrl+y` in its pane brings it back). Then it types what is held for that session and the new message, in order, as one prompt.
+
+`kebbie tell --steer` presses Esc in the receiver's pane while its turn runs and waits for the turn to stop, pressing Esc once more after 3 seconds; a turn still running after 8 seconds is left to run, and the message is held and goes to it as an ordinary message. Then it delivers as `tell --force` does. A session at rest gets the message at once. It is refused while the session shows a prompt of its own, such as a permission, where Esc would answer it, and for a task, which tells the lead instead.
 
 ### `kebbie promise`
 
