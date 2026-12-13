@@ -29,7 +29,7 @@ These pages hold what happens between the start and the push. Read the one your 
 
 ## Review by assessment
 
-A review is optional, and the user's to ask for: no recipe adds one or skips one. A `review suggested` from the assessor is information for the user; send a task to review on the user's word alone.
+A review is optional: no recipe adds one or skips one. A `review suggested` from the assessor is information for the user; send a task to review when the user asks for it.
 
 ## The note holds the history
 
@@ -85,7 +85,7 @@ The task's note is where the why lives: kebbie writes the recipe and the assesso
 ### `waiting-on-outside`
 
 - **When**: the next step waits on something kebbie does not see: a deploy going green, CI in another system, a release, a date, a person.
-- **Phases**: a new task starts at its time with `--at <time>`; a running one is parked until the condition should hold, on the user's word (`kebbie park <task> --until <when>`), with the condition in your summary. When it comes back, check the condition before it goes on.
+- **Phases**: a new task starts at its time with `--at <time>`; a running one is parked until the condition should hold when the user asks for it (`kebbie park <task> --until <when>`), with the condition in your summary. When it comes back, check the condition before it goes on.
 - **The user**: the park.
 
 ### `same-files`

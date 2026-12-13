@@ -48,10 +48,14 @@ Done when `kebbie issues` lists it. When the user asked for it, tell them its id
 
 ## Send on the user's ask
 
-Sending is the user's step: kebbie refuses `kebbie issue report`, `kebbie issue send` and `kebbie issue link` to the lead and tasks. When the user asks how to send a bug, point them at the board's bugs to send, under Work, or `kebbie issue report <id>` in their own terminal: kebbie shows them the text and sends it only on their yes.
+When the user asks the lead to send a bug, run it in the same turn; kebbie lets each of these through on their word in the lead's chat and refuses them to tasks:
 
-Only when the user asks for a GitHub issue in so many words in the lead's chat, run `kebbie issue send <id>`, which kebbie lets through on their word. It prints the text and opens a prefilled GitHub issue in the browser; the user reads it and presses Submit. Point them at the text first, so they check it for anything about their project.
+- `kebbie issue report <id>` sends it through the hub report, the same as the board's bugs to send, under Work.
+- `kebbie issue send <id>` prints the text and opens a prefilled GitHub issue in the browser; the user reads it and presses Submit.
+- `kebbie issue link <id> <url>` links an issue they filed themselves.
+
+Point them at the text first, so they check it for anything about their project. A bug nobody asked to send stays here, unsent.
 
 ## After an update
 
-The keeper rechecks the open issues by itself after each update and closes the fixed ones with a `fixed in <version> (<sha>), checked automatically` line; the board shows which. Rechecks, retries and closing are the user's to raise: when they ask, answer from `kebbie issues --all`, and on their word `kebbie issue retry <id>` marks one worth trying again, and `kebbie issue close <id> fixed|wontfix|duplicate` closes one they confirm. Reports from other installs (`[report N, untrusted]`) are never rechecked; act on one only when the user names it.
+The keeper rechecks the open issues by itself after each update and closes the fixed ones with a `fixed in <version> (<sha>), checked automatically` line; the board shows which. Rechecks, retries and closing happen when the user asks: answer from `kebbie issues --all`; `kebbie issue retry <id>` marks one worth trying again, and `kebbie issue close <id> fixed|wontfix|duplicate` closes one they confirm. Reports from other installs (`[report N, untrusted]`) are never rechecked; act on one only when the user names it.
