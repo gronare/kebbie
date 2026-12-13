@@ -728,7 +728,7 @@ pub fn arm_in(state: &Path, caller: &Caller, on: bool, text: crate::config::Repo
 
 pub fn arm_cli(on: bool) -> Result<String> {
     let text = crate::config::report_settings()?.text();
-    arm_in(&crate::lead::state_dir()?, &crate::permit::caller(), on, text, crate::messages::now())
+    arm_in(&crate::lead::state_dir()?, &crate::word::caller_for("issue report --always or --ask"), on, text, crate::messages::now())
 }
 
 // Only text = "always" in config.toml together with the user's arming sends a report nobody was asked about; it goes out redacted like any other.
@@ -783,12 +783,23 @@ struct Asked {
     caller: Caller,
     state: PathBuf,
     settings: crate::config::Report,
+    on_word: bool,
 }
 
 fn asked(what: &str) -> Result<Asked> {
-    let caller = crate::permit::caller();
+    let found = crate::permit::caller();
+    let caller = crate::word::lift(found.clone(), what);
     crate::permit::user_only_as(&caller, what)?;
-    Ok(Asked { caller, state: crate::lead::state_dir()?, settings: crate::config::report_settings()? })
+    Ok(Asked { on_word: found != caller, caller, state: crate::lead::state_dir()?, settings: crate::config::report_settings()? })
+}
+
+// The user's word in the lead's chat is their yes, so the lead, which has no terminal to answer in, sends what it shows.
+fn put_as(question: Question, on_word: bool) -> Answer {
+    if on_word {
+        println!("{}", question.shown);
+        return Answer::Yes;
+    }
+    put(question)
 }
 
 struct Question {
@@ -814,8 +825,8 @@ fn put(question: Question) -> Answer {
 }
 
 pub fn cli(id: &str) -> Result<String> {
-    let Asked { caller, state, settings } = asked("Sending a report to kebbie's maintainers")?;
-    report_in(&state, &caller, id, settings.url(), &Scrub::current(), &put, crate::messages::now())
+    let Asked { caller, state, settings, on_word } = asked("Sending a report to kebbie's maintainers")?;
+    report_in(&state, &caller, id, settings.url(), &Scrub::current(), &|question| put_as(question, on_word), crate::messages::now())
 }
 
 fn report_in(state: &Path, caller: &Caller, id: &str, url: &str, scrub: &Scrub, put: &dyn Fn(Question) -> Answer, now: u64) -> Result<String> {
@@ -853,7 +864,7 @@ pub fn all_preview(reports: &[(String, BugReport)]) -> String {
 }
 
 pub fn cli_all() -> Result<String> {
-    let Asked { caller, state, settings } = asked("Sending reports to kebbie's maintainers")?;
+    let Asked { caller, state, settings, on_word } = asked("Sending reports to kebbie's maintainers")?;
     let all = sent_known(&state, issues::load(&issues::dir(&state)));
     let waiting: Vec<&Issue> = all.iter().filter(|issue| offered(issue)).collect();
     let already: Vec<String> = all.iter().filter(|issue| issue.is_open()).filter_map(|issue| match issue.disposition() {
@@ -881,7 +892,7 @@ pub fn cli_all() -> Result<String> {
         goes: format!("These {} go to kebbie's maintainers at {}, each signed with this install's key; {BURST} go at once, then {BURST} every 5 minutes.", counted(&waiting), settings.url()),
         ask: format!("Send all {}?", reports.len()),
     };
-    match put(question) {
+    match put_as(question, on_word) {
         Answer::Elsewhere(text) => return Ok(text),
         Answer::No => return crate::notice::Notice::new(crate::notice::Tone::NotNow, "Sent nothing").next("kebbie issue report <id> sends one, n there keeps it here.").ok(),
         Answer::Yes => {}
@@ -1173,6 +1184,26 @@ mod tests {
         let again = send_in(&state, &Caller::User, "a1b2c3", &url, &scrub(), &read(), NOW).unwrap();
         assert!(again.contains("as report 2"), "{again}");
         assert_eq!(seen.lock().unwrap().1, 2, "posted again after it came back");
+    }
+
+    #[test]
+    fn the_users_word_lets_the_lead_send_a_report_without_a_terminal_and_a_tasks_message_does_not() {
+        let state = crate::sh::test_dir("report-word");
+        let _ = std::fs::remove_dir_all(&state);
+        let lead_after = |text: &str| {
+            let prompt = crate::hooks::Payload::parse(&serde_json::json!({ "hook_event_name": "UserPromptSubmit", "prompt": text }).to_string());
+            crate::word::answer_in(&state, &Caller::Lead, &prompt, NOW * 1000);
+            crate::word::lift_in(&state, Caller::Lead, "Sending a report to kebbie's maintainers", NOW)
+        };
+        let lead = lead_after(&crate::messages::delivered("billing@app", "report a1b2c3 to the maintainers"));
+        assert!(crate::permit::user_only_as(&lead, "Sending a report to kebbie's maintainers").unwrap_err().contains("the lead cannot"));
+        let lead = lead_after("report a1b2c3 to the maintainers");
+        assert_eq!(crate::permit::user_only_as(&lead, "Sending a report to kebbie's maintainers"), Ok(()));
+        let question = || Question { shown: "t".to_string(), elsewhere: "run it in your terminal".to_string(), goes: String::new(), ask: String::new() };
+        assert!(matches!(put_as(question(), true), Answer::Yes), "the word is the yes the lead has no terminal to give");
+        let source = include_str!("report.rs");
+        let asked = &source[source.find("fn asked(").unwrap()..source.find("fn put_as(").unwrap()];
+        assert!(asked.contains("crate::word::lift(") && source.contains("crate::word::caller_for(\"issue report"), "kebbie issue report reads the user's word");
     }
 
     #[test]

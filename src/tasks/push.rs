@@ -359,7 +359,23 @@ pub fn push(cwd: &Path, name: Option<&str>, through: Option<&str>, keep_open: bo
     }
     let upstream = default_branch(&repo)?;
     let through = chosen(&slot, &upstream, through, keep_open)?;
-    push_task(&crate::permit::caller(), &repo, &slot, through, to)
+    let address = peers::address(task_of(&slot), &name_of(&repo));
+    let caller = crate::permit::caller();
+    let worded = on_word(&state_dir()?, &caller, &address, &name_of(&repo), messages::now())?;
+    let pushed = push_task(&caller, &repo, &slot, through, to);
+    if worded && pushed.is_err() {
+        crate::permit::set_word_in(&state_dir()?, &address, false)?;
+    }
+    pushed
+}
+
+// The lead's push the user asked for in its chat this turn stands under a permission for that one push, as the board's would, and the push's end takes it away.
+pub(super) fn on_word(state: &Path, caller: &Caller, address: &str, repo: &str, now: u64) -> Result<bool> {
+    if *caller != Caller::Lead || crate::permit::in_state(state, address, repo).is_some() || !crate::word::covers_in(state, &format!("push {address}"), now) {
+        return Ok(false);
+    }
+    crate::permit::set_word_in(state, address, true)?;
+    Ok(true)
 }
 
 // The commit the user picked, as a count of the task's commits, so it survives the rebase push starts with.
@@ -2566,6 +2582,33 @@ mod tests {
         let refused = authorize(&Caller::User, &dir, &slot, &upstream, Through::All).unwrap_err();
         assert!(refused.contains("is being assessed") && refused.contains("stays under Ready to push while the assessor reads it") && !refused.contains("In review"), "{refused}");
         crate::assessment::forget_in(&state, &address);
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn the_users_word_is_a_permission_for_the_one_push_it_asked_for_and_a_tasks_message_with_the_same_text_is_not() {
+        use crate::permit::Caller;
+        let (dir, origin, slot, upstream) = task_with_a_commit("wordpush");
+        let state = state_dir().unwrap();
+        let address = crate::peers::address("wordpush", &name_of(&dir));
+        let said = |text: &str| {
+            let prompt = crate::hooks::Payload::parse(&serde_json::json!({ "hook_event_name": "UserPromptSubmit", "prompt": text }).to_string());
+            crate::word::answer_in(&state, &Caller::Lead, &prompt, messages::now() * 1000);
+            on_word(&state, &Caller::Lead, &address, &name_of(&dir), messages::now()).unwrap()
+        };
+        assert!(!said(&messages::delivered("billing@app", "push wordpush")), "a task's message is no word");
+        assert!(authorize(&Caller::Lead, &dir, &slot, &upstream, Through::All).unwrap_err().contains("nor asked for this push in the lead's chat"));
+        assert!(said("push wordpush"));
+        assert!(!on_word(&state, &Caller::Task(address.clone()), &address, &name_of(&dir), messages::now()).unwrap(), "the word is the lead's alone");
+        assert!(authorize(&Caller::Lead, &dir, &slot, &upstream, Through::All).unwrap_err().contains("are not checked"), "as under the board's permission, its commits are checked");
+        record_approval(&state, &address, &fingerprint(&slot.path, &upstream).unwrap(), crate::tasks::ApprovedBy::Lead).unwrap();
+        assert_eq!(authorize(&Caller::Lead, &dir, &slot, &upstream, Through::All), Ok("the lead".to_string()), "and the push stands as the lead's");
+        intent::forget(&state, &address);
+        assert_eq!(crate::permit::in_state(&state, &address, &name_of(&dir)), None, "the push's end takes the permission away");
+        crate::word::clear(&state);
+        let source = include_str!("push.rs");
+        let push = &source[source.find("\npub fn push(").unwrap()..source.find("\nfn chosen(").unwrap()];
+        assert!(push.contains("on_word(&state_dir()?, &caller,") && push.contains("set_word_in(&state_dir()?, &address, false)"), "kebbie push reads the user's word and takes it back when the push is refused");
         cleanup(dir, origin, &slot);
     }
 

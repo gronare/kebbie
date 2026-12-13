@@ -20,6 +20,11 @@ fn task_file(state: &Path, address: &str) -> PathBuf {
     dir(state).join(address)
 }
 
+// The user's word in the lead's chat, as a permission for the one push it asked for; the push's end takes it away.
+fn word_file(state: &Path, address: &str) -> PathBuf {
+    dir(state).join("word").join(address)
+}
+
 // Addresses carry an @, so a repo's file never shares a name with a task's.
 fn repo_file(state: &Path, repo: &str) -> PathBuf {
     dir(state).join("repos").join(repo)
@@ -36,7 +41,7 @@ fn switch(file: &Path, on: bool) -> Result<()> {
 }
 
 pub fn in_state(state: &Path, address: &str, repo: &str) -> Option<Permit> {
-    if task_file(state, address).exists() {
+    if task_file(state, address).exists() || word_file(state, address).exists() {
         Some(Permit::Task)
     } else if repo_file(state, repo).exists() {
         Some(Permit::Repo)
@@ -61,9 +66,14 @@ pub fn set_repo_in(state: &Path, repo: &str, on: bool) -> Result<()> {
     switch(&repo_file(state, repo), on)
 }
 
+pub fn set_word_in(state: &Path, address: &str, on: bool) -> Result<()> {
+    switch(&word_file(state, address), on)
+}
+
 pub fn forget(address: &str) {
     if let Ok(state) = state_dir() {
         let _ = set_task_in(&state, address, false);
+        let _ = set_word_in(&state, address, false);
     }
 }
 
@@ -105,7 +115,7 @@ fn tell_lead(what: messages::ToLead, text: &str) {
 pub fn lead_may_push(permit: Option<Permit>) -> std::result::Result<(), String> {
     match permit {
         Some(Permit::Task | Permit::Repo) => Ok(()),
-        None => Err("the user has given no push permission for it or its repo: it waits for the user under Ready to push".to_string()),
+        None => Err("the user has given no push permission for it or its repo, nor asked for this push in the lead's chat this turn: it waits for the user under Ready to push".to_string()),
     }
 }
 

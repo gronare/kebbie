@@ -27,7 +27,7 @@ A task rebases onto the default branch kebbie already fetched, so nothing kebbie
 
 ## Only you, the lead and kebbie under your permission push
 
-`kebbie push` reads who runs it from the process tree, not from the folder. The lead pushes only tasks you gave it permission for, and only while its commits hold the commit form, owe no test or lint run on HEAD and have no red latest test run, or its own `kebbie approve` matches them. kebbie itself pushes a task under that same permission once it reports ready and that check holds, through the same push line; a review asked for holds it at the review gate.
+`kebbie push` reads who runs it from the process tree, not from the folder. The lead pushes only tasks you gave it permission for, on the board or with your word in its chat for that one push (see [Your word in the lead's chat](#your-word-in-the-leads-chat)), and only while its commits hold the commit form, owe no test or lint run on HEAD and have no red latest test run, or its own `kebbie approve` matches them. kebbie itself pushes a task under that same permission once it reports ready and that check holds, through the same push line; a review asked for holds it at the review gate.
 
 A push that waits for the task's Claude to run tests:
 
@@ -35,6 +35,30 @@ A push that waits for the task's Claude to run tests:
 - completes only for the exact commits it was recorded for, with the same checks run again for whoever asked.
 
 A task's report can end the wait, and under your push permission a ready report whose commits pass that check starts kebbie's own push; without a permission, a report never starts one.
+
+## Your word in the lead's chat
+
+What you write in the lead's chat is your word, and kebbie's gates take it as if you ran the command yourself. Each prompt the lead's Claude takes goes through its `UserPromptSubmit` hook (`kebbie hook word`), which keeps your prompt as the word state: its text, its time and where it came from (`word/word.json` in kebbie's state).
+
+**What it opens.** While your word is live:
+
+- `kebbie push` by the lead gets a push permission for that one task, as the board's `a` gives, in a repo with no permission too (`push-permits/word/<task>@<repo>`). Its commits are checked as under any permission, the push stands as the lead's, and the push's end, landed or taken out of the line, takes the permission away.
+- At `kebbie issue send`, `issue link` and `issue report` the lead acts as you, and your word is also the yes that `issue report` asks for, since the lead has no terminal to answer in.
+- A new or changed rule in the lead's memory goes in, which its memory hook refuses otherwise.
+
+`kebbie approve`, `kebbie release` and `kebbie tell --force` already let the lead through, so the word changes nothing there. A refusal from Claude Code's own permission check, such as auto mode refusing a command, is outside kebbie: no word state reaches it.
+
+**Where it comes from.** Your prompt in the lead's chat, and a message from your paired device, which kebbie types into the chat as `(from <device>) …` and finds in its own log of device messages. Any later way in, such as an MCP, writes through the same `word::grant`, naming its own source.
+
+**What never becomes your word.** A prompt kebbie typed for anyone else is never yours: a session's message (`[from <task>] …`, alone or in a batch), Claude's inbox wrapper, the lead's first prompt at a start, restart or handover, and any text kebbie noted before typing it into a pane (`word/typed.jsonl`, kept 15 minutes), such as the board's backlog refresh. A message you write the lead from the board's message box is typed by kebbie too, so it is not your word: write in the lead's chat. A commit comment and a task's screen reach the lead only through such messages.
+
+A message from a task or another session that reaches the lead during your turn ends the word, whether kebbie typed it or Claude's inbox brought it in mid-turn, so a task's message never rides on yours: ask again after it. kebbie's own notices, which reach the lead all the time, leave it.
+
+**Only the lead.** Only the lead's own Claude writes the word: the hook refuses any other caller, and the lead's settings deny its shell `kebbie hook`. The word lifts only the lead: a task, an agent, a project's lead or a sandboxed process is refused during your turn as before.
+
+**How long it lasts.** Until the turn ends: the lead's `Stop` hook takes it away, as does a message from a task or another session, and it lapses after 60 minutes if no stop came. `LASTS` in `src/word.rs` switches it to the next gated action only. Each action taken on your word is logged with the word's text in `word/used.jsonl`.
+
+A Claude that writes kebbie's state directory itself, as the lead's shell can, gets past this as it does every user-only decision kept there (see [Where it ends](#where-it-ends)).
 
 ## Only you and the lead decide
 
@@ -134,15 +158,15 @@ The format has no text field, every value is limited to lowercase letters, digit
 
 ## Only you send a bug report
 
-**Bug and wish reports** are the redacted text of a bug or wish about kebbie, saved by you or the lead. kebbie asks each time unless you set `[report] text = "always"`. Only you send one: the lead, tasks and sandboxed processes are refused.
+**Bug and wish reports** are the redacted text of a bug or wish about kebbie, saved by you or the lead. kebbie asks each time unless you set `[report] text = "always"`. Only you send one, or the lead when you ask for it in its chat: tasks and sandboxed processes are refused.
 
-`"always"` in config.toml is not enough, since the lead can write that file. It takes effect only once you arm it with `kebbie issue report --always`, a command kebbie refuses to every Claude. Armed, it is your consent in advance: kebbie sends, redacted, what the lead wrote without you reading it.
+`"always"` in config.toml is not enough, since the lead can write that file. It takes effect only once you arm it with `kebbie issue report --always`, a command kebbie refuses to every Claude but the lead on your word. Armed, it is your consent in advance: kebbie sends, redacted, what the lead wrote without you reading it.
 
 A Claude that writes kebbie's state directory itself, as the lead's or a sandbox-off task's shell can, gets past this as it does every user-only decision kept there (see [Where it ends](#where-it-ends)).
 
 ## Nothing goes to GitHub by itself
 
-`kebbie update` only reads kebbie's GitHub repo, through your `gh`, to find the issues you opened there. An issue reaches GitHub only when you run `kebbie issue send <id>` and press Submit in the browser. kebbie refuses that command, and `kebbie issue link`, to the lead, tasks and sandboxed processes.
+`kebbie update` only reads kebbie's GitHub repo, through your `gh`, to find the issues you opened there. An issue reaches GitHub only when `kebbie issue send <id>` runs and you press Submit in the browser. kebbie refuses that command, and `kebbie issue link`, to tasks and sandboxed processes, and to the lead unless you asked for it in its chat.
 
 ## What goes to the hub
 

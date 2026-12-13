@@ -268,7 +268,7 @@ A task's Claude can set its own recipe, never another task's.
 Put the task in its repo's push line. When its turn comes, kebbie fetches, rebases it onto origin's default branch, pushes its commits there, then closes it as `done`.
 
 - A remote that does not answer stops the push with the reason, and the next push in the line goes on. See [A remote that never answers](../explanation/architecture.md#a-remote-that-never-answers).
-- Only you may run it, or the lead for a task you gave push permission. Who may push is checked when you ask and again at the turn.
+- Only you may run it, or the lead for a task you gave push permission, on the board or by asking for that push in its chat (see [your word in the lead's chat](../explanation/trust-boundary.md#your-word-in-the-leads-chat)). Who may push is checked when you ask and again at the turn.
 - The lead is told what landed.
 - Uncommitted changes to tracked files stop a push of all its commits; untracked files do not.
 
@@ -1257,7 +1257,7 @@ Problems and wishes about kebbie itself, saved on this machine, one file each un
 | `kebbie issue close <id> fixed\|wontfix\|duplicate` | Close it. |
 | `kebbie issue reopen <id>` | Open a closed issue again because it came back. Yours or the lead's. |
 | `kebbie issue retry <id>` | Mark it worth retrying, typically after an update that may have fixed it. |
-| `kebbie issue link <id> <number\|url>` | Tie it to its issue in kebbie's GitHub repo. Yours alone: kebbie refuses it to the lead and tasks. |
+| `kebbie issue link <id> <number\|url>` | Tie it to its issue in kebbie's GitHub repo. Yours, or the lead's on your word in its chat: kebbie refuses it to tasks. |
 | `kebbie issue report <id>` | Send a bug to kebbie's maintainers, after showing it. Yours alone, like the board's `y`. See [below](#kebbie-issue-report). |
 | `kebbie issue report --all` | Send every bug waiting to go, after showing them, on one `y`. Yours alone. See [below](#kebbie-issue-report). |
 | `kebbie issue report --always` / `--ask` | Arm or disarm sending each bug without asking. Yours alone, in your own terminal. |
@@ -1282,7 +1282,7 @@ Problems and wishes about kebbie itself, saved on this machine, one file each un
 
 `kebbie issue reopen` records `came back on <version> (<commit>)` and files it anew on the running build, so the next recheck reads only the commits after it, and a bug is offered for sending again.
 
-`kebbie issue report --always` arms `[report] text = "always"`, so kebbie sends each bug or wish saved here without asking, redacted, each send a line under messages. The key in config.toml does nothing until it is armed. `--ask` disarms it, and kebbie asks before every report again. The lead, tasks and sandboxed processes are refused.
+`kebbie issue report --always` arms `[report] text = "always"`, so kebbie sends each bug or wish saved here without asking, redacted, each send a line under messages. The key in config.toml does nothing until it is armed. `--ask` disarms it, and kebbie asks before every report again. Tasks and sandboxed processes are refused, and the lead too, unless you asked for it in its chat ([your word in the lead's chat](../explanation/trust-boundary.md#your-word-in-the-leads-chat)).
 
 ### `kebbie issue report`
 
@@ -1290,7 +1290,7 @@ Prints a bug or wish as it would go to kebbie's maintainers, with paths under yo
 
 - `y` sends exactly the text shown to kebbie's issues endpoint, with a proof of work, signed with this install's key, and records the report's id in the issue. An issue changed meanwhile sends nothing.
 - `n` keeps it here, and the board stops offering it.
-- Without a terminal it prints the text and sends nothing.
+- Without a terminal it prints the text and sends nothing, unless the lead runs it on [your word in the lead's chat](../explanation/trust-boundary.md#your-word-in-the-leads-chat): then your word is the `y`.
 - A bug already sent prints its text and the report it went as, and asks nothing.
 - A wish or another install's report is refused with why, and nothing is asked or written.
 
@@ -1308,7 +1308,7 @@ Prints the text and a prefilled new-issue URL on GitHub, and opens it in the bro
 - The body adds the kind, version, commit and OS, and a `kebbie-issue: <id>` line.
 - A text that would make the URL longer than GitHub accepts is shortened, and says so.
 - It is optional: the way a bug or wish reaches kebbie's maintainers is `kebbie issue report` or the board's list to send.
-- kebbie refuses it to the lead and tasks, nothing in kebbie runs it for you, and the lead suggests it only when you ask for a GitHub issue.
+- kebbie refuses it to tasks, and to the lead unless you asked for it in its chat ([your word in the lead's chat](../explanation/trust-boundary.md#your-word-in-the-leads-chat)); nothing else in kebbie runs it for you, and the lead suggests it only when you ask for a GitHub issue.
 
 ### Rechecks after an update
 

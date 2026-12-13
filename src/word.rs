@@ -77,6 +77,18 @@ pub fn lift_in(state: &Path, caller: Caller, action: &str, now: u64) -> Caller {
     Caller::User
 }
 
+pub fn lift(caller: Caller, action: &str) -> Caller {
+    match crate::lead::state_location() {
+        Ok(state) => lift_in(&state, caller, action, crate::messages::now()),
+        Err(_) => caller,
+    }
+}
+
+// The caller at a gate the user's word opens.
+pub fn caller_for(action: &str) -> Caller {
+    lift(crate::permit::caller(), action)
+}
+
 // Whether a tool call the lead's hook checks is covered by the user's word; it counts as a use.
 pub fn covers_in(state: &Path, action: &str, now: u64) -> bool {
     lift_in(state, Caller::Lead, action, now) == Caller::User
@@ -304,6 +316,12 @@ mod tests {
         for caller in [Caller::Task("billing@app".to_string()), Caller::Agent, Caller::Sandboxed, Caller::LeadSandboxed, Caller::ProjectLead("shop".to_string())] {
             assert_eq!(lift_in(&state, caller.clone(), "push", NOW), caller, "the user's turn lifts no one but the lead");
         }
+    }
+
+    #[test]
+    fn kebbie_issue_link_and_send_read_the_users_word() {
+        let main = include_str!("main.rs");
+        assert!(main.contains("issues::link_in(&dir, &word::caller_for(") && main.contains("issues::send_in(&dir, &word::caller_for("));
     }
 
     #[test]

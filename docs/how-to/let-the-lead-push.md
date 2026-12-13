@@ -2,6 +2,10 @@
 
 Let kebbie push your ready tasks without you, and the lead too, under a permission you can take back at any time.
 
+## On your word
+
+Ask the lead in its chat, or from your paired device: "push billing". kebbie gives the lead a permission for that one push, in a repo with no permission too, and takes it back when the push lands or leaves the line. Its commits are checked as below. See [Your word in the lead's chat](../explanation/trust-boundary.md#your-word-in-the-leads-chat).
+
 ## One task
 
 1. Select the task on the board.

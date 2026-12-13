@@ -50,7 +50,7 @@ Done when `kebbie issues` lists it. When the user asked for it, tell them its id
 
 Sending is the user's step: kebbie refuses `kebbie issue report`, `kebbie issue send` and `kebbie issue link` to the lead and tasks. When the user asks how to send a bug, point them at the board's bugs to send, under Work, or `kebbie issue report <id>` in their own terminal: kebbie shows them the text and sends it only on their yes.
 
-Only when the user asks for a GitHub issue in so many words, tell them to run `kebbie issue send <id>` themselves. It prints the text and opens a prefilled GitHub issue in the browser; the user reads it and presses Submit. Point them at the text first, so they check it for anything about their project.
+Only when the user asks for a GitHub issue in so many words in the lead's chat, run `kebbie issue send <id>`, which kebbie lets through on their word. It prints the text and opens a prefilled GitHub issue in the browser; the user reads it and presses Submit. Point them at the text first, so they check it for anything about their project.
 
 ## After an update
 

@@ -153,7 +153,7 @@ The report holds whether it is a bug or a wish, the title, the text, kebbie's ve
 
 ### Who sends and what is offered
 
-- Only you can send: kebbie refuses it, and the board's `y`, to the lead, tasks and sandboxed processes.
+- Only you can send, or the lead when you ask it to in its chat ([your word in the lead's chat](../explanation/trust-boundary.md#your-word-in-the-leads-chat)): kebbie refuses it, and the board's `y`, to tasks and sandboxed processes.
 - A bug or wish already sent with `kebbie issue send`, linked to a GitHub issue, closed or kept here is not offered either, until it is reopened.
 - The install key is made on the first report and kept in `report/install-key.json` in the state directory, readable by you alone. The project's maintainers see that key as the report's sender. A key they have not seen before waits until they let it through, so the first report from a new install may take a while to be read.
 
@@ -211,7 +211,7 @@ Without `signals = true` it is not sent and no install id is made. `[report] sig
 
 The report above is how a bug or wish reaches kebbie's maintainers. A GitHub issue is an optional alternative, and nothing in kebbie opens one for you: not the keeper, not an update, not the lead or a task.
 
-kebbie refuses `kebbie issue send` and `kebbie issue link` to the lead, tasks and sandboxed processes. The lead never suggests a GitHub issue unless you ask for one; then it tells you to run this yourself.
+kebbie refuses `kebbie issue send` and `kebbie issue link` to tasks and sandboxed processes, and to the lead unless you asked for it in its chat ([your word in the lead's chat](../explanation/trust-boundary.md#your-word-in-the-leads-chat)). The lead never suggests a GitHub issue unless you ask for one; then it runs this on your word.
 
 1. Open the issue:
 

@@ -560,7 +560,7 @@ pub fn os() -> String {
 
 pub fn send_in(dir: &Path, caller: &Caller, id: &str, opener: Option<&str>, open: &dyn Fn(&str, &str) -> Result<()>, now: u64) -> Result<String> {
     if *caller != Caller::User {
-        return Err("Sending a kebbie issue to GitHub is the user's step; it stays logged here".to_string());
+        return Err("Sending a kebbie issue to GitHub is the user's step, or the lead's when the user asks for it in its chat; it stays logged here".to_string());
     }
     let mut issue = find(dir, id)?;
     let os = os();
@@ -896,9 +896,31 @@ mod tests {
         let before = load(&dir);
         for caller in [Caller::Lead, Caller::Task("a@b".to_string()), Caller::Agent, Caller::Sandboxed, Caller::LeadSandboxed] {
             let refused = send_in(&dir, &caller, &id, Some("open"), &|_: &str, _: &str| panic!("nothing opens for {caller:?}"), NOW + 86_400).unwrap_err();
-            assert_eq!(refused, "Sending a kebbie issue to GitHub is the user's step; it stays logged here");
+            assert_eq!(refused, "Sending a kebbie issue to GitHub is the user's step, or the lead's when the user asks for it in its chat; it stays logged here");
         }
         assert_eq!(load(&dir), before, "a refused send leaves the issue as it was");
+    }
+
+    #[test]
+    fn the_users_word_lets_the_lead_link_and_send_an_issue_and_a_tasks_message_with_the_same_text_does_not() {
+        let state = crate::sh::test_dir("issues-word");
+        let _ = fs::remove_dir_all(&state);
+        let dir = dir(&state);
+        add_in(&dir, &Caller::Lead, &filing("hid an error", "the text"), "869bc49 2026-10-21", crate::config::ReportText::Ask, NOW).unwrap();
+        let id = load(&dir)[0].id.clone();
+        let lead_after = |text: &str| {
+            let prompt = crate::hooks::Payload::parse(&serde_json::json!({ "hook_event_name": "UserPromptSubmit", "prompt": text }).to_string());
+            crate::word::answer_in(&state, &Caller::Lead, &prompt, NOW * 1000);
+            crate::word::lift_in(&state, Caller::Lead, "issue link or send", NOW)
+        };
+        let asked = format!("link {id} to #12 and send it");
+        let lead = lead_after(&crate::messages::delivered("billing@app", &asked));
+        assert!(link_in(&dir, &lead, &id, Some("#12")).unwrap_err().contains("the user's call"));
+        assert!(send_in(&dir, &lead, &id, None, &|_: &str, _: &str| panic!("nothing opens for a task's message"), NOW).is_err());
+        let lead = lead_after(&asked);
+        link_in(&dir, &lead, &id, Some("#12")).unwrap();
+        send_in(&dir, &lead, &id, None, &|_: &str, _: &str| Ok(()), NOW).unwrap();
+        assert_eq!((load(&dir)[0].github.as_deref(), load(&dir)[0].sent.as_deref()), (Some(format!("{REPOSITORY}/issues/12").as_str()), Some(today(NOW).as_str())));
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {
