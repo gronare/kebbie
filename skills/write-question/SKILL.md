@@ -35,4 +35,4 @@ An example, in an English vault:
 
 1. **Name the choice.** Say in one sentence what he chooses and why it is his: it changes what he gets, what it costs or how long it takes. Done when the choice is his and not a question of method, which goes to the lead.
 2. **Write** the question, the context and the options. Done when each option says what he gets, and the text follows the order above.
-3. **Check** it against the words the user reads. Done when the question is the first sentence, the context is at most three sentences, and no sha, path, flag, branch or kebbie term is left.
+3. **Check** it against the words the user reads. Done when the question is the first sentence, the context is at most three sentences and names the task by its title, and no sha, path, flag, branch or kebbie term is left.

@@ -10,7 +10,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - The open task lists the programs it started that still run, with their ports, on Linux.
 - The lead no longer reviews a ready task's diff and tests again before you push; it still checks tasks that depend on each other across their branches.
 - The lead does what you ask in the same turn, rather than filing it or asking on the board first.
-- A task's role is about a third shorter: it says what to reach and where the limits are, and leaves the how to the skills that carry it.
+- A task's role is about a third shorter, and what you ask a task overrides its defaults.
 - A task sets up its worktree only when it builds or runs code, so a research task starts on its question at once.
 - A task starts its own dev server with kebbie server, as w does; a sandboxed task asks you first on its row.
 - A fix task queued behind another starts once that one has pushed its whole branch, not after its CI, install and checks.

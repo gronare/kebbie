@@ -511,7 +511,7 @@ mod tests {
         let section = "\n\n## Your profile: designer\n\nMeasure in the browser.\n";
         write_role(&file, include_str!("../roles/task.md"), &[("agent", "Claude"), ("task", "billing"), ("repo", "app")], section).unwrap();
         let written = std::fs::read_to_string(&file).unwrap();
-        assert!(written.starts_with("# You are a kebbie task\n\nYou are the Claude for the task **billing** in the repo **app**"), "{}", &written[..200]);
+        assert!(written.starts_with("When the user asks for something, do it.") && written.contains("# You are a kebbie task\n\nYou are the Claude for the task **billing** in the repo **app**"), "{}", &written[..200]);
         assert!(written.ends_with(section), "the profile's section closes the role");
         write_role(&file, "role", &[], "").unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "role", "the built-in task adds nothing");
@@ -762,7 +762,8 @@ mod tests {
 
     #[test]
     fn the_role_isolates_a_probe_from_the_users_state_and_packages() {
-        let role = fill(include_str!("../roles/task.md"), &[]);
+        let role = include_str!("../skills/playbook/PROBES.md");
+        assert!(include_str!("../roles/task.md").contains("read the skill `kebbie:playbook`'s page PROBES.md before you run one"));
         for setting in ["KEBBIE_STATE_DIR=<temp>/kebbie", "`GEM_HOME` and `BUNDLE_PATH`", "`NPM_CONFIG_PREFIX`", "a virtualenv", "`HERDR_BIN_PATH=false`", "HERDR_SOCKET_PATH=<temp>/herdr.sock"] {
             assert!(role.contains(setting), "{setting}");
         }
@@ -771,8 +772,12 @@ mod tests {
     #[test]
     fn the_role_asks_the_user_through_kebbie_one_question_at_a_time() {
         let role = fill(include_str!("../roles/task.md"), &[("kebbie", "/bin/kebbie")]);
-        for needed in ["/bin/kebbie ask --option", "--recommend <n>", "one question per", "on the kebbie board", "`[from you] <answer>`", "`[from you]` at the very start of a line is the user's answer", "indents every following line", "End an option with ` +comment`", "shown first, on its own, with `/bin/kebbie ask --mock", "the user comments in the mock itself", "reply in each thread and resolve it", "Their Done arrives as their answer", "The plan follows their done"] {
+        for needed in ["/bin/kebbie ask --option", "--recommend <n>", "one question per", "on the kebbie board", "`[from you] <answer>`", "`[from you]` at the very start of a line is the user's answer", "indents every following line", "End an option with ` +comment`", "A mock or a design is built, shown and revised by the skill `kebbie:playbook`'s page MOCK.md, before the plan"] {
             assert!(role.contains(needed), "{needed}");
+        }
+        let mock = include_str!("../skills/playbook/MOCK.md");
+        for needed in ["kebbie ask --mock <its link>", "The user comments in the mock itself", "reply in each thread and resolve it", "Their Done arrives as their answer", "the plan follows their Done"] {
+            assert!(mock.contains(needed), "{needed}");
         }
         assert!(!role.contains("A mock or a design to approve goes the same way"), "a mock reaches the user as itself, not as a plan to approve");
     }
@@ -780,9 +785,10 @@ mod tests {
     #[test]
     fn the_role_sends_how_to_the_lead_lets_a_small_task_build_and_asks_the_user_in_their_words() {
         let role = fill(include_str!("../roles/task.md"), &[("kebbie", "/bin/kebbie")]);
-        for needed in ["`/bin/kebbie tell lead \"<question>\"`", "whether or not the user is present", "builds without a plan approval and without questions", "one question at a time", "The question first: what the user wants", "by its title, not its branch", "what the user gets with it", "No flags, commit ids, file names or internal terms"] {
+        for needed in ["`/bin/kebbie tell lead \"<question>\"`", "whether or not the user is present", "builds without a plan approval and without questions", "one question at a time", "write it by the skill `kebbie:write-question`"] {
             assert!(role.contains(needed), "{needed}");
         }
+        assert!(include_str!("../skills/write-question/SKILL.md").contains("names the task by its title, and no sha, path, flag, branch or kebbie term is left"));
         assert!(!role.contains("Ask what you need decided before you plan"), "a task no longer asks before every plan");
     }
 
@@ -822,7 +828,7 @@ mod tests {
     #[test]
     fn the_vaults_language_reaches_the_task_role() {
         let role = fill(include_str!("../roles/task.md"), &[("language", &crate::item_template::language_name(Some("sv")))]);
-        assert!(role.contains("Write them in Swedish, the vault's language, as you write your plans and your card.") && !role.contains("{language}"), "{role}");
+        assert!(role.contains("write it by the skill `kebbie:write-question`, in Swedish, the vault's language, as you write your plans and your card.") && !role.contains("{language}"), "{role}");
         let source = include_str!("peers.rs");
         let values = &source[source.find("\nfn role_values(").unwrap()..];
         assert!(values[..values.find("\n}\n").unwrap()].contains("(\"language\", crate::item_template::content_language())"), "the role names the language the vault gives");
@@ -851,7 +857,7 @@ mod tests {
         }
         let own = vault_section(Some("Projects/kebbie-billing.md"), "/bin/kebbie") + &lead_keeps_note(Some("Projects/kebbie-billing.md"), "/bin/kebbie");
         assert!(!own.contains("waits until") && !own.contains("Problem") && !own.contains("template"), "neither edits nor done wait for the note: {own}");
-        assert!(on.find("## Your note in the vault").unwrap() < on.find("## Probes").unwrap());
+        assert!(on.find("## Your note in the vault").unwrap() < on.find("## Your sandbox").unwrap());
     }
 
     #[test]

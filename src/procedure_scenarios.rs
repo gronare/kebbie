@@ -159,7 +159,7 @@ fn a_mock_of_six_screens_says_on_each_what_to_judge_and_its_question_names_them_
     says(&playbook("MOCK.md"), &["each screen", "guide line", "what the screen shows and what to judge there", "set apart from the mocked interface", "`<n> of <total>`", "in that order", "the context names the screens in order", "Done when every screen shows its guide line"], situation);
     let mockup = playbook("SKILL.md").lines().find(|line| line.trim_start().starts_with("1. **Mockup.**")).unwrap_or_default().to_string();
     says(&mockup, &["by [MOCK.md](MOCK.md)", "what to judge there", "its screens in order"], situation);
-    says(&task_role(), &["page MOCK.md, each screen saying what it shows and what to judge there", "naming its screens in order"], situation);
+    says(&task_role(), &["page MOCK.md"], situation);
     says(&file("skills/write-question/SKILL.md"), &["named screen by screen in the context, in the order he steps through them"], situation);
 }
 

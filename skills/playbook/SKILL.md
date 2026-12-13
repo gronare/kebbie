@@ -1,6 +1,6 @@
 ---
 name: playbook
-description: How a task gets done, from its start to its push: the lead's recipes and the task's procedures on the way. Use when you plan or start a task and name its recipe, when a task's work turns out another shape than its recipe, when a task builds a mockup, when work meets an obstacle on its own path, when a task's plan changes, and when a task writes its sign-off card.
+description: How a task gets done, from its start to its push: the lead's recipes and the task's procedures on the way. Use when you plan or start a task and name its recipe, when a task's work turns out another shape than its recipe, when a task builds a mockup or runs a probe, when work meets an obstacle on its own path, when a task's plan changes, and when a task writes its sign-off card.
 ---
 
 # Playbook
@@ -17,12 +17,13 @@ Every recipe ends at the user's push, or yours under a push permission they gave
 
 ## On the way
 
-Three pages hold what happens between the start and the push. Read the one your moment calls for:
+These pages hold what happens between the start and the push. Read the one your moment calls for:
 
 - [OBSTACLE.md](OBSTACLE.md): when a task meets an **obstacle** on its own path, or a review finding questions scope or intent. The task's side, and how kebbie and the lead carry out the investigator's four decisions.
 - [PLAN.md](PLAN.md): when a task's plan changes: the loop of plan, build, finding and revision, and when a revision is the user's question.
 - [MOCK.md](MOCK.md): when a task builds a mockup to show the user: each screen's guide line on what to judge there, the screens in the flow's order, and the question that names them.
 - [CARD.md](CARD.md): when a task writes its sign-off card.
+- [PROBES.md](PROBES.md): when a task tests its change from outside with a probe, or starts its worktree's dev server.
 
 [WORDS.md](WORDS.md) holds the rules for every text the user reads (a plan brief, a question, a card, a report line), which the skills `kebbie:write-plan-brief`, `kebbie:write-question`, `kebbie:write-push-summary` and `kebbie:write-decision-line` build on.
 

@@ -360,7 +360,7 @@ mod tests {
         let task = include_str!("../roles/task.md");
         let lead = include_str!("../skills/lead/PUSH.md");
         assert!(task.contains("Your shell has no GitHub token or git credential login, and kebbie refuses `git push` from it in every form but a plain push to a repository in your temp folder") && lead.contains("A task never pushes"));
-        assert!(task.contains("its origin takes a plain `git push` from the probe"), "the probes section says how a probe fills its origin");
+        assert!(include_str!("../skills/playbook/PROBES.md").contains("its origin takes a plain `git push` from the probe"), "the probes page says how a probe fills its origin");
         assert!(task.contains("an ops task keeps the user's ssh agent for its ssh to other machines"));
         let settings: Value = serde_json::from_str(&crate::agent::claude::settings("/k", "billing@app", None, None)).unwrap();
         assert!(settings["hooks"]["PreToolUse"].as_array().unwrap().iter().any(|entry| entry["matcher"] == "Bash" && entry["hooks"][0]["command"] == "'/k' hook push-guard"), "the guard the roles name runs on every shell command");
@@ -426,7 +426,7 @@ mod tests {
         for line in ["rm -rf /tmp/kebbie-1001/wt1.app-a1b2c3/tmp.x7", "rm -f target/out.log", "rm -rf -- probe", "echo $(rm -rf probe)", "grep -r '$(cat' src", "cargo test > $TMPDIR/t.log", "git rm --cached \"$F\"", "cat $(ls) | rm -rf probe"] {
             assert!(!removes_computed(line), "{line:?} is refused");
         }
-        assert!(include_str!("../roles/task.md").contains("kebbie refuses an `rm` on a path the shell computes"), "the role names the refusal");
+        assert!(include_str!("../skills/playbook/PROBES.md").contains("kebbie refuses an `rm` on a path the shell computes"), "the probes page names the refusal");
     }
 
     #[test]
