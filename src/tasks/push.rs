@@ -824,7 +824,7 @@ fn prepare(state: &Path, caller: &Caller, repo: &Path, slot: &Slot, through: Thr
             return Ok(Prepared::Handed(Notice::new(Tone::Moving, format!("Not pushed yet: it conflicts with {}", main_of(&upstream)))
                 .next(format!("Its Claude resolves the conflict, the reviewer checks the result against the rules, then kebbie pushes it{}.", for_whom(&pusher))).detail("task", &task).detail("files", files.join(" · ")).to_string()));
     }
-    intent::forget(state, &address);
+    intent::unfile(state, &address);
     let pusher = authorize(caller, repo, slot, &upstream, through)?;
     let out = match (out, shared) {
         (_, Some(target)) => onto_shared(state, repo, &slot.path, &upstream, through, target, rule.as_ref().and_then(|rule| rule.prepare.as_deref()), &task)?,
@@ -2603,6 +2603,10 @@ mod tests {
         assert!(authorize(&Caller::Lead, &dir, &slot, &upstream, Through::All).unwrap_err().contains("are not checked"), "as under the board's permission, its commits are checked");
         record_approval(&state, &address, &fingerprint(&slot.path, &upstream).unwrap(), crate::tasks::ApprovedBy::Lead).unwrap();
         assert_eq!(authorize(&Caller::Lead, &dir, &slot, &upstream, Through::All), Ok("the lead".to_string()), "and the push stands as the lead's");
+        join_to(&state, &Caller::Lead, &dir, &slot, Through::All, None).unwrap();
+        let (_, hand) = handed();
+        let sent = push_task_with(&state, &Caller::Lead, &dir, &slot, (Through::All, None, None), &hand, &mut |pusher, _| Ok(format!("{pusher} pushed")));
+        assert_eq!(sent, Ok(Sent::Pushed("the lead pushed".to_string())), "the push line's own check reads the word too");
         intent::forget(&state, &address);
         assert_eq!(crate::permit::in_state(&state, &address, &name_of(&dir)), None, "the push's end takes the permission away");
         crate::word::clear(&state);

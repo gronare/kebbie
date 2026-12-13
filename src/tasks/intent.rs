@@ -305,8 +305,13 @@ fn later(report: &Message, at: u64, mark: Option<&str>, log: &[Message]) -> bool
 }
 
 pub(super) fn forget(state: &Path, address: &str) {
-    let _ = std::fs::remove_file(file(state, address));
+    unfile(state, address);
     let _ = crate::permit::set_word_in(state, address, false);
+}
+
+// Keeps the permission the user's word gave, which the push's own check still reads.
+pub(super) fn unfile(state: &Path, address: &str) {
+    let _ = std::fs::remove_file(file(state, address));
 }
 
 // A file that does not read as an intent of the user, the lead or the keeper is removed unread.
