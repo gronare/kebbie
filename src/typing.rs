@@ -409,6 +409,7 @@ impl InputBox for Live {
         herdr::agents().unwrap_or_default().iter().any(|agent| agent["pane_id"] == self.pane.as_str() && agent["agent_status"] == "working")
     }
     fn paste(&mut self, text: &str) -> Result<()> {
+        crate::word::note_typed(text);
         herdr::paste(&self.pane, text)
     }
     fn enter(&mut self) -> Result<()> {
@@ -506,6 +507,7 @@ fn typed_dir() -> Result<PathBuf> {
 
 fn type_text(target: &str, text: &str, agent: Agent) -> Result<Typed> {
     let at_ms = now_ms();
+    crate::word::note_typed(text);
     herdr::prompt_agent(target, text)?;
     Ok(Typed { target: target.to_string(), label: String::new(), text: text.to_string(), at_ms, presses: 0, inbox: false, agent, seen: false })
 }

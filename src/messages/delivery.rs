@@ -91,7 +91,16 @@ pub(super) fn kebbies_own<'a>(dir: &Path, address: &str, why: &'a str) -> &'a st
 
 pub(super) type TypeInto<'a> = &'a mut dyn FnMut(&str, &str, &str) -> std::result::Result<Via, crate::typing::Refused>;
 
+// A session's message that reaches the lead ends the user's word: one Claude's inbox brings in mid-turn fires no prompt hook to do it.
 fn deliver(dir: &Path, session: &Session, text: &str, type_into: TypeInto, session_of: SessionOf) -> std::result::Result<Via, &'static str> {
+    let via = reach(dir, session, text, type_into, session_of);
+    if via.is_ok() && session.address == LEAD_LABEL && crate::word::from_sessions(text) {
+        crate::word::clear(dir);
+    }
+    via
+}
+
+fn reach(dir: &Path, session: &Session, text: &str, type_into: TypeInto, session_of: SessionOf) -> std::result::Result<Via, &'static str> {
     if let Some(reason) = reach_hold(dir, session, session_of) {
         return Err(reason);
     }

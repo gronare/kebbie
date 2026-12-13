@@ -132,6 +132,7 @@ mod test_url;
 mod verify_after;
 mod verify_weigh;
 mod when;
+mod word;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -877,6 +878,9 @@ fn run(arguments: &Arguments) -> Result<String> {
             }
             if name == Some("evidence") {
                 return Ok(arguments.positional(2).map(|address| evidence::hook(address, &input)).unwrap_or_default());
+            }
+            if name == Some("word") {
+                return Ok(word::hook(&input));
             }
             if name == Some("lead-memory") {
                 return Ok(lead::memory_hook(&input));

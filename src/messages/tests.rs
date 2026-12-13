@@ -1130,3 +1130,22 @@ fn the_users_answer_on_the_board_settles_a_project_leads_plan_question() {
     assert!(crate::project_questions::unasked(&plan, &load_in(&dir), "shop.lead").is_empty(), "the answer as the board delivers it to a lead with a session");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_message_that_reaches_the_lead_mid_turn_ends_the_users_word() {
+    let dir = state("word-mid-turn");
+    let prompt = crate::hooks::Payload::parse(&json!({ "hook_event_name": "UserPromptSubmit", "prompt": "push billing" }).to_string());
+    crate::word::answer_in(&dir, &crate::permit::Caller::Lead, &prompt, now() * 1000);
+    let lead = Session { address: LEAD_LABEL.to_string(), task: None, pane: Some("w1:p1".to_string()), status: Some("working".to_string()), agent: Some(crate::agent::Agent::Claude), asks: None };
+    write_log(&dir, &[told("m1", 1, "search@app", "billing@web", "held")]);
+    let mut type_into = |_: &str, _: &str, _: &str| Ok(Via::Inbox);
+    flush_held_in(&dir, std::slice::from_ref(&lead), &mut type_into, &|_, _| false, &|_, _| true).unwrap();
+    assert!(crate::word::live_in(&dir, now()).is_some(), "a message to someone else leaves it");
+    write_log(&dir, &[told("k1", 2, "kebbie", LEAD_LABEL, "held")]);
+    flush_held_in(&dir, std::slice::from_ref(&lead), &mut type_into, &|_, _| false, &|_, _| true).unwrap();
+    assert!(crate::word::live_in(&dir, now()).is_some(), "and so does kebbie's own notice");
+    write_log(&dir, &[told("m2", 2, "search@app", LEAD_LABEL, "held")]);
+    flush_held_in(&dir, std::slice::from_ref(&lead), &mut type_into, &|_, _| false, &|_, _| true).unwrap();
+    assert_eq!(load_in(&dir).iter().find(|message| message.id == "m2").map(|message| message.held), Some(false), "delivered through Claude's inbox, no prompt hook ran");
+    assert_eq!(crate::word::live_in(&dir, now()), None, "so the delivery itself ends the word");
+}
