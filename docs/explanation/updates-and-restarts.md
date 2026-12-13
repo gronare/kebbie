@@ -109,7 +109,7 @@ kebbie restarts a Codex only in a task: the lead is Claude, and your own Codex s
 
 ## A restart keeps the conversation
 
-A restart is `claude --resume <session id>` in the same pane, with the process's own flags such as `--model`, `--permission-mode` and `--add-dir`. The conversation stays, and the new process loads the new Claude Code, plugins, MCP servers and hooks.
+A restart is `claude --resume <session id>` in the same pane, with the process's own flags such as `--model`, `--permission-mode` and `--add-dir`. The conversation stays, and the new process loads the new Claude Code, plugins, MCP servers and hooks. When Claude Code's background service still runs that conversation, as `claude agents` lists it, kebbie stops it with `claude stop` first, which keeps the conversation, since Claude Code will not resume a session it runs in the background. One still working on a turn there is not stopped: the restart fails with that reason, and the next one goes ahead once the turn ends.
 
 kebbie ends the old process with escape and ctrl-c, then watches the pane for up to a minute, sending nothing more, until the shell is back, and resumes the moment it is. A Claude that takes many seconds to save and run its exit hooks is resumed all the same; one still running after that minute fails the restart, and the board says so.
 

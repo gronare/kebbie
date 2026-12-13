@@ -57,18 +57,77 @@ pub fn start_claude(name: &str, pane: &str, args: &[&str], trusted: bool) -> Res
 }
 
 pub(crate) fn start_with(screens: &Screens, name: &str, pane: &str, args: &[&str], trusted: bool) -> Result<Started> {
+    if screens.kind == CLAUDE.kind {
+        free_from_background(args, background_sessions, stop_background, || std::thread::sleep(Duration::from_millis(500)))?;
+    }
     let started = start_twice(screens, pane, || {
         wait_for_prompt(pane)?;
         type_agent(screens, name, pane, args, trusted)
     })?;
     if resumes(args) {
-        stays_up(|| Ok((herdr::foreground(pane)?.is_none(), herdr::read_pane(pane)?)), || std::thread::sleep(Duration::from_millis(500)), RESUME_LOOKS)?
-            .map_err(|shown| format!("{RESUME_FAILED} in pane {pane}: its shell is back at the prompt, showing \"{shown}\""))?;
+        stays_up(|| Ok((herdr::foreground(pane)?.is_none(), herdr::read_pane(pane)?)), || std::thread::sleep(Duration::from_millis(500)), RESUME_LOOKS)?.map_err(|shown| resume_failed(pane, &shown))?;
     }
     Ok(started)
 }
 
 pub const RESUME_FAILED: &str = "The resumed conversation did not start";
+const STOP_LOOKS: usize = 10;
+const HELD_IN_BACKGROUND: &str = "running in the background";
+
+// A conversation Claude Code still runs in the background is kept, so its refusal is no failed resume that a new conversation may replace.
+fn resume_failed(pane: &str, shown: &str) -> String {
+    if shown.contains(HELD_IN_BACKGROUND) {
+        format!("Claude Code runs this conversation in the background and would not resume it in pane {pane}: \"{shown}\"")
+    } else {
+        format!("{RESUME_FAILED} in pane {pane}: its shell is back at the prompt, showing \"{shown}\"")
+    }
+}
+
+fn resumed_session<'a>(args: &[&'a str]) -> Option<&'a str> {
+    args.iter().position(|arg| *arg == "--resume").and_then(|at| args.get(at + 1).copied()).or_else(|| args.iter().find_map(|arg| arg.strip_prefix("--resume=")))
+}
+
+#[derive(Debug, PartialEq)]
+struct Held {
+    id: String,
+    busy: bool,
+}
+
+// The short id claude stop takes for the background session that holds this conversation, from claude agents --json, which lists only the sessions still running.
+fn background_holding(listed: &Value, session: &str) -> Option<Held> {
+    let entry = listed.as_array()?.iter().find(|entry| entry["kind"] == "background" && entry["sessionId"] == session && entry["state"] != "stopped")?;
+    let id = entry["id"].as_str().or(entry["sessionId"].as_str())?.to_string();
+    Some(Held { id, busy: entry["status"] == "busy" })
+}
+
+// A Claude Code without background sessions has no agents --json, so it holds none.
+fn background_sessions() -> Value {
+    let mut command = std::process::Command::new(crate::setup::claude_bin());
+    command.args(["agents", "--json"]);
+    let done = crate::sh::output_with_timeout(command, Duration::from_secs(10)).ok().flatten().filter(|done| done.code == Some(0));
+    done.and_then(|done| serde_json::from_str(&done.stdout).ok()).unwrap_or(Value::Null)
+}
+
+fn stop_background(id: &str) -> Result<()> {
+    crate::sh::run(&crate::setup::claude_bin(), &["stop", id], None).map(|_| ())
+}
+
+// Claude Code refuses or attaches a --resume of a conversation its background service still runs, so that session is stopped first; its conversation is kept.
+fn free_from_background(args: &[&str], mut listed: impl FnMut() -> Value, stop: impl FnOnce(&str) -> Result<()>, mut pause: impl FnMut()) -> Result<()> {
+    let Some(session) = resumed_session(args) else { return Ok(()) };
+    let Some(Held { id, busy }) = background_holding(&listed(), session) else { return Ok(()) };
+    if busy {
+        return Err(format!("Claude Code is working on conversation {session} in the background; try again once its turn ends, or stop it with claude stop {id}"));
+    }
+    stop(&id)?;
+    for _ in 0..STOP_LOOKS {
+        if background_holding(&listed(), session).is_none() {
+            return Ok(());
+        }
+        pause();
+    }
+    Err(format!("Claude Code still runs conversation {session} in the background after claude stop {id}; stop it with claude stop {id} and try again"))
+}
 const RESUME_LOOKS: usize = 8;
 
 fn resumes(args: &[&str]) -> bool {
@@ -83,7 +142,7 @@ fn stays_up(mut look: impl FnMut() -> Result<(bool, String)>, mut pause: impl Fn
         let (shell, screen) = look()?;
         at_shell = if shell { at_shell + 1 } else { 0 };
         if at_shell >= 2 {
-            let shown = screen.lines().map(str::trim).rfind(|line| line.contains("No conversation found")).unwrap_or_else(|| last_line(&screen));
+            let shown = screen.lines().map(str::trim).rfind(|line| line.contains("No conversation found") || line.contains(HELD_IN_BACKGROUND)).unwrap_or_else(|| last_line(&screen));
             return Ok(Err(shown.to_string()));
         }
     }
@@ -680,7 +739,40 @@ mod tests {
         let failed = "% claude --resume f9ae\nNo conversation found with session ID: f9ae\n%";
         assert_eq!(up(vec![(false, ""), (true, failed), (true, failed)]), Err("No conversation found with session ID: f9ae".to_string()));
         assert_eq!(up(vec![(true, "% claude --resume f9ae"), (false, "Claude Code"), (false, "❯")]), Ok(()), "a shell seen once while Claude starts is no failure");
+        let held = "% claude --resume e1a7\nThat session is running in the background (e1a70871). Run `claude attach\ne1a70871` to open it, or `claude stop e1a70871` first to resume it here.\n%";
+        let shown = up(vec![(true, held), (true, held)]).unwrap_err();
+        assert!(shown.contains("running in the background"), "{shown}");
+        assert!(!resume_failed("w1-2", &shown).starts_with(RESUME_FAILED), "a conversation held in the background is never replaced by a new one");
+        assert!(resume_failed("w1-2", "No conversation found with session ID: f9ae").starts_with(RESUME_FAILED));
         assert!(resumes(&["--settings", "/s", "--resume", "id"]) && resumes(&["resume", "--model", "x", "019b"]) && !resumes(&["--session-id", "id"]));
+    }
+
+    #[test]
+    fn a_resume_of_a_conversation_claude_code_runs_in_the_background_stops_that_session_first() {
+        let running = json!([
+            { "kind": "interactive", "sessionId": "1b2c-lead", "status": "idle" },
+            { "id": "67e31870", "kind": "background", "sessionId": "67e31870-7aed", "state": "blocked", "status": "idle" },
+        ]);
+        let gone = json!([{ "kind": "interactive", "sessionId": "1b2c-lead" }]);
+        let resume = ["--settings", "/s/roles/lead.settings.json", "--resume", "67e31870-7aed"];
+        let run = |lists: Vec<Value>, args: &[&str]| {
+            let mut lists = lists.into_iter();
+            let mut stopped = Vec::new();
+            let result = free_from_background(args, || lists.next().unwrap_or(Value::Null), |id| { stopped.push(id.to_string()); Ok(()) }, || {});
+            (result, stopped)
+        };
+        assert_eq!(run(vec![running.clone(), gone.clone()], &resume), (Ok(()), vec!["67e31870".to_string()]));
+        assert_eq!(run(vec![running.clone(), running.clone(), gone.clone()], &["--resume=67e31870-7aed"]), (Ok(()), vec!["67e31870".to_string()]), "the resume waits until the stop has taken");
+        assert_eq!(run(vec![gone.clone()], &resume), (Ok(()), vec![]), "a conversation no background session holds resumes as it is");
+        assert_eq!(run(vec![running.clone()], &["--session-id", "67e31870-7aed"]), (Ok(()), vec![]), "a new conversation stops nothing");
+        assert_eq!(run(vec![Value::Null], &resume), (Ok(()), vec![]), "a Claude Code without agents --json holds no background session");
+        let busy = json!([{ "id": "67e31870", "kind": "background", "sessionId": "67e31870-7aed", "state": "working", "status": "busy" }]);
+        let (refused, stopped) = run(vec![busy], &resume);
+        assert!(refused.unwrap_err().contains("working on conversation 67e31870-7aed") && stopped.is_empty(), "a session mid-turn is never stopped");
+        let stopped = json!([{ "id": "67e31870", "kind": "background", "sessionId": "67e31870-7aed", "state": "stopped" }]);
+        assert_eq!(run(vec![stopped], &resume), (Ok(()), vec![]), "a stopped session no longer holds its conversation");
+        let (stuck, _) = run(vec![running; STOP_LOOKS + 2], &resume);
+        assert!(stuck.unwrap_err().contains("claude stop 67e31870"), "a session that will not stop is named with the command that stops it");
     }
 
     #[test]
