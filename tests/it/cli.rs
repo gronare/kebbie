@@ -1051,8 +1051,12 @@ fn sessions(lab: &Lab) -> Sessions {
     let (notes, api, worker) = (worktree("notes", 2), worktree("api", 3), worktree("worker", 4));
     fs::create_dir_all(lab.state.join("sessions")).unwrap();
     for task in ["billing", "notes", "api", "worker"] {
-        fs::write(lab.state.join("sessions").join(format!("{task}@app")), format!(r#"{{"agent":"claude","session":"s-{task}","profile":"task"}}"#)).unwrap();
+        let profile = if task == "billing" { "deep" } else { "task" };
+        fs::write(lab.state.join("sessions").join(format!("{task}@app")), format!(r#"{{"agent":"claude","session":"s-{task}","profile":"{profile}"}}"#)).unwrap();
     }
+    let profiles = lab.home.join(".config/kebbie/profiles");
+    fs::create_dir_all(&profiles).unwrap();
+    fs::write(profiles.join("deep.toml"), "agent = \"claude\"\nmodel = \"sonnet\"\neffort = \"high\"\n").unwrap();
     let own = lab.root.join("own");
     fs::create_dir_all(&own).unwrap();
     let transcripts_of = |dir: &Path| lab.home.join(".claude/projects").join(dir.to_string_lossy().chars().map(|character| if character.is_ascii_alphanumeric() { character } else { '-' }).collect::<String>());
@@ -1084,7 +1088,8 @@ fn sessions(lab: &Lab) -> Sessions {
     fs::write(answers.join("workspace-list.json"), r#"{"result":{"workspaces":[]}}"#).unwrap();
     fs::write(answers.join("pane-list.json"), r#"{"result":{"panes":[]}}"#).unwrap();
     let process = |cwd: &Path| format!(r#"{{"result":{{"process_info":{{"foreground_process_group_id":{pid},"shell_pid":1,"foreground_processes":[{{"argv0":"claude","argv":["claude","--model","opus","--resume","old-id","an old prompt"],"cwd":"{}","pid":{pid}}}]}}}}}}"#, cwd.display());
-    fs::write(answers.join("process.json"), process(&work)).unwrap();
+    let restored = format!(r#"{{"result":{{"process_info":{{"foreground_process_group_id":{pid},"shell_pid":1,"foreground_processes":[{{"argv0":"claude","argv":["claude","--resume","s-billing"],"cwd":"{}","pid":{pid}}}]}}}}}}"#, work.display());
+    fs::write(answers.join("process.json"), restored).unwrap();
     for (pane, dir) in [("p_mine", &own), ("p_notes", &notes), ("p_api", &api), ("p_worker", &worker)] {
         fs::write(answers.join(format!("process-{pane}.json")), process(dir)).unwrap();
     }
@@ -1124,7 +1129,7 @@ impl Lab {
 }
 
 #[test]
-fn update_restarts_the_idle_session_at_once_with_its_flags_and_says_what_waits_for_the_others() {
+fn update_restarts_the_idle_session_at_once_with_its_tasks_flags_and_says_what_waits_for_the_others() {
     let lab = Lab::new("update-restart");
     let sessions = sessions(&lab);
     fs::write(&lab.config, "[update]\nchannel = \"main\"\n\n[keeper]\nenabled = false\n").unwrap();
@@ -1147,7 +1152,7 @@ fn update_restarts_the_idle_session_at_once_with_its_flags_and_says_what_waits_f
     let start = lab.herdr_calls().into_iter().find(|call| call[..2] == ["agent", "start"]).unwrap();
     let roles = lab.state.join("roles");
     let (settings, role) = (roles.join("billing@app.settings.json").display().to_string(), roles.join("billing@app.md").display().to_string());
-    assert_eq!(start[2..], ["billing", "--kind", "claude", "--pane", "p_billing", "--", "--model", "opus", "--settings", &settings, "--append-system-prompt-file", &role, "--resume", "s-billing"].map(str::to_string), "the same flags with the task's role, the old conversation and prompt dropped");
+    assert_eq!(start[2..], ["billing", "--kind", "claude", "--pane", "p_billing", "--", "--model", "sonnet", "--effort", "high", "--settings", &settings, "--append-system-prompt-file", &role, "--resume", "s-billing"].map(str::to_string), "a task's Claude a terminal restored as a bare resume gets the flags a start gives it, its profile's model and effort with its role");
     for pane in ["p_notes", "p_api", "p_worker", "p_ghost"] {
         assert!(!lab.touched(pane), "{pane} is focused, busy, working in the background or unknown, and must not be restarted");
     }

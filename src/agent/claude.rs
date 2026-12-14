@@ -532,21 +532,6 @@ pub fn lacks_role(argv: &[String]) -> bool {
     ROLE_FLAGS.iter().any(|flag| value_of(argv, flag).is_none_or(|file| !Path::new(file).is_file()))
 }
 
-pub fn with_role(args: &[String], settings: &Path, role: &Path) -> Vec<String> {
-    let mut kept = Vec::new();
-    let mut words = args.iter();
-    while let Some(word) = words.next() {
-        if ROLE_FLAGS.contains(&word.as_str()) {
-            words.next();
-        } else if !ROLE_FLAGS.iter().any(|flag| word.starts_with(&format!("{flag}="))) {
-            kept.push(word.clone());
-        }
-    }
-    let at = kept.iter().rposition(|word| word == "--resume").unwrap_or(kept.len());
-    kept.splice(at..at, ["--settings".to_string(), settings.to_string_lossy().to_string(), "--append-system-prompt-file".to_string(), role.to_string_lossy().to_string()]);
-    kept
-}
-
 const REVIEW_TOOLS: &str = "Read,Grep,Glob,Bash";
 const REVIEW_ALLOWED: [&str; 6] = ["Read", "Grep", "Glob", "Bash(git log:*)", "Bash(git diff:*)", "Bash(git show:*)"];
 

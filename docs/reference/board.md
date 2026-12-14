@@ -1074,7 +1074,7 @@ The selected row shows its role in its two layers: kebbie's own role, from the i
 - A review profile, the `reviewer` and each of yours with `kind = "review"`, takes only an agent, a model, an effort and a role, and its kebbie role is the review skill, `skills/review/SKILL.md`. It starts from another review profile, and is never offered as a task's start or as `task.profile`.
 - The row of the profile [`review.profile`](configuration.md#review-and-docs) names shows the model `kebbie review` runs: `review.model` when it is set, with its layer, ahead of the profile's own. `m` on it writes `review.model` in config.toml, and its default removes the key; `e` sets the profile's effort.
 - `review.profile` and `review.second` under Review & docs are picks of the review profiles whose agent setup chose, each with its agent, model and effort; `review.second` adds None and Always, and leaves out the profile `review.profile` names.
-- A task already running keeps its model and effort; the next start takes the new ones.
+- A task already running keeps its model and effort until it restarts: `kebbie restart` and the next start take the new ones.
 - Codex's list is read, never written. Without it, `m` offers Codex's default and a model you type.
 - A change to a key from a `team link` asks first: `t` changes the team's file for everyone who links it, `o` makes the link a file of this machine's own with the change.
 - `task.rules_skill` and `worktree.setup_skill` offer kebbie's skill, your skill by name, a Markdown file by path, or a copy of kebbie's skill in `~/.claude/skills/<name>` to edit, which the key then names.

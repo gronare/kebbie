@@ -141,7 +141,7 @@ Everything kebbie knows about Claude Code and Codex sits behind the `Agent` type
 - the start-up questions it answers or leaves to you, such as the folder's trust,
 - how its screen is read: its input box, and the marks of its own menus, so the lead hears a prompt in a task's pane from either agent,
 - how it is ended, where its conversation is kept and which messages in it are yours,
-- how a running session is resumed with its own flags.
+- how a running session is resumed: a task's agent with the flags a start of the task gives it.
 
 The rest of kebbie, from the pool and the worktrees to the push block, the messages, the questions, the board and the routines, asks the seam and knows nothing of either CLI.
 

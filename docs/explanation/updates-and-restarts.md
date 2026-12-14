@@ -109,13 +109,13 @@ kebbie restarts a Codex only in a task: the lead is Claude, and your own Codex s
 
 ## A restart keeps the conversation
 
-A restart is `claude --resume <session id>` in the same pane, with the process's own flags such as `--model`, `--permission-mode` and `--add-dir`. The conversation stays, and the new process loads the new Claude Code, plugins, MCP servers and hooks. When Claude Code's background service still runs that conversation, as `claude agents` lists it, kebbie stops it with `claude stop` first, which keeps the conversation, since Claude Code will not resume a session it runs in the background. One still working on a turn there is not stopped: the restart fails with that reason, and the next one goes ahead once the turn ends.
+A restart is `claude --resume <session id>` in the same pane. A task's Claude gets the arguments a start of the task gets today, as a Codex task does below, so flags added to its process by hand, such as `--add-dir`, are not kept. The conversation stays, and the new process loads the new Claude Code, plugins, MCP servers and hooks. When Claude Code's background service still runs that conversation, as `claude agents` lists it, kebbie stops it with `claude stop` first, which keeps the conversation, since Claude Code will not resume a session it runs in the background. One still working on a turn there is not stopped: the restart fails with that reason, and the next one goes ahead once the turn ends.
 
 kebbie ends the old process with escape and ctrl-c, then watches the pane for up to a minute, sending nothing more, until the shell is back, and resumes the moment it is. A Claude that takes many seconds to save and run its exit hooks is resumed all the same; one still running after that minute fails the restart, and the board says so.
 
 A Codex task restarts with `codex resume <session id>` in its pane, with the arguments a start of the task gets today: its profile's model and effort, its permission mode, kebbie's sandbox and permissions, and kebbie's plugin enabled and trusted with the update check off. The flags its old process ran with are not kept, so a task an older kebbie started picks up kebbie's current sandbox on its restart. Its role is written anew, and its `SessionStart` hook gives it to the resumed session.
 
-A task's Claude gets its role and settings written anew, as `kebbie start` writes them, in place of the ones it ran with, from the profile it started with. When that profile no longer loads, the task restarts as the built-in `task`, and the lead is told which file failed and why. The lead is restarted through `kebbie lead --restart`, which also rewrites its role.
+A task's Claude restarts with the arguments `kebbie start` gives it, from the profile it started with: its model and effort, its permission mode, and its role and settings written anew. The flags its old process ran with are not kept, so a task that herdr or a terminal restored as a bare `claude --resume` gets its profile's model back on its restart. When that profile no longer loads, the task restarts as the built-in `task`, and the lead is told which file failed and why. The lead is restarted through `kebbie lead --restart`, which also rewrites its role.
 
 ## An older kebbie resumes the newest conversation
 
@@ -216,7 +216,7 @@ The status line shows `↻ N stale` while sessions wait. With `restart.auto = fa
 
 ## Sessions kebbie cannot restart safely are skipped
 
-A session kebbie cannot restart safely is skipped with the reason: one whose session id herdr and the task's record do not know, one in a task's worktree that is not the session kebbie recorded for that task (a closed task's Claude left open in a worktree another task now holds is never resumed with that task's role), a Claude whose command line cannot be read or has an option kebbie does not know, whose Claude runs in another folder than its pane, or whose conversation file or Codex rollout is missing. A Codex task whose profile no longer loads, or no longer runs Codex, is skipped with the profile and its error, since a Claude task falls back to the built-in task's role and a Codex session must not.
+A session kebbie cannot restart safely is skipped with the reason: one whose session id herdr and the task's record do not know, one in a task's worktree that is not the session kebbie recorded for that task (a closed task's Claude left open in a worktree another task now holds is never resumed with that task's role), a lead whose command line cannot be read or has an option kebbie does not know, a Claude task whose profile runs Codex now, a Claude that runs in another folder than its pane, or whose conversation file or Codex rollout is missing. A Codex task whose profile no longer loads, or no longer runs Codex, is skipped with the profile and its error, since a Claude task falls back to the built-in task's role and a Codex session must not.
 
 ## The update names only what needs you
 
@@ -312,7 +312,7 @@ Any other program comes back as a bare shell, the board in the lead Space too. S
 - A board already running, or a program of your own in that pane, is left alone.
 - Without a lead Space it does nothing.
 
-herdr resumes each Claude as a plain `claude --resume <session id>`, without the role and settings kebbie started it with. So once the lead's Claude is back, the same background kebbie restarts the lead and every task that herdr resumed that way, resuming the same conversation with its role and settings. It does this at once, with `restart.auto` off or you in the pane, but never mid-turn or over an input box that holds text or cannot be read. A session it leaves, or one herdr resumes later, is restarted by the keeper as any stale session is.
+herdr resumes each Claude as a plain `claude --resume <session id>`, without the role, settings and profile flags kebbie started it with. So once the lead's Claude is back, the same background kebbie restarts the lead and every task that herdr resumed that way, resuming the same conversation with its role, settings and its profile's model and effort. It does this at once, with `restart.auto` off or you in the pane, but never mid-turn or over an input box that holds text or cannot be read. A session it leaves, or one herdr resumes later, is restarted by the keeper as any stale session is.
 
 kebbie holds back a session that a restart left without its role, rather than restart it in a loop, but only the Claude that restart started. After the next reboot or herdr restart, herdr's plain resume is a new Claude, and kebbie gives it its role again.
 

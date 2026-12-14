@@ -761,18 +761,23 @@ pub(crate) fn not_the_tasks_session(task: &str, repo: &Path, session: &str) -> O
     (recorded.as_deref() != Some(session)).then(|| format!("its conversation is not {}'s, whose worktree it runs in: {}", peers::address(task, &name_of(repo)), recorded.map_or_else(|| "that task has no conversation of its own".to_string(), |id| format!("that task's is {id}"))))
 }
 
-pub(crate) fn task_role(cwd: &Path, session: &str) -> Result<Option<(PathBuf, PathBuf)>> {
-    running_task(cwd, session, |place| prepared_told(place).map(|prepared| (prepared.settings, prepared.role)))
-}
-
-// A task's Codex resumes with the arguments a start of the task has now, so its profile, sandbox and plugin are kebbie's of today, never an older kebbie's flags.
-pub(crate) fn codex_resume_args(cwd: &Path, session: &str) -> Result<Option<Vec<String>>> {
+// A task's agent resumes with the arguments a start of the task has now, so its profile's model and effort, sandbox and plugin are kebbie's of today, never the flags its process happened to run with.
+pub(crate) fn task_resume_args(cwd: &Path, session: &str, running: Agent) -> Result<Option<Vec<String>>> {
     running_task(cwd, session, |place| {
         let profile = profile_to_start(place.profile, place.task)?;
+        runs_as(running, &profile)?;
         let prepared = prepared_told(place)?;
         let place = Launch { profile: &profile, worktree: place.worktree.clone(), ..*place };
         Ok(task_args(&place, &prepared, &codex_session(profile.agent), &codex_roots(profile.agent), &Session::Resume(session.to_string())))
     })
+}
+
+// A session resumes only as the agent it is, so a profile changed to the other agent since the start waits for kebbie start.
+fn runs_as(running: Agent, profile: &Profile) -> Result<()> {
+    if profile.agent == running {
+        return Ok(());
+    }
+    Err(format!("its profile \"{}\" runs {} now, and a {} conversation does not resume in it; start the task again with kebbie start", profile.name, profile.agent.name(), running.name()))
 }
 
 fn prepared_told(place: &Launch) -> Result<Prepared> {
@@ -1224,7 +1229,7 @@ mod tests {
     }
 
     #[test]
-    fn a_restarted_codex_task_resumes_with_the_args_a_start_of_it_has_now() {
+    fn a_restarted_task_resumes_with_the_args_a_start_of_it_has_now() {
         let coder = Profile { name: "coder".to_string(), agent: Agent::Codex, model: Some("gpt-6.1-sol".to_string()), effort: Some("high".to_string()), ..profiles::built_in(profiles::TASK).unwrap() };
         let place = |profile| Launch { repo: Path::new("/src/app"), task: "hub-leave-message", mode: None, profile, setup_skill: "", setup_command: None, rules_skill: "", worktree: PathBuf::from("/src/wt1.app"), vault: false, note: None };
         let prepared = Prepared { settings: PathBuf::from("/s/roles/hub-leave-message@app.settings.json"), role: PathBuf::from("/s/roles/hub-leave-message@app.md"), sandboxed: true, git_dir: PathBuf::from("/src/app/.git/worktrees/wt1.app"), tmp: PathBuf::from("/tmp/kebbie-501/wt1.app-a1b2c3"), notice: None };
@@ -1236,9 +1241,17 @@ mod tests {
         let changed = Profile { model: Some("gpt-6.2".to_string()), ..coder.clone() };
         let resumed = task_args(&place(&changed), &prepared, &codex, &[], &Session::Resume("019b3136".to_string()));
         assert!(resumed.windows(2).any(|pair| pair == ["--model", "gpt-6.2"]) && !resumed.iter().any(|arg| arg == "gpt-6.1-sol"), "a profile changed since the start is the one the restart runs: {resumed:?}");
+        let designer = Profile { name: "designer".to_string(), model: Some("opus".to_string()), effort: Some("max".to_string()), ..profiles::built_in(profiles::TASK).unwrap() };
+        let fresh = task_args(&place(&designer), &prepared, &codex, &[], &Session::New("x".to_string()));
+        let resumed = task_args(&place(&designer), &prepared, &codex, &[], &Session::Resume("1b2c".to_string()));
+        assert_eq!(resumed, [&fresh[..fresh.len() - 2], &["--resume".to_string(), "1b2c".to_string()]].concat(), "a restarted Claude task runs the start's arguments, resuming its session");
+        assert!(resumed.windows(2).any(|pair| pair == ["--model", "opus"]) && resumed.windows(2).any(|pair| pair == ["--effort", "max"]) && resumed.windows(2).any(|pair| pair == ["--append-system-prompt-file", "/s/roles/hub-leave-message@app.md"]), "its profile's model and effort come back with its role: {resumed:?}");
         let source = include_str!("launch.rs");
         let body = |name: &str| { let start = source.find(&format!("\nfn {name}(")).or_else(|| source.find(&format!("\npub(crate) fn {name}("))).unwrap(); &source[start..start + source[start..].find("\n}\n").unwrap()] };
-        assert!(body("launch").contains("task_args(") && body("codex_resume_args").contains("task_args(") && body("codex_resume_args").contains("prepared_told(place)") && body("codex_resume_args").contains("profile_to_start("), "a restart and a start build a task's Codex arguments the same way");
+        assert!(body("launch").contains("task_args(") && body("task_resume_args").contains("task_args(") && body("task_resume_args").contains("prepared_told(place)") && body("task_resume_args").contains("profile_to_start("), "a restart and a start build a task's arguments the same way");
+        assert!(body("task_resume_args").find("runs_as(running, &profile)?").unwrap() < body("task_resume_args").find("prepared_told(place)").unwrap(), "the agent is checked before anything is written");
+        assert_eq!(runs_as(Agent::Claude, &designer), Ok(()));
+        assert!(runs_as(Agent::Claude, &coder).unwrap_err().contains("runs Codex now, and a Claude conversation does not resume in it"), "a Claude session is never started with a Codex profile's arguments");
     }
 
     #[test]
@@ -1467,9 +1480,8 @@ mod tests {
         let (dir, origin, slot, _) = crate::tasks::test_support::task_with_a_commit("taken");
         let task = slot.task.clone().unwrap();
         let file = session_file(&task, &dir).unwrap();
-        let refused = task_role(&slot.path, "old").unwrap_err();
+        let refused = task_resume_args(&slot.path, "old", Agent::Claude).unwrap_err();
         assert!(refused.contains("is not taken@") && refused.contains("no conversation of its own"), "a closed task's session in the worktree another task now holds is not resumed with that task's role: {refused}");
-        assert!(codex_resume_args(&slot.path, "old").is_err(), "nor is a Codex");
         crate::state::write(&file, record_text(&Record { session: Some("own".to_string()), agent: Some("claude".to_string()), ..Record::default() })).unwrap();
         assert!(not_the_tasks_session(&task, &dir, "old").is_some_and(|why| why.contains("that task's is own")));
         assert_eq!(not_the_tasks_session(&task, &dir, "own"), None, "the task's own session is restarted as before");
@@ -1698,7 +1710,7 @@ mod tests {
         let body = |name: &str| { let start = source.find(&format!("\nfn {name}(")).or_else(|| source.find(&format!("\npub fn {name}("))).or_else(|| source.find(&format!("\npub(crate) fn {name}("))).unwrap(); &source[start..start + source[start..].find("\n}\n").unwrap()] };
         assert!(body("launch").contains("profile: Some(profile.name.clone())") && body("launch").contains("record_text(&record)"), "every start records the profile it ran with");
         assert!(body("begin").contains("recorded_session(&task, &repo).profile") && body("begin").find("task_profile(").unwrap() < body("begin").find("fetch(").unwrap(), "a running task keeps its profile, and a missing one is refused before a worktree is claimed");
-        assert!(body("running_task<T>").contains("let record = recorded_session(&task, &repo);") && body("running_task<T>").contains("task_profile(&repo, None, record.profile.as_deref())") && body("task_role").contains("running_task(cwd,") && body("codex_resume_args").contains("running_task(cwd,"), "kebbie restart writes the role and settings of the profile the task started with");
+        assert!(body("running_task<T>").contains("let record = recorded_session(&task, &repo);") && body("running_task<T>").contains("task_profile(&repo, None, record.profile.as_deref())") && body("task_resume_args").contains("running_task(cwd,"), "kebbie restart writes the role and settings of the profile the task started with");
         assert!(body("begin").contains("detail(\"careful\", why)") && body("running_task<T>").contains("messages::to_lead_about(&address, messages::ToLead::TaskRestarted, &said)"), "a recorded profile that no longer loads is said where the restart reports, and the restart goes on");
     }
 

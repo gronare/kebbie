@@ -963,7 +963,7 @@ After a ready report the keeper starts the reviewer. It checks the commits again
 | `kebbie keeper --start` | Start the keeper in the background unless one runs. Says `off` while `keeper.enabled = false`. |
 | `kebbie keeper --stop` | Stop the keeper. It finishes the routine under way first. |
 
-`--from` and `--stable` cannot be combined. On a `kebbie restart`, a task's Claude gets its role and settings written anew. After `kebbie keeper --stop`, the board or herdr's next startup starts the keeper again; `keeper.enabled = false` keeps it off.
+`--from` and `--stable` cannot be combined. On a `kebbie restart`, a task's Claude gets the arguments a start gives it: its profile's model and effort, its permission mode, and its role and settings written anew. After `kebbie keeper --stop`, the board or herdr's next startup starts the keeper again; `keeper.enabled = false` keeps it off.
 
 ### `kebbie docs`
 

@@ -235,13 +235,6 @@ impl Agent {
         }
     }
 
-    pub fn with_role(self, args: &[String], settings: &Path, role: &Path) -> Vec<String> {
-        match self {
-            Agent::Claude => claude::with_role(args, settings, role),
-            Agent::Codex => codex::with_role(args),
-        }
-    }
-
     pub fn reviewer_command(self, reviewer: &Reviewer) -> (&'static str, Vec<String>) {
         match self {
             Agent::Claude => ("claude", claude::reviewer_args(reviewer)),

@@ -16,7 +16,6 @@ pub const PLUGIN_ID: &str = "kebbie@kebbie-tasks";
 const MARKETPLACE: &str = "kebbie-tasks";
 const NAME: &str = "kebbie";
 const OLD_MARKETPLACE: &str = "kebbie";
-const OLD_ENABLE: &str = "plugins.kebbie@kebbie.enabled=true";
 const MARKETPLACE_FILES: [&str; 4] = [".agents/plugins/marketplace.json", ".agents/plugins/api_marketplace.json", ".claude-plugin/marketplace.json", ".cursor-plugin/marketplace.json"];
 const MANIFEST: &str = ".codex-plugin/plugin.json";
 const HOOKS_FILE: &str = "hooks/hooks.json";
@@ -497,22 +496,6 @@ fn has_config(args: &[String], value: &str) -> bool {
 // A task's Codex without kebbie's plugin enabled and trusted runs none of its hooks, so it never reports.
 pub fn lacks_role(argv: &[String]) -> bool {
     !has_config(argv, &enable_override()) || !has_config(argv, &trust_override())
-}
-
-pub fn with_role(args: &[String]) -> Vec<String> {
-    let mut kept = Vec::new();
-    let mut words = args.iter().peekable();
-    while let Some(word) = words.next() {
-        let ours = |value: &String| value == &enable_override() || value == OLD_ENABLE || value == NO_UPDATE_CHECK || value.starts_with("hooks.state=") || value.starts_with("tui.terminal_title=");
-        if (word == "-c" || word == "--config") && words.peek().is_some_and(|value| ours(value)) {
-            words.next();
-        } else {
-            kept.push(word.clone());
-        }
-    }
-    let at = if kept.first().is_some_and(|word| word == "resume") { kept.len().saturating_sub(1).max(1) } else { kept.len() };
-    kept.splice(at..at, plugin_args());
-    kept
 }
 
 fn rollouts(home: &Path) -> Vec<PathBuf> {
@@ -1202,7 +1185,7 @@ mod tests {
         for sandboxed in [true, false] {
             let started = start_args(None, &profile(None, None), &files(sandboxed, Some(Path::new(TMP)), &[]), &Session::New("x".to_string()));
             let argv: Vec<String> = std::iter::once("codex".to_string()).chain(started.iter().cloned()).collect();
-            let resumed = with_role(&crate::agent::Agent::Codex.resume_args(&argv, "019b3136").unwrap());
+            let resumed = crate::agent::Agent::Codex.resume_args(&argv, "019b3136").unwrap();
             let restarted = start_args(None, &profile(None, None), &files(sandboxed, Some(Path::new(TMP)), &[]), &Session::Resume("019b3136".to_string()));
             for args in [&started, &resumed, &restarted] {
                 let count = |key: &str| value_of(args, key).len();
@@ -1550,7 +1533,7 @@ mod tests {
             let args = start_args(None, &profile(None, None), &files(true, None, &[]), &session);
             assert!(after(&args, "-c").contains(&"check_for_update_on_startup=false"), "codex-rs/tui/src/updates.rs reads config.check_for_update_on_startup before it shows tui/src/update_prompt.rs: {args:?}");
         }
-        let resumed = with_role(&crate::agent::Agent::Codex.resume_args(&["codex".to_string(), "-c".to_string(), NO_UPDATE_CHECK.to_string()], "id").unwrap());
+        let resumed = crate::agent::Agent::Codex.resume_args(&["codex".to_string(), "-c".to_string(), NO_UPDATE_CHECK.to_string()], "id").unwrap();
         assert_eq!(resumed.iter().filter(|word| *word == NO_UPDATE_CHECK).count(), 1, "a restart keeps the check off once: {resumed:?}");
         assert_eq!((SCREENS.held)(UPDATE), Some(Started::AwaitsUpdate), "a Codex that checks anyway, as under a managed config, holds the start on tui/src/update_prompt.rs");
         assert_eq!(startup_question(UPDATE), Some(Started::AwaitsUpdate));
@@ -1608,8 +1591,6 @@ mod tests {
         assert!(after(&args, "-c").contains(&"tui.terminal_title=[\"activity\",\"thread-name\",\"project-name\"]"), "config/src/types.rs: when unset the TUI shows activity, thread-name and project-name; a user's own list would hide Action Required or the thread title: {args:?}");
         let parsed: toml::Table = TITLE_ITEMS.replacen("tui.terminal_title=", "items = ", 1).parse().unwrap();
         assert_eq!(parsed["items"].as_array().map(Vec::len), Some(3), "the value parses as a TOML list");
-        let restarted = with_role(&with_role(&args));
-        assert_eq!(restarted.iter().filter(|word| *word == TITLE_ITEMS).count(), 1, "a restart keeps it once: {restarted:?}");
     }
 
     #[test]
@@ -1663,10 +1644,6 @@ mod tests {
         let piped: Vec<String> = ["codex", "--sandbox", "workspace-write", "-"].map(str::to_string).to_vec();
         assert_eq!(crate::agent::Agent::Codex.resume_args(&piped, "new-id").unwrap(), ["resume", "--sandbox", "workspace-write", "new-id"], "a lone - is Codex's prompt word, as it is Claude's");
         assert!(lacks_role(&argv), "an old trust entry does not count");
-        let fixed = with_role(&argv[1..]);
-        assert!(!lacks_role(&fixed) && fixed.last().map(String::as_str) == Some("old-id"), "{fixed:?}");
-        assert_eq!(fixed.iter().filter(|word| *word == "plugins.kebbie@kebbie-tasks.enabled=true").count(), 1);
-        assert!(!fixed.iter().any(|word| word == "plugins.kebbie@kebbie.enabled=true"), "kebbie@kebbie, which a repo's marketplace replaces, goes: {fixed:?}");
     }
 
     #[test]

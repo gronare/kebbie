@@ -700,7 +700,7 @@ fn wait_for_agent(pane: &str, name: &str) -> Result<()> {
 }
 
 // The bool is whether the agent resumed its conversation, as the lead starts a new one when it has none to resume.
-fn perform(pane: &Pane, own: Option<&Path>, args: Option<&[String]>, session: &str, lead: bool) -> Result<(tasks::Started, bool)> {
+fn perform(pane: &Pane, own: Option<&Path>, session: &str, lead: bool) -> Result<(tasks::Started, bool)> {
     if lead {
         return match sh::attempt(&crate::peers::kebbie_command()?, &["lead", "--restart", "--anyway"], None)? {
             Ok(said) => Ok((tasks::Started::Ready, said.contains(crate::lead::RESUMING))),
@@ -711,13 +711,7 @@ fn perform(pane: &Pane, own: Option<&Path>, args: Option<&[String]>, session: &s
     if pane.agent == Agent::Codex {
         crate::agent::codex::ready_to_start(crate::agent::codex::home().as_deref(), &crate::peers::kebbie_command()?)?;
     }
-    let args = match args {
-        Some(args) => {
-            let role = own.or(pane.cwd.as_deref()).map(|cwd| tasks::task_role(cwd, session)).transpose()?.flatten();
-            role.map_or_else(|| args.to_vec(), |(settings, role)| pane.agent.with_role(args, &settings, &role))
-        }
-        None => own.or(pane.cwd.as_deref()).map(|cwd| tasks::codex_resume_args(cwd, session)).transpose()?.flatten().ok_or("its task is not found")?,
-    };
+    let args = own.or(pane.cwd.as_deref()).map(|cwd| tasks::task_resume_args(cwd, session, pane.agent)).transpose()?.flatten().ok_or("its task is not found")?;
     pane.agent.end(&pane.pane)?;
     // A Claude started in a worktree from a pane in the main checkout resumes only from the worktree, where its conversation is kept.
     if let Some(own) = own.filter(|own| pane.cwd.as_deref().is_none_or(|shell| !same_folder(own, shell))) {
@@ -828,12 +822,12 @@ pub fn with_screen(mode: Mode, verdict: Verdict, agent: Agent, title: &str, unpr
     with_draft(mode, verdict, || screen.map_or(Draft::Unreadable, |screen| agent.draft(&screen)))
 }
 
-// None is a task's Codex, whose arguments are its task's as a start gives them now; any other pane resumes with its own command line's flags.
-fn resume_from(agent: Agent, argv: Option<&[String]>, session: &str, in_task: bool) -> std::result::Result<Option<Vec<String>>, String> {
-    if agent == Agent::Codex && in_task {
-        return Ok(None);
+// A task's agent resumes with its task's arguments as a start gives them now, so only the lead's command line has to be one kebbie can resume.
+fn resumable(agent: Agent, argv: Option<&[String]>, session: &str, in_task: bool) -> std::result::Result<(), String> {
+    if in_task {
+        return Ok(());
     }
-    argv.ok_or("its command line cannot be read".to_string()).and_then(|argv| agent.resume_args(argv, session)).map(Some)
+    argv.ok_or("its command line cannot be read".to_string()).and_then(|argv| agent.resume_args(argv, session)).map(|_| ())
 }
 
 fn task_address(cwd: Option<&Path>) -> Option<String> {
@@ -1081,7 +1075,7 @@ pub fn run_counted(mode: Mode, memory: &mut Memory, only: Option<&str>, counted:
             lines.push(Line { label: pane.label.clone(), said: format!("{HELD}{why}"), stale: lead, reasons: reasons.clone() });
             continue;
         }
-        let args = resume_from(pane.agent, process.argv.as_deref(), &session, task.is_some());
+        let args = resumable(pane.agent, process.argv.as_deref(), &session, task.is_some());
         let transcript = pane.agent.home().and_then(|home| pane.agent.session_transcript(&home, cwd.as_deref(), &session));
         let mode = mode_for(mode, lead);
         let entry = asked_for(&asked, &session, process.pid);
@@ -1114,7 +1108,7 @@ pub fn run_counted(mode: Mode, memory: &mut Memory, only: Option<&str>, counted:
             lines.push(Line { reasons: if verdict.stale() { reasons.clone() } else { Vec::new() }, ..line(&verdict) });
             continue;
         }
-        let done = SessionLock::take(&state, &session).and_then(|_lock| perform(&pane, process.cwd.as_deref(), args.as_ref().map_or(Some(&[][..]), Option::as_deref), &session, lead));
+        let done = SessionLock::take(&state, &session).and_then(|_lock| perform(&pane, process.cwd.as_deref(), &session, lead));
         let record = after_restart(record, done.is_ok().then(|| spawned(&pane)).flatten());
         if note_attempt(&mut restarted, &session, record, &done) {
             crate::state::write(&restarted_file(&state)?, Value::Object(restarted.clone()).to_string())?;
@@ -1206,7 +1200,7 @@ mod tests {
         assert!(!ours(&other, None, Some("w-lead")), "a Claude of the user's own outside a task is left alone");
         assert!(!ours(&other, None, None), "with no lead Space nothing outside a task is kebbie's");
     }
-    use crate::agent::claude::{lacks_role, with_role};
+    use crate::agent::claude::lacks_role;
 
     fn entry(at: u64, exe: &str, reasons: &[&str], kebbie: Option<&str>, started: Option<&str>) -> Value {
         json!({ "at": at, "exe": exe, "reasons": reasons, "kebbie": kebbie, "started": started })
@@ -1509,20 +1503,6 @@ mod tests {
     }
 
     #[test]
-    fn a_resumed_task_gets_its_settings_and_role_written_now_in_place_of_missing_or_stale_ones() {
-        let (settings, role) = (Path::new("/s/roles/billing@app.settings.json"), Path::new("/s/roles/billing@app.md"));
-        let fresh = ["--settings", "/s/roles/billing@app.settings.json", "--append-system-prompt-file", "/s/roles/billing@app.md", "--resume", "id"];
-        let bare = Agent::Claude.resume_args(&argv(&["claude", "--permission-mode", "acceptEdits", "--resume", "old"]), "id").unwrap();
-        assert_eq!(with_role(&bare, settings, role), [&["--permission-mode", "acceptEdits"][..], &fresh].concat(), "a session started before roles existed gets them on its resume");
-        let stale = Agent::Claude.resume_args(&argv(&["claude", "--settings", "/old/x.json", "--model=opus", "--append-system-prompt-file=/old/task.md", "--resume", "old"]), "id").unwrap();
-        assert_eq!(with_role(&stale, settings, role), [&["--model=opus"][..], &fresh].concat(), "an old path is replaced, never kept beside the new one");
-        let source = include_str!("restart.rs");
-        let perform = &source[source.find("\nfn perform(").unwrap()..];
-        let perform = &perform[..perform.find("\n}\n").unwrap()];
-        assert!(perform.find("tasks::task_role").unwrap() < perform.find(".end(&pane.pane)").unwrap() && perform.contains("with_role(args, &settings, &role)"), "every task Claude kebbie resumes runs with its settings and role, written before the old one ends");
-    }
-
-    #[test]
     fn a_task_claude_without_its_settings_or_role_file_is_told_apart() {
         let dir = scratch("role");
         let (settings, role) = (dir.join("t@r.settings.json"), dir.join("t@r.md"));
@@ -1749,17 +1729,18 @@ mod tests {
     }
 
     #[test]
-    fn a_task_codex_resumes_from_its_task_and_any_other_pane_from_its_own_command_line() {
+    fn a_task_resumes_from_its_task_and_the_lead_needs_a_command_line_kebbie_can_resume() {
         let old = argv(&["/Users/u/.local/bin/codex", "resume", "--model", "gpt-6.1-sol", "-c", "check_for_update_on_startup=false", "019b3136"]);
-        assert_eq!(resume_from(Agent::Codex, Some(&old), "019b3136", true), Ok(None), "an older kebbie's flags never reach a task's restart");
-        assert_eq!(resume_from(Agent::Codex, None, "019b3136", true), Ok(None), "a task's Codex needs no readable command line");
-        assert_eq!(resume_from(Agent::Codex, Some(&old), "019b3136", false), Ok(Some(argv(&["resume", "--model", "gpt-6.1-sol", "-c", "check_for_update_on_startup=false", "019b3136"]))));
-        assert_eq!(resume_from(Agent::Claude, Some(&argv(&["claude", "--model", "opus"])), "id", true), Ok(Some(argv(&["--model", "opus", "--resume", "id"]))), "a Claude keeps its own flags");
-        assert!(resume_from(Agent::Claude, None, "id", true).unwrap_err().contains("cannot be read"));
+        assert_eq!(resumable(Agent::Codex, Some(&old), "019b3136", true), Ok(()), "a task's Codex needs nothing of its command line");
+        assert_eq!(resumable(Agent::Codex, None, "019b3136", true), Ok(()), "a task's Codex needs no readable command line");
+        assert_eq!(resumable(Agent::Claude, Some(&argv(&["claude", "--resume", "id", "--frobnicate"])), "id", true), Ok(()), "a task's Claude restored with whatever flags restarts with its task's arguments");
+        assert_eq!(resumable(Agent::Claude, None, "id", true), Ok(()), "a task's Claude needs no readable command line");
+        assert_eq!(resumable(Agent::Claude, Some(&argv(&["claude", "--model", "opus"])), "id", false), Ok(()), "the lead's command line is one kebbie can resume");
+        assert!(resumable(Agent::Claude, None, "id", false).unwrap_err().contains("cannot be read"));
         let source = include_str!("restart.rs");
         let perform = &source[source.find("\nfn perform(").unwrap()..];
         let perform = &perform[..perform.find("\n}\n").unwrap()];
-        assert!(perform.find("tasks::codex_resume_args(cwd, session)").unwrap() < perform.find(".end(&pane.pane)").unwrap(), "a task's Codex arguments are built before the old one ends");
+        assert!(perform.find("tasks::task_resume_args(cwd, session, pane.agent)").unwrap() < perform.find(".end(&pane.pane)").unwrap() && !perform.contains("with_role("), "a task's arguments, a Claude's as a Codex's, are built from its task before the old one ends, never patched onto the process's own");
     }
 
     #[test]
