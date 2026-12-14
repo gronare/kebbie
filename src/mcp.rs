@@ -16,6 +16,9 @@ pub struct Tools<'a> {
     pub questions: &'a dyn Fn(&Caller) -> Result<String>,
     pub answer: Answer<'a>,
     pub tell: &'a dyn Fn(&Caller, &str, &str, bool) -> Result<String>,
+    pub side: &'a dyn Fn(&Caller, &str, &str) -> Result<String>,
+    pub side_bring: &'a dyn Fn(&Caller, &str) -> Result<String>,
+    pub side_answers: &'a dyn Fn(&Caller) -> Result<String>,
     pub push: &'a dyn Fn(&Caller, &str) -> Result<String>,
     pub start: &'a dyn Fn(&Caller, &str, &str, &str) -> Result<String>,
     pub backlog_add: &'a dyn Fn(&Caller, &str, &str, &str) -> Result<String>,
@@ -32,6 +35,8 @@ fn needs(tool: &str, arguments: &Value) -> Option<Kind> {
         "answer" => Some(Kind::Answer),
         "tell" if arguments.get("to").and_then(Value::as_str).is_some_and(is_lead) => Some(Kind::LeadMessage),
         "tell" => Some(Kind::Answer),
+        "side" if arguments.get("to").and_then(Value::as_str).is_some_and(is_lead) => Some(Kind::LeadMessage),
+        "side" | "side_bring" => Some(Kind::Answer),
         "push" => Some(Kind::Push),
         "start" => Some(Kind::Start),
         "backlog_add" => Some(Kind::Idea),
@@ -63,6 +68,22 @@ fn list(refused: Refused) -> Value {
             },
             "required": ["to", "text"]
         } },
+        { "name": "side", "description": "Ask the lead or a working task something beside its turn, which goes on: a copy of its conversation answers, reading only, and the session never sees the question. Each question reads the whole conversation, so it costs what the conversation is long.", "inputSchema": {
+            "type": "object",
+            "properties": {
+                "to": { "type": "string", "description": "lead, a task's name, or task@repo." },
+                "question": { "type": "string", "description": "What you want to know." }
+            },
+            "required": ["to", "question"]
+        } },
+        { "name": "side_answers", "description": "Your side answers still to bring back, with their ids; one that took longer than the connector waits lands here.", "inputSchema": none },
+        { "name": "side_bring", "description": "Send a side answer and its question to the session it is about, as your message; it goes in when its turn ends.", "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": { "type": "string", "description": "The answer's id, as side gives it." }
+            },
+            "required": ["id"]
+        } },
         { "name": "push", "description": "Push a ready task's branch to its repo's default branch, through every check a push from the board passes.", "inputSchema": {
             "type": "object",
             "properties": {
@@ -91,7 +112,8 @@ fn list(refused: Refused) -> Value {
     ] });
     let taken = |tool: &Value| match tool["name"].as_str() {
         Some("answer") => refused(Kind::Answer).is_none(),
-        Some("tell") => refused(Kind::LeadMessage).is_none() || refused(Kind::Answer).is_none(),
+        Some("tell" | "side") => refused(Kind::LeadMessage).is_none() || refused(Kind::Answer).is_none(),
+        Some("side_bring") => refused(Kind::Answer).is_none(),
         Some("push") => refused(Kind::Push).is_none(),
         Some("start") => refused(Kind::Start).is_none(),
         Some("backlog_add") => refused(Kind::Idea).is_none(),
@@ -125,6 +147,9 @@ fn call(caller: &Caller, params: &Value, tools: &Tools) -> std::result::Result<V
             (tools.answer)(caller, &id, choice, &text_of(&arguments, "comment").unwrap_or_default())
         }
         "tell" => (tools.tell)(caller, &required("to")?, &required("text")?, arguments.get("steer").and_then(Value::as_bool).unwrap_or(false)),
+        "side" => (tools.side)(caller, &required("to")?, &required("question")?),
+        "side_bring" => (tools.side_bring)(caller, &required("id")?),
+        "side_answers" => (tools.side_answers)(caller),
         "push" => (tools.push)(caller, &required("task")?),
         "start" => (tools.start)(caller, &required("repo")?, &required("prompt")?, &text_of(&arguments, "name").unwrap_or_default()),
         "backlog_add" => (tools.backlog_add)(caller, &required("text")?, &text_of(&arguments, "repo").unwrap_or_default(), &text_of(&arguments, "priority").unwrap_or_default()),
@@ -192,6 +217,22 @@ fn tell(caller: &Caller, to: &str, text: &str, steer: bool) -> Result<String> {
     Ok(said?.join("\n"))
 }
 
+const SIDE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+// The connector asks as the user, so its answers list and come back as the user's; past the wait the answer lands in side_answers, and the machine's other hub commands go on meanwhile.
+fn side(to: &str, question: &str) -> Result<String> {
+    let to = if is_lead(to) { to.to_string() } else { address_of(to)? };
+    let (sent, got) = std::sync::mpsc::channel();
+    let (address, question) = (to.clone(), question.to_string());
+    std::thread::spawn(move || {
+        let _ = sent.send(crate::side::asked_as(&Caller::User, &address, &question));
+    });
+    let Ok(asked) = got.recv_timeout(SIDE_WAIT) else {
+        return Ok(format!("{to} is still answering beside its turn; side_answers lists the answer once it lands."));
+    };
+    Ok(asked?.iter().map(|asked| format!("{} answers beside its turn, from a copy of its conversation:\n{}\n(side_bring with id {} sends it to the session)", asked.to, asked.answer.as_deref().unwrap_or_default(), asked.id)).collect::<Vec<_>>().join("\n\n"))
+}
+
 // A bare name stands for its task only while one repo has it running.
 fn address_of(task: &str) -> Result<String> {
     if task.contains('@') {
@@ -224,6 +265,9 @@ pub fn respond_here(caller: &Caller, request: &str, refused: Refused) -> Option<
         questions: &|caller| allowed(caller).and_then(|_| questions_text()),
         answer: &|caller, id, choice, comment| allowed(caller).and_then(|_| crate::questions::answer_as(caller, id, choice, comment).map_err(String::from)),
         tell: &|caller, to, text, steer| allowed(caller).and_then(|_| tell(caller, to, text, steer)),
+        side: &|caller, to, question| allowed(caller).and_then(|_| side(to, question)),
+        side_bring: &|caller, id| allowed(caller).and_then(|_| crate::side::bring(id)),
+        side_answers: &|caller| allowed(caller).map(|_| crate::side::list()),
         push: &|caller, task| allowed(caller).and_then(|_| address_of(task)).and_then(|address| done(crate::hub::commands::pushed(crate::tasks::push_as(caller, &address, None)))),
         start: &|caller, repo, prompt, name| allowed(caller).and_then(|_| done(crate::hub::start::start_task(caller, &kebbie_hub_protocol::StartTask { repo: repo.to_string(), name: name.to_string(), prompt: prompt.to_string() }))),
         backlog_add: &|caller, text, repo, priority| allowed(caller).and_then(|_| done(crate::hub::backlog::add(caller, text, repo, priority))),

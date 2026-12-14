@@ -29,6 +29,15 @@ fn with_refused<T>(seen: &Seen, refused: crate::mcp::Refused, run: impl FnOnce(&
             mark(format!("tell {to}: {text}{}", if steer { " (steered)" } else { "" }));
             Ok(format!("Told {to}."))
         },
+        side: &|caller, to, question| {
+            mark(format!("side {to}: {question} by {}", crate::permit::describe(caller)));
+            Ok(format!("{to} answers beside its turn"))
+        },
+        side_answers: &|_| Ok("No side answer waits for you.".to_string()),
+        side_bring: &|_, id| {
+            mark(format!("bring {id}"));
+            Ok("queued".to_string())
+        },
         push: &|caller, task| {
             mark(format!("push {task} by {}", crate::permit::describe(caller)));
             Ok("Pushed 9f3c2a1 to main".to_string())
@@ -63,7 +72,7 @@ fn the_tool_list_names_each_tool_with_a_schema_claude_can_call() {
     let seen = Seen { calls: RefCell::new(Vec::new()) };
     let listed = ask(&seen, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }));
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["status", "next", "questions", "answer", "tell", "push", "start", "backlog_add"]);
+    assert_eq!(names, ["status", "next", "questions", "answer", "tell", "side", "side_answers", "side_bring", "push", "start", "backlog_add"]);
     assert!(listed["result"]["tools"].as_array().unwrap().iter().all(|tool| tool["inputSchema"]["type"] == "object"));
     assert_eq!(listed["id"], 1);
 }
@@ -130,7 +139,7 @@ fn a_tool_hub_commands_leaves_out_is_not_listed_and_refused_with_the_machines_ow
     let respond_to = |request: Value| -> Value { serde_json::from_str(&with_refused(&seen, &refused, |tools| respond(&phone(), &request.to_string(), tools)).unwrap()).unwrap() };
     let listed = respond_to(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }));
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["status", "next", "questions", "tell", "push", "start", "backlog_add"], "tell still reaches the lead");
+    assert_eq!(names, ["status", "next", "questions", "tell", "side", "side_answers", "push", "start", "backlog_add"], "tell and side still reach the lead");
     let answered = respond_to(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "answer", "arguments": { "id": "q1" } } }));
     assert_eq!((answered["result"]["isError"].clone(), answered["result"]["content"][0]["text"].clone()), (json!(true), json!("Not answered: mac takes no answers from the hub.")));
     let to_task = respond_to(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "tell", "arguments": { "to": "fix@shop", "text": "hej" } } }));
@@ -165,4 +174,28 @@ fn an_idea_from_the_connector_is_filed_as_the_user_and_follows_hub_commands() {
     let added: Value = serde_json::from_str(&with_refused(&seen, &refused, |tools| respond(&phone(), &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "backlog_add", "arguments": { "text": "x" } } }).to_string(), tools)).unwrap()).unwrap();
     assert_eq!((added["result"]["isError"].clone(), added["result"]["content"][0]["text"].clone()), (json!(true), json!("Not added: mac takes no ideas from the hub.")));
     assert_eq!(seen.calls.borrow().len(), 2, "nothing filed past hub.commands");
+}
+
+#[test]
+fn a_side_question_from_the_connector_asks_as_the_user_and_follows_hub_commands_as_tell_does() {
+    let seen = Seen { calls: RefCell::new(Vec::new()) };
+    assert_eq!(call(&seen, "side", json!({ "to": "fix@shop", "question": "why per line?" }))["result"]["content"][0]["text"], "fix@shop answers beside its turn");
+    call(&seen, "side_bring", json!({ "id": "s1" }));
+    assert_eq!(call(&seen, "side_answers", json!({}))["result"]["content"][0]["text"], "No side answer waits for you.");
+    assert_eq!(call(&seen, "side", json!({ "to": "lead" }))["error"]["code"], -32602);
+    assert_eq!(seen.calls.borrow().as_slice(), ["side fix@shop: why per line? by the user, from claude.ai", "bring s1"]);
+    let refused = |kind: Kind| (kind == Kind::Answer).then(|| "Not asked: mac takes no answers from the hub.".to_string());
+    let respond_to = |request: Value| -> Value { serde_json::from_str(&with_refused(&seen, &refused, |tools| respond(&phone(), &request.to_string(), tools)).unwrap()).unwrap() };
+    let to_task = respond_to(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "side", "arguments": { "to": "fix@shop", "question": "q" } } }));
+    assert_eq!(to_task["result"]["isError"], true, "a side question to a task goes with answers, as a message to it does");
+    respond_to(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "side", "arguments": { "to": "lead", "question": "q" } } }));
+    assert_eq!(seen.calls.borrow().last().unwrap(), "side lead: q by the user, from claude.ai");
+}
+
+#[test]
+fn a_slow_side_answer_lets_the_hub_command_end_before_the_hubs_own_wait() {
+    assert!(SIDE_WAIT < std::time::Duration::from_secs(25), "the hub gives up on a call after 25 seconds");
+    let source = include_str!("../mcp.rs");
+    let body = &source[source.find("fn side(to: &str").unwrap()..source.find("// A bare name stands").unwrap()];
+    assert!(body.contains("std::thread::spawn") && body.contains("recv_timeout(SIDE_WAIT)") && body.contains("side_answers lists the answer"), "{body}");
 }
