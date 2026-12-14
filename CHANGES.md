@@ -39,6 +39,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- A test run on uncommitted changes is always recorded, also when kebbie cannot save the tree it ran on, and the task hears at once that it does not count for HEAD.
 - A restarted Claude task runs its profile's model and effort again, also after a terminal restored it as a plain resume.
 - Ready to push shows a task's ready subtasks as waiting on you only when task.require_accept is on.
 - A task in subtasks can no longer report ready with a next step asking you to review or accept them first.

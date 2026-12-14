@@ -915,6 +915,8 @@ const QUEUED: &str = "it waited for a build slot and never ran";
 const LOW_DISK: &str = "the disk under the worktree was too full for a build, so it never ran";
 const NEVER_ENDED: &str = "kebbie never saw it end";
 const PER_COMMIT: &str = "kebbie's own run of each commit";
+const UNSAVED: &str = "kebbie could not save the uncommitted changes it ran on, so it counts for no commit";
+const UNKEPT: &str = "kebbie could not write it to its state folder";
 const MOVED: &str = "a git command after it in the same line changed the code checked out, so kebbie cannot tell which commit it ran on";
 const BACKGROUND_GIVE_UP: u64 = 24 * 60 * 60;
 const UNVERIFIED: &str = " · unverified: recorded without a sandbox";
@@ -1047,12 +1049,16 @@ fn record_one(state: &Path, address: &str, worktree: &Path, input: &Value, ended
     let lint = is_lint(&runner, lint);
     let summary = if background.is_some() { None } else { summary(&output) };
     let (result, why) = if moved { (Outcome::Unknown, MOVED) } else if background.is_some() { (Outcome::Unknown, IN_BACKGROUND) } else if queued && summary.as_ref().is_none_or(|summary| summary.ran_none) { (Outcome::Unknown, held_back(&output)) } else { judged(finished, says, summary.as_ref()) };
-    let (sha, dirty, code) = snapshot(worktree).ok()?;
+    let (sha, dirty, code, saved) = match snapshot(worktree) {
+        Ok((sha, dirty, code)) => (sha, dirty, code, true),
+        Err(_) => (git(worktree, &["rev-parse", "HEAD"]).unwrap_or_default(), true, String::new(), false),
+    };
+    let (result, why, background) = if saved { (result, why, background) } else { (Outcome::Unknown, UNSAVED, None) };
     let command = if command.chars().count() > COMMAND_LIMIT { format!("{}…", command.chars().take(COMMAND_LIMIT).collect::<String>()) } else { command };
     let transcript = if background.as_deref().is_some_and(|id| !id.is_empty()) { input["transcript_path"].as_str().unwrap_or_default().to_string() } else { String::new() };
     let run = Run { command, runner, result, why: why.to_string(), exit, duration_ms: input["duration_ms"].as_u64(), summary: summary.map(|summary| summary.text).unwrap_or_default(), sha, dirty, code, at, background: background.unwrap_or_default(), transcript, says: Some(says), worktree: worktree.to_string_lossy().into_owned(), read_to: 0, sandboxed: crate::sandbox::marked(state, worktree), in_line, line, lint };
-    if !never_ran(&run) {
-        save(state, address, &run).ok()?;
+    if !never_ran(&run) && save(state, address, &run).is_err() {
+        return Some(Run { result: Outcome::Unknown, why: UNKEPT.to_string(), ..run });
     }
     Some(run)
 }
@@ -1078,12 +1084,10 @@ pub fn hook(address: &str, input: &str) -> String {
     let settled: Vec<Run> = state_dir().map(|state| settle(&state, address, &listed, crate::messages::now())).unwrap_or_default().into_iter().filter(|run| !run.lint).collect();
     let mut passed = passed_in(address, &settled);
     for run in recorded(address, &cwd, &listed, lint.as_deref(), input) {
-        match run.result {
-            Outcome::Passed if run.lint => {}
-            Outcome::Passed => passed = passed.or_else(|| passed_in(address, std::slice::from_ref(&run))),
-            Outcome::Unknown => said.push(unknown_context(&run)),
-            Outcome::Failed => {}
+        if run.result == Outcome::Passed && !run.lint {
+            passed = passed.or_else(|| passed_in(address, std::slice::from_ref(&run)));
         }
+        said.extend(ran_context(&run));
     }
     if let Some(worktree) = passed && let Ok(state) = state_dir() {
         crate::review::again_for_tests(&worktree, address, &crate::status::named(&state, address));
@@ -1113,12 +1117,30 @@ fn held_back(output: &str) -> &'static str {
     if crate::builds::disk_refused_in(output) { LOW_DISK } else { QUEUED }
 }
 
+// What the task must hear about a run it just made: an unknown result, or a tree that differs from HEAD, whose run counts for HEAD only once a commit holds exactly that tree.
+fn ran_context(run: &Run) -> Option<String> {
+    if run.result == Outcome::Unknown {
+        return Some(unknown_context(run));
+    }
+    if !run.dirty {
+        return None;
+    }
+    let result = if run.result == Outcome::Passed { "passed" } else { "failed" };
+    Some(format!("kebbie recorded `{}` ({result}) on uncommitted changes, so it does not count for HEAD {}: it counts only for a commit that holds exactly the tree it ran on. Commit those changes as they stand, or run it again once the tree matches the commit you mean to test.", run.runner, run.short()))
+}
+
 fn unknown_context(run: &Run) -> String {
     if run.why == LOW_DISK {
         return format!("kebbie recorded `{}` without a result: {LOW_DISK}; free space on that disk, then run it again.", run.runner);
     }
     if run.why == QUEUED {
         return format!("kebbie recorded `{}` without a result: {QUEUED}. Run it again once kebbie tells you a build slot is free.", run.runner);
+    }
+    if run.why == UNSAVED {
+        return format!("kebbie recorded `{}` without a result: {UNSAVED}, HEAD included, as git could not add every file of the tree to a commit (a file it cannot read, or a folder that is a git repository without a commit). Commit those changes, then run it again with nothing left uncommitted.", run.runner);
+    }
+    if run.why == UNKEPT {
+        return format!("kebbie could not record `{}`: {UNKEPT}, so it counts as no test run. Run it again once kebbie's state folder can be written to.", run.runner);
     }
     if run.why == MOVED {
         return format!("kebbie recorded `{}` without a result: {MOVED}. To test an earlier commit, check it out in one shell command (`git checkout --detach <sha>`), run the tests in the next, which kebbie records on that commit, and switch back in a third.", run.runner);
@@ -2129,6 +2151,41 @@ test result: ok. 3 passed; 0 failed; 0 ignored
         let run = record_in(&state, "billing@app", &dir, &list, &unseen, 4).remove(0);
         assert!(run.result == Outcome::Unknown && run.background.is_empty() && unknown_context(&run).contains("cannot see how it ends"));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_run_on_uncommitted_changes_is_recorded_and_the_task_hears_it_does_not_count_for_head() {
+        let dir = repo();
+        let state = std::env::temp_dir().join(format!("kebbie-evidence-unsaved-{}", std::process::id()));
+        let list = listed(&[]);
+        let head = git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let clean = record_in(&state, "billing@app", &dir, &list, &passed("cargo test"), 1).remove(0);
+        assert_eq!(ran_context(&clean), None, "a run on HEAD's own tree needs no word");
+        fs::write(dir.join("a"), "two\n").unwrap();
+        let dirty = record_in(&state, "billing@app", &dir, &list, &passed("cargo test"), 2).remove(0);
+        assert!(dirty.dirty && dirty.code != head);
+        assert!(ran_context(&dirty).is_some_and(|said| said.contains(&format!("does not count for HEAD {}", &head[..7]))), "{:?}", ran_context(&dirty));
+        let red = record_in(&state, "billing@app", &dir, &list, &failed("cargo test"), 3).remove(0);
+        assert!(ran_context(&red).is_some_and(|said| said.contains("(failed) on uncommitted changes")));
+        fs::create_dir(dir.join("nested")).unwrap();
+        git(&dir.join("nested"), &["init", "--quiet"]).unwrap();
+        assert!(snapshot(&dir).is_err(), "git add -A cannot add a repository without a commit, so the tree cannot be saved");
+        let unsaved = record_in(&state, "billing@app", &dir, &list, &passed("cargo test"), 4);
+        assert_eq!(unsaved.len(), 1, "a run whose tree kebbie could not save is still recorded");
+        assert!(unsaved[0].dirty && unsaved[0].sha == head && unsaved[0].code.is_empty() && (unsaved[0].result, unsaved[0].why.as_str()) == (Outcome::Unknown, UNSAVED));
+        assert_eq!(runs_in(&state, "billing@app").last().map(|run| run.at), Some(4), "and kept, so evidence shows it");
+        assert!(ran_context(&unsaved[0]).is_some_and(|said| said.contains("could not save the uncommitted changes")));
+        fs::remove_dir_all(dir.join("nested")).unwrap();
+        commit_all(&dir, "second");
+        assert_eq!(judge(&dir, &unsaved[0]).mark, Mark::Unknown, "a clean HEAD never takes the unsaved run as its own");
+        let unkept = record_in(&dir.join("a"), "billing@app", &dir, &list, &passed("cargo test"), 5).remove(0);
+        assert_eq!((unkept.result, unkept.why.as_str()), (Outcome::Unknown, UNKEPT), "a run kebbie could not write is no pass");
+        assert!(ran_context(&unkept).is_some_and(|said| said.starts_with("kebbie could not record `cargo test`")));
+        let source = include_str!("evidence.rs");
+        let hook = &source[source.find("\npub fn hook(").unwrap()..];
+        assert!(hook[..hook.find("\n}\n").unwrap()].contains("said.extend(ran_context(&run))"), "the hook tells the task about every run it records");
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(state).unwrap();
     }
 
     #[test]
