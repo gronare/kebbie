@@ -108,6 +108,7 @@ mod setup;
 mod setup_guide;
 mod setup_vault;
 mod shell_write;
+mod side;
 mod signals;
 mod status;
 mod task_note;
@@ -218,6 +219,11 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
   kebbie tell --steer <to> <text> yours or the lead's: stop its turn with Esc, then deliver as tell --force does;
                                   refused while it shows a prompt of its own
   kebbie release <to>             yours or the lead's: deliver what is held for a session now, as tell --force does
+  kebbie side <to> <question>     yours or the lead's: ask a session beside its turn; a copy of its conversation
+                                  answers (Sonnet, reading only) and its turn goes on; bare, lists your answers
+  kebbie side --bring <id>        send that answer and its question to the session as your message, which waits
+                                  for its turn to end
+  kebbie side --drop <id>         take that answer off your list
   kebbie report --state <state> --next <step> [--after <task[@repo]>] [--after-push <check>] [--verify-after-push <check>] [--red-cause <cause>] <summary>
                                   run by a task's Claude at the end of a turn: where it stands (needs-you, ready,
                                   working, blocked) and what you should do next, for the board and the lead;
@@ -806,6 +812,15 @@ fn run(arguments: &Arguments) -> Result<String> {
                 Some("--force") => messages::tell_forced(to, Some(&text)),
                 Some(_) => messages::tell_steered(to, Some(&text)),
                 None => messages::tell(&cwd, to, &text),
+            }
+        }
+        Some("side") => {
+            let after: Vec<String> = std::env::args().skip_while(|argument| argument != "side").skip(1).collect();
+            match after.first().map(String::as_str) {
+                None => Ok(side::list()),
+                Some("--bring") => side::bring(after.get(1).ok_or("kebbie side --bring needs the answer's id, as kebbie side lists it")?),
+                Some("--drop") => side::drop(after.get(1).ok_or("kebbie side --drop needs the answer's id, as kebbie side lists it")?).map(|_| "Dropped that answer from your list.".to_string()),
+                Some(to) => side::ask(to, &messages::tell_text(&after[1..], &mut std::io::stdin())?),
             }
         }
         Some("release") => messages::tell_forced(name.ok_or("kebbie release needs the task whose held messages go through")?, None),

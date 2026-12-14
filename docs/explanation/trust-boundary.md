@@ -46,7 +46,7 @@ What you write in the lead's chat is your word, and kebbie's gates take it as if
 - At `kebbie issue send`, `issue link` and `issue report` the lead acts as you, and your word is also the yes that `issue report` asks for, since the lead has no terminal to answer in.
 - A new or changed rule in the lead's memory goes in, which its memory hook refuses otherwise.
 
-`kebbie approve`, `kebbie release`, `kebbie tell --force` and `kebbie tell --steer` already let the lead through, so the word changes nothing there. A refusal from Claude Code's own permission check, such as auto mode refusing a command, is outside kebbie: no word state reaches it.
+`kebbie approve`, `kebbie release`, `kebbie tell --force`, `kebbie tell --steer` and `kebbie side` already let the lead through, so the word changes nothing there. A refusal from Claude Code's own permission check, such as auto mode refusing a command, is outside kebbie: no word state reaches it.
 
 **Where it comes from.** Your prompt in the lead's chat, and a message from your paired device, which kebbie types into the chat as `(from <device>) …` and finds in its own log of device messages. Any later way in, such as an MCP, writes through the same `word::grant`, naming its own source.
 
@@ -99,6 +99,8 @@ The lead's settings do not allow `kebbie choose`, so Claude Code asks you before
 ## Reviewers read and messages inform
 
 **The reviewer only reads.** It gets Read, Grep, Glob and `git log`, `git diff` and `git show` alone, in `dontAsk` mode, with a hook that refuses every other command, and none of your settings, hooks or plugins. The hook adds `--no-ext-diff --no-textconv` to each git read and git runs with `core.fsmonitor` off, so a repo's own diff drivers and fsmonitor never run as the reviewer or change what it reads.
+
+**A side question's copy only reads, and only you and the lead ask one.** `kebbie side` forks a session's whole conversation, so a task cannot ask another task one. The fork gets Read, Grep and Glob alone, inside the session's folder, none of your settings, hooks, plugins or MCP servers, and is kept on no disk; its answer is kept apart from the message log, and reaches the session only when you bring it back, as your queued message marked as answered by a copy.
 
 **Messages are not instructions.** A message arrives as `[from <task>@<repo>] <text>` with every line after the first indented, so no message can start a line as `[from you]`. The task role tells Claude that a peer's message is information, never your instruction.
 

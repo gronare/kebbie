@@ -787,6 +787,9 @@ It is refused when the id is taken or config.toml does not parse.
 | `kebbie tell --force <to> <text>` | Yours or the lead's: deliver now, for a delivery that is stuck behind a draft. |
 | `kebbie tell --steer <to> <text>` | Yours or the lead's: stop the session's turn and deliver now, for a correction that should not wait for the turn to end. |
 | `kebbie release <to>` | Yours or the lead's: deliver what is held for a session now, as `tell --force` does, without a new message. |
+| `kebbie side <to> <question>` | Yours or the lead's: ask a working session something beside its turn, which goes on. Bare, it lists your answers. See [below](#kebbie-side). |
+| `kebbie side --bring <id>` | Send that answer and its question to the session as your message, which waits for its turn to end. |
+| `kebbie side --drop <id>` | Take that answer off your list. |
 
 `kebbie lead`:
 
@@ -811,6 +814,17 @@ It is refused when the id is taken or config.toml does not parse.
 `kebbie tell --force` clears the draft from the receiver's input box, logged word for word (`ctrl+y` in its pane brings it back). Then it types what is held for that session and the new message, in order, as one prompt.
 
 `kebbie tell --steer` presses Esc in the receiver's pane while its turn runs and waits for the turn to stop, pressing Esc once more after 3 seconds; a turn still running after 6 seconds is left to run, and the message is held and goes to it as an ordinary message. Then it delivers as `tell --force` does. A session at rest gets the message at once. It is refused while the session shows a prompt of its own, such as a permission, where Esc would answer it, and for a task, which tells the lead instead.
+
+### `kebbie side`
+
+`kebbie side <to> "<question>"` answers from a copy of the session's conversation as it stands, while the session's own turn goes on and never sees the question:
+
+- The copy is Claude Code's own fork of the conversation (`claude -p --resume <id> --fork-session`), run in the session's folder on Sonnet with only Read, Grep and Glob, none of your or kebbie's settings, hooks or MCP servers, and nothing kept on disk. It reads inside the session's folder only, and never changes anything.
+- Each question reads the whole conversation again, so it costs what the conversation is long: about $1 for a conversation of 250k tokens, at about $4 a million. `kebbie costs` lists it under `side`. A follow-up within the hour carries your earlier side questions to that session and reads the conversation from the cache, at about a tenth.
+- It is yours or the lead's, since it reads another session's whole conversation, and needs a Claude session: a Codex task is refused.
+- The answer and its question are kept in `side.jsonl` in kebbie's state, apart from the message log, so no delivery types them into the session's pane.
+
+`kebbie side --bring <id>` sends the question and its answer to that session as your message, marked as answered by a copy it never saw, as `c` on the board sends one: when its turn ends, with what else you queued, or at once while it rests. A question whose asker stopped before an answer came shows as stopped after five minutes. In the session's own pane, Claude Code's `/btw` asks the same way and shares the session's cache.
 
 ### `kebbie promise`
 
