@@ -18,6 +18,7 @@ pub struct Tools<'a> {
     pub tell: &'a dyn Fn(&Caller, &str, &str, bool) -> Result<String>,
     pub push: &'a dyn Fn(&Caller, &str) -> Result<String>,
     pub start: &'a dyn Fn(&Caller, &str, &str, &str) -> Result<String>,
+    pub backlog_add: &'a dyn Fn(&Caller, &str, &str, &str) -> Result<String>,
     pub refused: Refused<'a>,
 }
 
@@ -33,6 +34,7 @@ fn needs(tool: &str, arguments: &Value) -> Option<Kind> {
         "tell" => Some(Kind::Answer),
         "push" => Some(Kind::Push),
         "start" => Some(Kind::Start),
+        "backlog_add" => Some(Kind::Idea),
         _ => None,
     }
 }
@@ -76,6 +78,15 @@ fn list(refused: Refused) -> Value {
                 "name": { "type": "string", "description": "The task's name; left out, kebbie names it from the prompt." }
             },
             "required": ["repo", "prompt"]
+        } },
+        { "name": "backlog_add", "description": "Add an idea to kebbie's backlog, as n on the board does: it shows on the board at once and kebbie's writer writes it out as a vault note and picks its repo. Use it, not a vault tool, for work in the user's kebbie repos.", "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": { "type": "string", "description": "The idea in the user's words: what they want and why." },
+                "repo": { "type": "string", "description": "The repo it belongs to, as status shows it; left out, the writer picks one." },
+                "priority": { "type": "string", "enum": ["urgent", "high", "medium", "low"], "description": "Left out, it has none." }
+            },
+            "required": ["text"]
         } }
     ] });
     let taken = |tool: &Value| match tool["name"].as_str() {
@@ -83,6 +94,7 @@ fn list(refused: Refused) -> Value {
         Some("tell") => refused(Kind::LeadMessage).is_none() || refused(Kind::Answer).is_none(),
         Some("push") => refused(Kind::Push).is_none(),
         Some("start") => refused(Kind::Start).is_none(),
+        Some("backlog_add") => refused(Kind::Idea).is_none(),
         _ => true,
     };
     let tools: Vec<Value> = all["tools"].as_array().into_iter().flatten().filter(|tool| taken(tool)).cloned().collect();
@@ -115,6 +127,7 @@ fn call(caller: &Caller, params: &Value, tools: &Tools) -> std::result::Result<V
         "tell" => (tools.tell)(caller, &required("to")?, &required("text")?, arguments.get("steer").and_then(Value::as_bool).unwrap_or(false)),
         "push" => (tools.push)(caller, &required("task")?),
         "start" => (tools.start)(caller, &required("repo")?, &required("prompt")?, &text_of(&arguments, "name").unwrap_or_default()),
+        "backlog_add" => (tools.backlog_add)(caller, &required("text")?, &text_of(&arguments, "repo").unwrap_or_default(), &text_of(&arguments, "priority").unwrap_or_default()),
         other => return Err((-32602, format!("kebbie has no tool {other}"))),
     };
     let (text, failed) = match ran {
@@ -213,6 +226,7 @@ pub fn respond_here(caller: &Caller, request: &str, refused: Refused) -> Option<
         tell: &|caller, to, text, steer| allowed(caller).and_then(|_| tell(caller, to, text, steer)),
         push: &|caller, task| allowed(caller).and_then(|_| address_of(task)).and_then(|address| done(crate::hub::commands::pushed(crate::tasks::push_as(caller, &address, None)))),
         start: &|caller, repo, prompt, name| allowed(caller).and_then(|_| done(crate::hub::start::start_task(caller, &kebbie_hub_protocol::StartTask { repo: repo.to_string(), name: name.to_string(), prompt: prompt.to_string() }))),
+        backlog_add: &|caller, text, repo, priority| allowed(caller).and_then(|_| done(crate::hub::backlog::add(caller, text, repo, priority))),
         refused,
     })
 }

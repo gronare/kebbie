@@ -176,7 +176,7 @@ Claude on claude.ai, in Claude Desktop and in the Claude app reaches your machin
 2. Sign in to the hub when Claude asks, and unlock your account with your passkey. The connector becomes a device of your account, named after the client, such as `claude.ai`.
 3. Ask Claude what kebbie is doing. The first call waits on the machine until you approve the connector as you approve a new device, below; ask again once you have.
 
-Claude then has seven tools on the machine:
+Claude then has eight tools on the machine:
 
 | Tool | What it does |
 | --- | --- |
@@ -187,10 +187,11 @@ Claude then has seven tools on the machine:
 | `tell` | Writes to the lead, typed into its chat as your own word like a message from your phone, or to a task, where it arrives from you. A working session gets it when its turn ends, as a message from `c` on the board does; with steer it stops the turn and goes in at once. |
 | `push` | Pushes a task's branch, through the same checks as a push from the board; name it `task@repo`, or by its name when one repo has it. |
 | `start` | Starts a new task in a repo with what you want done, as `n` does, named from your words unless you give a name. |
+| `backlog_add` | Adds an idea to the backlog, as `n` does: its row shows on the board at once and the writer writes it out as a vault note and picks its repo, unless you give one. |
 
 - Unlike the board, what passes through the connector is readable by the hub: it opens each answer with the connector's key to hand it to Claude. Everything else stays sealed to your account.
 - A call waits at most a minute. When the machine is asleep or kebbie's keeper is not running, Claude gets an error saying so.
-- The connector reaches a machine whose [`hub.commands`](../reference/configuration.md#keys) holds `"mcp"`, and each tool that changes something needs its own kind there too, as on your phone: `answer` and `tell` to a task need `"answer"`, `tell` to the lead needs `"lead"`, `push` needs `"push"` and `start` needs `"start"`. A tool the machine leaves out is not offered. Deny or remove the connector as any device, under `N` or with `kebbie hub devices deny`.
+- The connector reaches a machine whose [`hub.commands`](../reference/configuration.md#keys) holds `"mcp"`, and each tool that changes something needs its own kind there too, as on your phone: `answer` and `tell` to a task need `"answer"`, `tell` to the lead needs `"lead"`, `push` needs `"push"`, `start` needs `"start"` and `backlog_add` needs `"idea"`. A tool the machine leaves out is not offered. Deny or remove the connector as any device, under `N` or with `kebbie hub devices deny`.
 
 ### Approve a new device on the machine
 

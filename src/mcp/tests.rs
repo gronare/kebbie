@@ -37,6 +37,10 @@ fn with_refused<T>(seen: &Seen, refused: crate::mcp::Refused, run: impl FnOnce(&
             mark(format!("start in {repo}: {prompt} as {name:?}"));
             Ok("Started".to_string())
         },
+        backlog_add: &|caller, text, repo, priority| {
+            mark(format!("backlog {text:?} in {repo:?} [{priority}] by {}", crate::permit::describe(caller)));
+            Ok("Added to the backlog".to_string())
+        },
         refused,
     })
 }
@@ -59,7 +63,7 @@ fn the_tool_list_names_each_tool_with_a_schema_claude_can_call() {
     let seen = Seen { calls: RefCell::new(Vec::new()) };
     let listed = ask(&seen, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }));
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["status", "next", "questions", "answer", "tell", "push", "start"]);
+    assert_eq!(names, ["status", "next", "questions", "answer", "tell", "push", "start", "backlog_add"]);
     assert!(listed["result"]["tools"].as_array().unwrap().iter().all(|tool| tool["inputSchema"]["type"] == "object"));
     assert_eq!(listed["id"], 1);
 }
@@ -126,7 +130,7 @@ fn a_tool_hub_commands_leaves_out_is_not_listed_and_refused_with_the_machines_ow
     let respond_to = |request: Value| -> Value { serde_json::from_str(&with_refused(&seen, &refused, |tools| respond(&phone(), &request.to_string(), tools)).unwrap()).unwrap() };
     let listed = respond_to(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }));
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["status", "next", "questions", "tell", "push", "start"], "tell still reaches the lead");
+    assert_eq!(names, ["status", "next", "questions", "tell", "push", "start", "backlog_add"], "tell still reaches the lead");
     let answered = respond_to(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "answer", "arguments": { "id": "q1" } } }));
     assert_eq!((answered["result"]["isError"].clone(), answered["result"]["content"][0]["text"].clone()), (json!(true), json!("Not answered: mac takes no answers from the hub.")));
     let to_task = respond_to(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "tell", "arguments": { "to": "fix@shop", "text": "hej" } } }));
@@ -146,4 +150,19 @@ fn push_and_start_run_as_the_user_from_the_connector_and_follow_hub_commands() {
     let pushed: Value = serde_json::from_str(&with_refused(&seen, &refused, |tools| respond(&phone(), &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "push", "arguments": { "task": "fix@shop" } } }).to_string(), tools)).unwrap()).unwrap();
     assert_eq!((pushed["result"]["isError"].clone(), pushed["result"]["content"][0]["text"].clone()), (json!(true), json!("Not done: mac takes no push from the hub.")));
     assert_eq!(seen.calls.borrow().len(), 2, "nothing pushed past hub.commands");
+}
+
+#[test]
+fn an_idea_from_the_connector_is_filed_as_the_user_and_follows_hub_commands() {
+    let seen = Seen { calls: RefCell::new(Vec::new()) };
+    assert_eq!(call(&seen, "backlog_add", json!({ "text": "Sortera boardet per repo", "priority": "high" }))["result"]["content"][0]["text"], "Added to the backlog");
+    call(&seen, "backlog_add", json!({ "text": "Mörkt läge", "repo": "shop" }));
+    assert_eq!(call(&seen, "backlog_add", json!({ "text": "  " }))["error"]["code"], -32602);
+    assert_eq!(seen.calls.borrow().as_slice(), ["backlog \"Sortera boardet per repo\" in \"\" [high] by the user, from claude.ai", "backlog \"Mörkt läge\" in \"shop\" [] by the user, from claude.ai"]);
+    let refused = |kind: Kind| (kind == Kind::Idea).then(|| "Not added: mac takes no ideas from the hub.".to_string());
+    let listed: Value = serde_json::from_str(&with_refused(&seen, &refused, |tools| respond(&phone(), &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }).to_string(), tools)).unwrap()).unwrap();
+    assert!(listed["result"]["tools"].as_array().unwrap().iter().all(|tool| tool["name"] != "backlog_add"));
+    let added: Value = serde_json::from_str(&with_refused(&seen, &refused, |tools| respond(&phone(), &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "backlog_add", "arguments": { "text": "x" } } }).to_string(), tools)).unwrap()).unwrap();
+    assert_eq!((added["result"]["isError"].clone(), added["result"]["content"][0]["text"].clone()), (json!(true), json!("Not added: mac takes no ideas from the hub.")));
+    assert_eq!(seen.calls.borrow().len(), 2, "nothing filed past hub.commands");
 }

@@ -427,12 +427,16 @@ pub struct Shelf<'a> {
 
 // Files one item where new items go: an item file without the vault, the lead's to file with it. A quick one-liner goes to the lead to write out.
 pub fn file_item(sources: &[Source], filing: &Filing, from_lead: bool) -> Result<String> {
+    file_item_as(&crate::permit::caller(), sources, filing, from_lead)
+}
+
+// As file_item, for a caller the process tree does not show, such as a hub connector the keeper answers for.
+pub fn file_item_as(caller: &crate::permit::Caller, sources: &[Source], filing: &Filing, from_lead: bool) -> Result<String> {
     if !from_lead && let Some(sent) = crate::idea_mail::send(sources, filing) {
         return sent;
     }
     let (dir, state) = (dir(), crate::lead::state_dir()?);
-    let caller = crate::permit::caller();
-    let write = |text: &str| crate::backlog_writer::hand(&state, text, &caller, &tell_lead);
+    let write = |text: &str| crate::backlog_writer::hand(&state, text, caller, &tell_lead);
     file_item_on(&Shelf { dir: &dir, state: &state, tell: &tell_lead, write: &write }, sources, filing, from_lead)
 }
 

@@ -242,7 +242,7 @@ profile = "deep-codex"
 | --- | --- | --- | --- |
 | `writer.profile` | `"writer"` | config.toml only | The profile kebbie's writer runs with when the lead is asked to write out a backlog item; `"none"` has the lead write it in its own chat. |
 
-An idea from your phone, a short item from `kebbie backlog add` or `n`, and **Write it out** go to the writer first. It reads the code, the vault and the web, with the vault's reading tools, git's reading commands and `kebbie backlog`, `kebbie backlog template` and `kebbie areas` alone, and writes the item out apart from the lead's chat; it saves nothing itself, so the lead's context stays clean. The lead then reviews the draft and its open questions and saves it. `writer.profile` names any profile in `~/.config/kebbie/profiles/` or a built-in one, and the writer takes its agent, model and effort. The built-in `writer` is Claude at medium effort. A writer that cannot start or gives no draft leaves the item to the lead.
+An idea from your phone or from Claude, a short item from `kebbie backlog add` or `n`, and **Write it out** go to the writer first. It reads the code, the vault and the web, with the vault's reading tools, git's reading commands and `kebbie backlog`, `kebbie backlog template` and `kebbie areas` alone, and writes the item out apart from the lead's chat; it saves nothing itself, so the lead's context stays clean. The lead then reviews the draft and its open questions and saves it. `writer.profile` names any profile in `~/.config/kebbie/profiles/` or a built-in one, and the writer takes its agent, model and effort. The built-in `writer` is Claude at medium effort. A writer that cannot start or gives no draft leaves the item to the lead.
 
 ```toml
 [writer]
@@ -319,7 +319,7 @@ A `vault.command` that pins an older version of the package the enabled Claude v
 | `"edit"` | Edits of a backlog item's title or one of its sections. |
 | `"review"` | A task's waiting subtask opened for review, line comments typed into its Claude, files marked read, the subtask accepted, and a task or subtask sent to a full review. |
 | `"lead"` | Your messages to the lead, typed into its chat as your own word once it is free, and away mode switched on or off. |
-| `"mcp"` | Calls from a connector such as claude.ai to kebbie's tools: status, next, questions, answer, tell, push and start, each tool that changes something also needing its own kind. See [Use kebbie from Claude](../how-to/see-your-board-on-your-phone.md#use-kebbie-from-claude). |
+| `"mcp"` | Calls from a connector such as claude.ai to kebbie's tools: status, next, questions, answer, tell, push, start and backlog_add, each tool that changes something also needing its own kind. See [Use kebbie from Claude](../how-to/see-your-board-on-your-phone.md#use-kebbie-from-claude). |
 
 ```toml
 [hub]

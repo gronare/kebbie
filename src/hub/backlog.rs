@@ -272,6 +272,16 @@ pub fn idea_on(shelf: &Shelf, sources: &[Source], caller: &Caller, idea: &Idea) 
     }
 }
 
+// A connector's idea is filed as kebbie backlog add files it on this machine, through the ideas machine, with the priority and repo Claude gave.
+pub fn add(caller: &Caller, text: &str, repo: &str, priority: &str) -> Done {
+    let (title, by) = (backlog_file::placeholder_title(text), who(caller));
+    let filing = Filing { priority, repo, line: &title, words: Some(text.trim()), body: None, by: &by, start: false, repos: &[] };
+    match crate::config::sources().and_then(|sources| backlog_file::file_item_as(caller, &sources, &filing, false)) {
+        Ok(text) => (Outcome::Done, plain(&text)),
+        Err(text) => (Outcome::Failed, plain(&text)),
+    }
+}
+
 fn your_answers(count: usize) -> String {
     if count == 1 { "your answer".to_string() } else { format!("your {count} answers") }
 }
