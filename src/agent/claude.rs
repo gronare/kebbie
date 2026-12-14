@@ -1056,8 +1056,10 @@ mod tests {
         assert!(skills.iter().any(|(file, _)| file.ends_with("write-backlog-item/SKILL.md")), "the skills are read: {:?}", skills.iter().map(|(file, _)| file).collect::<Vec<_>>());
         // The lead's own pages name the lead's commands, as its role does, which no task runs.
         told.extend(skills.iter().filter(|(file, _)| !file.contains("/skills/lead/")).flat_map(|(file, text)| text.match_indices("`kebbie ").map(|(at, prefix)| (file.clone(), told_command(&text[at + prefix.len()..])))));
-        let excluded = crate::sandbox::excluded("{kebbie}", &Policy::default());
-        let leaves = |command: &str| excluded.iter().any(|pattern| excluded_matches(pattern, &format!("{{kebbie}} {command}")));
+        let kebbie = "/opt/kebbie/kebbie";
+        let excluded = crate::sandbox::excluded(kebbie, &Policy::default());
+        // A skill writes the bare name, which matches no pattern until the sandboxed task's hook spells it with the path.
+        let leaves = |command: &str| crate::sandbox::by_path(&format!("kebbie {command}"), kebbie).is_some_and(|spelled| excluded.iter().any(|pattern| excluded_matches(pattern, &spelled)));
         let user_only = |command: &str| crate::permit::USER_ONLY.iter().any(|guarded| command == *guarded || command.starts_with(&format!("{guarded} ")));
         for (file, command) in &told {
             assert!(leaves(command) || user_only(command) || NOT_A_TASKS_SHELL.contains(&command.as_str()), "{file} tells an agent to run kebbie {command}: add it to TASK_COMMANDS if a task runs it, since inside the sandbox it cannot read kebbie's config or state, or to NOT_A_TASKS_SHELL if only the lead, the user or the reviewer does");

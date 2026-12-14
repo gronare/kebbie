@@ -33,6 +33,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- A sandboxed task's kebbie command written as the skills write it, such as kebbie backlog template, reaches kebbie's config instead of failing with Operation not permitted.
 - done, drop and reset stop the programs a task left running, such as its dev server, on Linux.
 - The keeper stops programs left on a free worktree or by a task whose Space you closed, on Linux.
 - A link you open from the board's menu, a vault plan or a review comment goes to your own clipboard when the board runs over ssh or on a machine without a browser, so a long address opens whole however the pane wraps it.

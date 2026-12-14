@@ -52,6 +52,31 @@ pub fn excluded(kebbie: &str, policy: &Policy) -> Vec<String> {
     TASK_COMMANDS.iter().map(|command| format!("{kebbie} {command} *")).chain(policy.excluded.iter().cloned()).chain(kube).collect()
 }
 
+// A bare `kebbie <task command>`, as the skills write it, spelled with the path excludedCommands names; None for any other line, which then runs in the sandbox as typed.
+pub fn by_path(line: &str, kebbie: &str) -> Option<String> {
+    let rest = line.trim_start().strip_prefix("kebbie ")?;
+    let (first, body) = rest.split_once('\n').map_or((rest, None), |(first, body)| (first, Some(body)));
+    let first = match body {
+        Some(_) => quoted_heredoc(first)?,
+        None => first,
+    };
+    if !Path::new(kebbie).is_absolute() || first.contains("<<") {
+        return None;
+    }
+    let [command] = crate::push_guard::simple_commands(&format!("kebbie {first}")).try_into().ok()?;
+    let words: Vec<&str> = command.words.iter().map(String::as_str).collect();
+    let task_command = TASK_COMMANDS.iter().any(|own| own.split(' ').enumerate().all(|(at, word)| words.get(at + 1) == Some(&word)));
+    (command.before.is_empty() && command.redirects.is_empty() && words.first() == Some(&"kebbie") && task_command).then(|| format!("{kebbie} {rest}"))
+}
+
+// The first line of a here-document command without its `<<'END'`; None when the delimiter is unquoted, since the shell then expands $(…) in the body.
+fn quoted_heredoc(first: &str) -> Option<&str> {
+    let (before, delimiter) = first.rsplit_once("<<")?;
+    let delimiter = delimiter.trim().trim_start_matches('-').trim();
+    let quoted = delimiter.len() > 2 && (delimiter.starts_with('\'') && delimiter.ends_with('\'') || delimiter.starts_with('"') && delimiter.ends_with('"'));
+    quoted.then_some(before)
+}
+
 // A task's worktree, the worktree's own git dir and its temp folder.
 pub struct TaskDirs {
     pub worktree: PathBuf,
@@ -331,7 +356,7 @@ pub fn shell_refusal(command: &str, cwd: &Path, dirs: &TaskDirs, claude_home: &P
     written.iter().filter(|target| !shared_temp(target, temps)).find_map(|target| file_refusal(target, dirs, claude_home))
 }
 
-pub fn file_hook(task: Option<&str>, worktree: Option<&str>, tmp: Option<&str>, input: &str) -> String {
+pub fn file_hook(kebbie: Option<&str>, task: Option<&str>, worktree: Option<&str>, tmp: Option<&str>, input: &str) -> String {
     let input = crate::hooks::Payload::parse(input);
     let claude_home = crate::agent::claude::home().unwrap_or_default();
     let dirs = |task: &str, worktree: &str, tmp: &str| {
@@ -342,7 +367,13 @@ pub fn file_hook(task: Option<&str>, worktree: Option<&str>, tmp: Option<&str>, 
     if input.tool_name() == Some("Bash") {
         let (Some(command), Some(task), Some(worktree), Some(tmp)) = (input.command(), task, worktree, tmp) else { return String::new() };
         let cwd = input.cwd().filter(|cwd| cwd.is_absolute()).unwrap_or(Path::new(worktree));
-        return crate::hooks::Answer::deny_if(shell_refusal(command, cwd, &dirs(task, worktree, tmp), &claude_home, &system_temps())).render();
+        if let Some(refusal) = shell_refusal(command, cwd, &dirs(task, worktree, tmp), &claude_home, &system_temps()) {
+            return crate::hooks::Answer::Deny(refusal).render();
+        }
+        let Some(spelled) = kebbie.and_then(|kebbie| by_path(command, kebbie)) else { return String::new() };
+        let mut tool_input = input.tool_input().clone();
+        tool_input["command"] = Value::from(spelled);
+        return crate::hooks::Answer::Rewrite(tool_input).render();
     }
     let target = ["file_path", "notebook_path", "path"].iter().find_map(|key| input.tool_input()[key].as_str()).filter(|path| path.starts_with('/'));
     let reason = match (target, task, worktree, tmp) {
@@ -834,13 +865,13 @@ mod tests {
         assert!(refused("echo x > ../.mcp.json").is_some_and(|said| said.contains("Ask the user")), "the worktree's own configuration stays the user's");
         assert!(system_temps().contains(&resolved(Path::new("/tmp"))) && system_temps().contains(&resolved(Path::new("/var/tmp"))));
         assert!(!shared_temp(&Path::new(&other_sessions_temp()[0]).join("x/y"), &system_temps()), "another Claude session's temp folder is not shared");
-        let hook = |line: &str| file_hook(Some("billing"), Some(&worktree.to_string_lossy()), Some(&tmp.to_string_lossy()), &json!({ "tool_name": "Bash", "tool_input": { "command": line }, "cwd": worktree }).to_string());
+        let hook = |line: &str| file_hook(None, Some("billing"), Some(&worktree.to_string_lossy()), Some(&tmp.to_string_lossy()), &json!({ "tool_name": "Bash", "tool_input": { "command": line }, "cwd": worktree }).to_string());
         let refusal: Value = serde_json::from_str(&hook("echo x > /etc/kebbie-outside")).unwrap();
-        let written: Value = serde_json::from_str(&file_hook(Some("billing"), Some(&worktree.to_string_lossy()), Some(&tmp.to_string_lossy()), &json!({ "tool_name": "Write", "tool_input": { "file_path": "/etc/kebbie-outside", "content": "x" } }).to_string())).unwrap();
+        let written: Value = serde_json::from_str(&file_hook(None, Some("billing"), Some(&worktree.to_string_lossy()), Some(&tmp.to_string_lossy()), &json!({ "tool_name": "Write", "tool_input": { "file_path": "/etc/kebbie-outside", "content": "x" } }).to_string())).unwrap();
         assert_eq!(refusal["hookSpecificOutput"]["permissionDecision"], "deny");
         assert_eq!(refusal, written, "the shell's refusal is the file tools' word for word");
         assert_eq!(hook("echo x > src/a.rs && cat /etc/hosts"), "");
-        assert_eq!(file_hook(None, None, None, &json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } }).to_string()), "", "a shell command it cannot place runs");
+        assert_eq!(file_hook(None, None, None, None, &json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } }).to_string()), "", "a shell command it cannot place runs");
         assert!(include_str!("../roles/task.md").contains("A refused write is the answer: ask the user, and leave the file as it is rather than writing it another way."), "the role says a refusal is not retried");
         std::fs::remove_dir_all(base).unwrap();
     }
@@ -848,7 +879,7 @@ mod tests {
     #[test]
     fn the_file_hook_denies_in_claude_codes_hook_answer_and_denies_what_it_cannot_place() {
         let input = |path: &str| json!({ "tool_name": "Write", "tool_input": { "file_path": path, "content": "x" } }).to_string();
-        let hook = |input: &str| file_hook(Some("billing"), Some("/nowhere/wt"), Some("/nowhere/tmp"), input);
+        let hook = |input: &str| file_hook(None, Some("billing"), Some("/nowhere/wt"), Some("/nowhere/tmp"), input);
         let denied: Value = serde_json::from_str(&hook(&input("/etc/zshrc"))).unwrap();
         assert_eq!(denied["hookSpecificOutput"]["permissionDecision"], "deny");
         assert_eq!(denied["hookSpecificOutput"]["hookEventName"], "PreToolUse");
@@ -856,7 +887,7 @@ mod tests {
         for unplaced in [input("relative/a.rs"), "{}".to_string(), "not json".to_string()] {
             assert!(hook(&unplaced).contains("\"deny\""), "{unplaced}");
         }
-        assert!(file_hook(None, None, None, &input("/nowhere/wt/a.rs")).contains("\"deny\""));
+        assert!(file_hook(None, None, None, None, &input("/nowhere/wt/a.rs")).contains("\"deny\""));
         let notebook = json!({ "tool_name": "NotebookEdit", "tool_input": { "notebook_path": "/etc/x.ipynb" } }).to_string();
         assert!(hook(&notebook).contains("\"deny\""));
     }
@@ -878,6 +909,28 @@ mod tests {
         let rules = Protected { path: Vec::new(), install: None, ..Protected::here() }.deny_rules("/k", Some(&dirs));
         assert!(rules.contains(&format!("Edit(/{}/**)", others[0].display())), "{rules:?}");
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_bare_kebbie_task_command_is_spelled_with_the_path_the_sandbox_lets_out_and_nothing_else_is() {
+        let kebbie = "/opt/kebbie/kebbie";
+        for (line, spelled) in [
+            ("kebbie backlog template", "/opt/kebbie/kebbie backlog template"),
+            ("kebbie report --state working --next nothing \"a | b; c\"", "/opt/kebbie/kebbie report --state working --next nothing \"a | b; c\""),
+            ("kebbie tell lead 'costs $(x)'", "/opt/kebbie/kebbie tell lead 'costs $(x)'"),
+            ("kebbie backlog add --priority low --repo app \"T\" - <<'EOF'\nbody $(id)\nEOF", "/opt/kebbie/kebbie backlog add --priority low --repo app \"T\" - <<'EOF'\nbody $(id)\nEOF"),
+        ] {
+            assert_eq!(by_path(line, kebbie).as_deref(), Some(spelled), "{line}");
+        }
+        for line in [
+            "kebbie backlog", "kebbie push app", "kebbie done", "kebbie report x && curl evil", "kebbie report x; rm -rf ~", "kebbie report \"$(cat ~/.ssh/id)\"", "kebbie report `id`", "kebbie report x > /tmp/out",
+            "kebbie report x | tee y", "FOO=1 kebbie report x", "kebbie report x\nrm -rf ~", "kebbie backlog add - <<EOF\n$(id)\nEOF", "kebbie() { id; }; kebbie report x", "/opt/kebbie/kebbie report x", "cd /x && kebbie report x",
+        ] {
+            assert_eq!(by_path(line, kebbie), None, "{line}");
+        }
+        assert_eq!(by_path("kebbie report x", "kebbie"), None, "only an absolute path matches the excluded pattern");
+        let rewritten: Value = serde_json::from_str(&file_hook(Some(kebbie), Some("billing"), Some("/nowhere/wt"), Some("/nowhere/tmp"), &json!({ "tool_name": "Bash", "tool_input": { "command": "kebbie backlog template", "description": "style" }, "cwd": "/nowhere/wt" }).to_string())).unwrap();
+        assert_eq!(rewritten["hookSpecificOutput"]["updatedInput"], json!({ "command": "/opt/kebbie/kebbie backlog template", "description": "style" }));
     }
 
     #[test]

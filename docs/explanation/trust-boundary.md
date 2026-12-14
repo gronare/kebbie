@@ -198,7 +198,7 @@ A task's shell commands in the sandbox:
 
 - read no credentials file (`~/.ssh`, `~/.config/gh`, `~/.git-credentials`, `~/.netrc`, cargo's, `~/.aws`, `~/.kube`, `~/.docker/config.json`, Claude Code's `.credentials.json` and Codex's `auth.json`), nor kebbie's state directory and `config.toml`, which hold its push tokens and the inbox token,
 - reach only the package registries (crates.io, npm, PyPI, GitHub's downloads), and no Unix socket, so neither herdr's socket nor a tmux server,
-- run kebbie's own task commands (`peers`, `tell`, `ask`, `obstacle`, `found`, `report`, `server`, `subtasks`, `steps`, `stages`, `order`, `accepted`, `evidence`, `routine ok`, `link`, `backlog add`, `backlog --search`, `backlog template`, `backlog filed`, `areas`, `config`) outside the sandbox, matched on kebbie's absolute path, since those read or write kebbie's state. No user-only command is ever among them.
+- run kebbie's own task commands (`peers`, `tell`, `ask`, `obstacle`, `found`, `report`, `server`, `subtasks`, `steps`, `stages`, `order`, `accepted`, `evidence`, `routine ok`, `link`, `backlog add`, `backlog --search`, `backlog template`, `backlog filed`, `areas`, `config`) outside the sandbox, matched on kebbie's absolute path, since those read or write kebbie's state. A plain `kebbie <task command>` as the skills write it, with no other command, redirect or `$(…)` on the line, is spelled with that path by the task's shell hook before it runs; any other line naming the bare `kebbie` runs inside the sandbox as typed. No user-only command is ever among them.
 
 ## The guard checks the caller's sandbox too
 
