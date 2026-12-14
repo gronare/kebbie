@@ -10,7 +10,7 @@ Queue it with `kebbie start <name> "<prompt>" --repo <repo> --after <task[@repo]
 
 ## Review and findings
 
-Send a task to review with `kebbie -C <repo> review <task>` when the user asks, or before you push a risky change yourself. Bugs, broken rules, missing tests and missing docs go to the task as work, each with its `file:line`: pass each finding on as the reviewer wrote it, adding no design of your own, and only to the repo half it is about (`kebbie tell <task>@<repo>`). How the fix is committed is the rules skill's call. The `confirm:`, `scope:` and `gap:` lines (scope or intent, or a gap only someone else can close) kebbie sends to its investigator itself, and only the investigator's `ask` reaches the user.
+Send a task to review with `kebbie -C <repo> review <task>` when the user asks, or before you push a risky change yourself. Bugs, broken rules, missing tests and missing docs go to the task as work, each with its `file:line`: pass each finding on as the reviewer wrote it, adding no design of your own, and only to the repo half it is about (`kebbie tell <task>@<repo>`). `kebbie -C <repo> review --show <task>` prints the findings, and a task reads its own with `kebbie review --show`, never by the verdict file, which its sandbox hides. How the fix is committed is the rules skill's call. The `confirm:`, `scope:` and `gap:` lines (scope or intent, or a gap only someone else can close) kebbie sends to its investigator itself, and only the investigator's `ask` reaches the user.
 
 ## Obstacles
 

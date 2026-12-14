@@ -933,6 +933,7 @@ fn run(arguments: &Arguments) -> Result<String> {
             if old == "stage" { tasks::stage(&cwd, name, true) } else { tasks::unstage(&cwd, name) }
         }
         Some("tidy") => tasks::tidy(&cwd, Some(name.ok_or("kebbie tidy needs a task name")?), &arguments.rest(2).join(" ")),
+        Some("review") if arguments.flag("--show") => arguments.only("review --show", &["--show"]).and_then(|_| review::show(&cwd, name)),
         Some("review") if arguments.flag("--run") && arguments.flag("--rules") => rules_check::run(&cwd),
         Some("review") if arguments.flag("--run") => review::run(&cwd),
         Some("review") if arguments.flag("--second-opinion") => review::run_second(&cwd),
@@ -1171,6 +1172,7 @@ fn main() -> ExitCode {
         }
         Err(error) => {
             let command = match (arguments.positional(0), arguments.positional(1)) {
+                (Some("review"), _) if arguments.flag("--show") => "review --show".to_string(),
                 (Some(first @ ("routine" | "backlog")), Some(second)) => format!("{first} {second}"),
                 (Some(first), _) => first.to_string(),
                 (None, _) => String::new(),

@@ -46,11 +46,49 @@ pub fn is_second(args: &str) -> bool {
 }
 
 // What the lead hears of a second opinion: the same shape as a review's verdict, and its points go to the task as findings do.
-fn second_said(address: &str, by: &str, short: &str, points: usize, file: &Path) -> String {
+fn second_said(address: &str, by: &str, short: &str, points: usize) -> String {
     match points {
-        0 => format!("{address}'s second opinion from {by} at {short}: no points — {}", file.display()),
-        _ => format!("{address}'s second opinion from {by} at {short}: {} — {}. A second opinion never holds the push: pass the points that are bugs or broken rules to the task with kebbie tell, each with its file:line, as you pass a review's findings.", points_text(points), file.display()),
+        0 => format!("{address}'s second opinion from {by} at {short}: no points"),
+        _ => format!("{address}'s second opinion from {by} at {short}: {} — {}. A second opinion never holds the push: pass the points that are bugs or broken rules to the task with kebbie tell, each with its file:line, as you pass a review's findings.", points_text(points), read_with(address)),
     }
+}
+
+// A task's sandbox hides kebbie's state folder, so the lead hears the command that prints a verdict, never the path of its file.
+fn read_with(address: &str) -> String {
+    let task = address.split_once('@').map_or(address, |(task, _)| task);
+    format!("the task prints them with `kebbie review --show`, you with `kebbie -C <repo> review --show {task}`")
+}
+
+pub fn show(cwd: &Path, name: Option<&str>) -> Result<String> {
+    let repo = main_checkout(cwd)?;
+    let slot = tasks::find_task(&repo, name, cwd)?;
+    show_in(&crate::lead::state_location()?, &peers::address(tasks::task_of(&slot), &name_of(&repo)), crate::sandbox::confined())
+}
+
+// The task's verdict and second opinion as their files hold them; an unreadable file is an error, never "no verdict".
+pub fn show_in(state: &Path, address: &str, confined: bool) -> Result<String> {
+    if confined {
+        return Err(format!("kebbie cannot read {address}'s review: this shell runs in the task's sandbox, which hides kebbie's state in {}", state.display()));
+    }
+    let read = |path: PathBuf| match fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("kebbie cannot read {address}'s review in {}: {error}", path.display())),
+    };
+    let parts: Vec<String> = [("review", read(verdict_file(state, address))?), ("second opinion", read(second_file(state, address))?)]
+        .into_iter()
+        .filter_map(|(kind, text)| text.map(|text| shown_part(kind, address, text.trim())))
+        .collect();
+    if parts.is_empty() {
+        return Ok(format!("{address} has no review verdict yet"));
+    }
+    Ok(parts.join("\n\n"))
+}
+
+fn shown_part(kind: &str, address: &str, text: &str) -> String {
+    let unsettled = findings_of(text).iter().any(|finding| unsettled(finding).is_some());
+    let note = if unsettled { "\n\nThe findings marked confirm:, scope: or gap: go to kebbie's investigator, not to the task." } else { "" };
+    format!("{kind} of {address}:\n{text}{note}")
 }
 
 pub fn points_text(points: usize) -> String {
@@ -617,13 +655,17 @@ fn request_as(state: &Path, caller: &crate::permit::Caller, cwd: &Path, name: Op
         None => notice,
     };
     let notice = match opinion {
-        Some(profile) => notice.detail("second opinion", profile).detail("its points", second_file(state, &address).display().to_string()),
+        Some(profile) => notice.detail("second opinion", profile).detail("its points", format!("kebbie review --show {task}")),
         None => notice,
     };
     if send == Request::SecondOnly {
         return notice.ok();
     }
-    notice.detail("verdict", verdict_file(state, &address).display().to_string()).detail("output", log_file(state, &address).display().to_string()).ok()
+    let notice = notice.detail("verdict", format!("kebbie review --show {task}"));
+    match caller {
+        crate::permit::Caller::User | crate::permit::Caller::Lead => notice.detail("output", log_file(state, &address).display().to_string()).ok(),
+        _ => notice.ok(),
+    }
 }
 
 fn already_running<T>(address: &str) -> Result<T> {
@@ -777,7 +819,7 @@ fn review(repo: &Path, slot: &Slot, address: &str, state: &Path, which: Which, s
         let recorded = recorded.split_once("\n\n").map_or_else(|| recorded.clone(), |(head, rest)| format!("{head}\nby: {}\n\n{rest}", reviewer.name));
         let points = parse_verdict(&recorded).map_or(0, |verdict| verdict.findings);
         crate::state::write(&second_file(state, address), &recorded)?;
-        return Ok((second_said(address, &reviewer.name, short, points, &second_file(state, address)), points == 0));
+        return Ok((second_said(address, &reviewer.name, short, points), points == 0));
     }
     let filed: Vec<String> = filed.into_iter().map(|item| item.id).collect();
     let (recorded, dropped) = drop_decided(&recorded, |finding| confirmation(finding).and_then(|_| crate::obstacle::decided_on(state, address, finding, &filed)));
@@ -806,7 +848,12 @@ fn review(repo: &Path, slot: &Slot, address: &str, state: &Path, which: Which, s
         (true, 0) => " It was the last review the user asked for, of the earlier findings only.".to_string(),
         (true, count) => format!(" It was the last review the user asked for, of the earlier findings only, so kebbie left out {} at places no earlier finding named ({}).", if count == 1 { "1 new finding".to_string() } else { format!("{count} new findings") }, new.join(", ")),
     };
-    Ok((format!("{address} reviewed at {short}: {} — {}{waits}{dropped}{last}", verdict.summary(), file.display()), verdict.ok))
+    Ok((verdict_said(address, short, &verdict, &format!("{waits}{dropped}{last}")), verdict.ok))
+}
+
+fn verdict_said(address: &str, short: &str, verdict: &Verdict, rest: &str) -> String {
+    let read = if verdict.ok { String::new() } else { format!(" — {}", read_with(address)) };
+    format!("{address} reviewed at {short}: {}{read}{rest}", verdict.summary())
 }
 
 pub const QUESTION_KIND: &str = "review";
@@ -1799,6 +1846,7 @@ mod tests {
         for caller in [Caller::Task(address.clone()), Caller::Agent, Caller::Sandboxed] {
             let asked = request_as(&state, &caller, &slot.path, None, &kebbie, &env, Request::Review, &config::Second::None, None).unwrap();
             assert!(asked.contains("Review asked for") && !running_in(&state, &address) && marked(&state, &address, "wanted").exists(), "{asked}");
+            assert!(asked.contains("kebbie review --show billing") && !asked.contains(&state.display().to_string()), "the task that asked hears the command that prints its verdict, and no path its sandbox hides: {asked}");
             assert!(!marked(&state, &address, "run").exists(), "no nonce is minted in the asking process");
             forget_in(&state, &address);
         }
@@ -1844,6 +1892,35 @@ mod tests {
         cleanup(dir, origin, &slot);
     }
 
+    // Report 135: the lead pointed a task at its verdict file, which the task's sandbox hides; the task reads it with kebbie review --show, outside the sandbox.
+    #[test]
+    fn a_task_reads_its_own_review_with_a_command_and_never_hears_the_verdicts_path() {
+        let state = crate::sh::test_dir("review-show");
+        assert_eq!(show_in(&state, "billing@app", false).unwrap(), "billing@app has no review verdict yet");
+        fs::create_dir_all(dir(&state)).unwrap();
+        fs::write(verdict_file(&state, "billing@app"), "verdict: changes\nreviewed: abc\n\n- src/pay.rs:41 — books the refund twice.\n- confirm: drop the old flag?\n").unwrap();
+        let shown = show_in(&state, "billing@app", false).unwrap();
+        assert!(shown.starts_with("review of billing@app:\nverdict: changes\nreviewed: abc\n\n- src/pay.rs:41 — books the refund twice.\n- confirm: drop the old flag?") && shown.ends_with("go to kebbie's investigator, not to the task."), "{shown}");
+        fs::create_dir_all(second_dir(&state)).unwrap();
+        fs::write(second_file(&state, "billing@app"), "verdict: changes\nreviewed: abc\nby: codex-review\n\n- src/vat.rs:12 — rounds per line.\n").unwrap();
+        assert!(show_in(&state, "billing@app", false).unwrap().ends_with("second opinion of billing@app:\nverdict: changes\nreviewed: abc\nby: codex-review\n\n- src/vat.rs:12 — rounds per line."));
+        let refused = show_in(&state, "billing@app", true).unwrap_err();
+        assert!(refused.contains("runs in the task's sandbox"), "inside the sandbox it says so, never that there is no verdict: {refused}");
+        let verdict = parse_verdict(&fs::read_to_string(verdict_file(&state, "billing@app")).unwrap()).unwrap();
+        let said = verdict_said("billing@app", "abc1234", &verdict, "");
+        assert_eq!(said, "billing@app reviewed at abc1234: 2 findings — the task prints them with `kebbie review --show`, you with `kebbie -C <repo> review --show billing`");
+        assert!(!said.contains(&state.display().to_string()));
+        assert_eq!(verdict_said("billing@app", "abc1234", &Verdict { ok: true, ..Verdict::default() }, ""), "billing@app reviewed at abc1234: ok");
+        let review = include_str!("review.rs");
+        let review = &review[review.find("\nfn review(").unwrap()..review.find("\n// A pass of a review that read").unwrap()];
+        assert!(!review.contains("file.display()") && review.contains("verdict_said(address, short, &verdict,"), "the lead's message names the command, never the file");
+        assert!(crate::sandbox::TASK_COMMANDS.contains(&"review --show") && !crate::permit::USER_ONLY.contains(&"review --show"), "a task runs it outside its sandbox");
+        let main = include_str!("main.rs");
+        let first = main.find("Some(\"review\") if").unwrap();
+        assert!(main[first..].starts_with("Some(\"review\") if arguments.flag(\"--show\") => arguments.only(\"review --show\", &[\"--show\"])"), "--show is matched first and alone, so `review --show --run` never runs a user-only review outside the sandbox");
+        let _ = fs::remove_dir_all(&state);
+    }
+
     #[test]
     fn a_second_opinion_never_holds_the_push_and_its_points_go_to_the_lead_as_findings() {
         let state = crate::sh::test_dir("review-second");
@@ -1862,9 +1939,10 @@ mod tests {
         fs::create_dir_all(dir(&state)).unwrap();
         fs::write(verdict_file(&state, "billing@app"), record("verdict: ok\n", "abc").unwrap()).unwrap();
         assert_eq!(gate(shown_in(&state, "billing@app", |_| true).as_ref(), |sha| sha == "abc"), Ok(()), "the default reviewer's pass is what the push waits on");
-        let said = second_said("billing@app", "codex-review", "abc1234", 2, &second_file(&state, "billing@app"));
-        assert!(said.starts_with("billing@app's second opinion from codex-review at abc1234: 2 points — ") && said.contains("never holds the push: pass the points that are bugs or broken rules to the task with kebbie tell"), "{said}");
-        assert!(second_said("billing@app", "codex-review", "abc1234", 0, Path::new("/s.md")).ends_with("no points — /s.md"));
+        let said = second_said("billing@app", "codex-review", "abc1234", 2);
+        assert!(said.starts_with("billing@app's second opinion from codex-review at abc1234: 2 points — the task prints them with `kebbie review --show`") && said.contains("never holds the push: pass the points that are bugs or broken rules to the task with kebbie tell"), "{said}");
+        assert!(!said.contains(&state.display().to_string()), "a task's sandbox cannot open a path in kebbie's state: {said}");
+        assert!(second_said("billing@app", "codex-review", "abc1234", 0).ends_with("no points"));
         assert!(is_second("/bin/kebbie -C /wt review --second-opinion") && !is_reviewer("/bin/kebbie -C /wt review --second-opinion"), "the push gate's reviewer never mistakes it for its own");
         assert!(crate::permit::USER_ONLY.contains(&"review --second-opinion"), "a task's settings deny it");
         forget_in(&state, "billing@app");

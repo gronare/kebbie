@@ -91,7 +91,7 @@ See [Keep docs in step with changes](keep-docs-in-step.md).
 
 ## Read the verdict
 
-The full verdict is `verdicts/<task>@<repo>.md` in the state directory. It holds `ok` or `changes`, the sha it reviewed, and findings with `file:line`, bugs first.
+Run `kebbie review --show <task>`. It prints `ok` or `changes`, the sha the reviewer read, and the findings with `file:line`, bugs first, then the second opinion's points when one ran. The task reads its own with `kebbie review --show` from its worktree, outside its sandbox; the file itself, `verdicts/<task>@<repo>.md` in the state directory, is hidden from a sandboxed task.
 
 ## Take it back out
 

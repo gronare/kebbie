@@ -6,6 +6,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### What's new
 
+- kebbie review --show prints a task's review findings, which a sandboxed task can now read.
 - A project's lead hears what kebbie has on its tasks as it happens, typed into its chat: reports, review verdicts, a rules check the reviewer could not give, the investigator's decisions, push and CI results; the main lead keeps one line of each.
 - A lead's own open question no longer holds back what its tasks and kebbie send it; the board still shows the question open.
 - A project lead closes its own question you answered in its chat by writing your answer down with kebbie answered, and that answer counts as yours.
