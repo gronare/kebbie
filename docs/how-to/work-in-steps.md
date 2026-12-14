@@ -41,7 +41,7 @@ Tasks work in subtasks by default. Turned off, a task commits its own way and yo
 
 ## Accept and push the run
 
-The push order is the branch's commits, oldest at the top. The **pushable run** is the commits from the top that you accepted, up to the first one you have not, never splitting a group. Accepting is how you push part of a task; pushing all of it needs no accept unless you [require every subtask accepted](#require-every-subtask-accepted). A task reported ready waits on nothing under Ready to push: the push takes every commit and the phone's ready notice counts commits rather than subtasks.
+The push order is the branch's commits, oldest at the top. The **pushable run** is the commits from the top that you accepted, up to the first one you have not, never splitting a group. Accepting is how you push part of a task; pushing all of it needs no accept unless you [require every subtask accepted](#require-every-subtask-accepted). A task reported ready waits on nothing under Ready to push: the push takes every commit, the phone's ready notice counts commits rather than subtasks, and kebbie refuses a ready report whose next step sends you to review or accept its subtasks first.
 
 1. Read a ready subtask in review, the whole subtask or one commit at a time, and accept it with `a`. From the command line:
 

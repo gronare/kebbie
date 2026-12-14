@@ -926,6 +926,7 @@ Each is yours or the lead's. When a second task finds the same item, kebbie rais
 - A routine's task also lists its findings on a card with `needs-you`.
 - A report, `kebbie ask` and `kebbie obstacle` count only from the session kebbie recorded for the task whose worktree they run in: one from another Claude in that folder, such as a closed task's left open in a reused worktree, is refused with that reason, and its stop hook asks it for nothing. After a `/clear` the task's record moves to its new session. A command with no Claude session, from your own terminal, goes by its folder.
 - `ready` is refused while a commit lacks a subject under 72 characters, a blank line and a body, whichever rules skill is in effect.
+- `ready` is refused, in a task with subtasks and `task.require_accept` off, while `--next` sends you to review or accept the subtasks before the push, since the push takes every commit: `--next "push"` is the act left.
 
 After a ready report the keeper starts the reviewer. It checks the commits against the rules skill, and against [`docs.required`](configuration.md#keys) in a repo that sets it:
 

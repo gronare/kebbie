@@ -44,6 +44,17 @@ fn question_goes_through_ask(report: &Report, asked: impl FnOnce() -> bool) -> R
     Err(format!("Not reported: \"{}\" asks the user something, and a needs-you report gives them nowhere to answer. Ask it with kebbie ask, which puts it on the board with the answers to pick: kebbie ask --option \"<label>: <what the user gets>\" --option \"<label>: <what the user gets>\" --recommend <n> \"<context> <question>?\". Keep needs-you for an act only the user can take, such as \"review the split, then push\".", report.next))
 }
 
+const ASKS_TO_ACCEPT: [&str; 7] = ["review", "accept", "granska", "godkänn", "acceptera", "gå igenom", "titta igenom"];
+
+// Without task.require_accept the push takes every commit of a ready task, so its next never sends the user to review or accept its subtasks first.
+fn next_waits_on_no_accept(report: &Report, in_subtasks: impl FnOnce() -> bool, accept_required: impl FnOnce() -> bool) -> Result<()> {
+    let next = report.next.to_lowercase();
+    if report.state != "ready" || !ASKS_TO_ACCEPT.iter().any(|word| next.contains(word)) || !in_subtasks() || accept_required() {
+        return Ok(());
+    }
+    Err(format!("Not reported: --next \"{}\" sends the user to review or accept the subtasks before the push, but task.require_accept is off here: the push takes every commit, accepted or not, and the board offers each subtask's review as an option, never a wait. Write --next \"push\", and a check of yours or the user's after the push as --after-push or --verify-after-push.", report.next))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<&str>, after: &[&str], after_push: Option<&str>, verify_after_push: Option<&str>, red_cause: Option<&str>, test_url: Option<&str>, summary: &str) -> Result<String> {
     let (mut report, summary) = parse(state, next, card.is_some(), summary)?;
@@ -68,6 +79,7 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
         question_goes_through_ask(&report, || crate::questions::open_now(&messages::load()).iter().any(|question| question.from == me || crate::questions::kebbies_about(question, &me)))?;
     }
     card_goes_with(&report.state, card.is_some(), crate::routines::routine_of(&me).is_some())?;
+    next_waits_on_no_accept(&report, || state_dir().and_then(|state| crate::tasks::subtasks_in(&state, cwd, false)).is_ok_and(|subtasks| subtasks.listed()), || main_checkout(cwd).is_ok_and(|repo| crate::tasks::accept_required(&repo)))?;
     let dropped = (report.state == "needs-you" && crate::routines::routine_of(&me).is_none()).then(|| {
         let messages = messages::load();
         let open = crate::questions::open_now(&messages);
@@ -712,6 +724,22 @@ mod tests {
         fs::write(&config, "[task]\nrequire_accept = true\n").unwrap();
         assert_eq!(told("commits to accept"), 1, "with task.require_accept on, the user accepts its commits first, so it waits on them");
         cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_ready_report_in_subtasks_never_sends_the_user_to_review_or_accept_them_unless_accepting_holds_the_push() {
+        let said = |state: &str, next: &str| Report { state: state.to_string(), next: next.to_string(), head: None, after: Vec::new() };
+        for next in ["review the 3 parts, then push", "Accept the subtasks, then push", "granska de tre delarna och pusha", "godkänn delarna"] {
+            let refused = next_waits_on_no_accept(&said("ready", next), || true, || false).unwrap_err();
+            assert!(refused.contains("task.require_accept is off") && refused.contains("--next \"push\""), "{next}: {refused}");
+        }
+        assert!(next_waits_on_no_accept(&said("ready", "push"), || true, || false).is_ok());
+        assert!(next_waits_on_no_accept(&said("ready", "accept the 3 subtasks, then push"), || true, || true).is_ok(), "with task.require_accept the push does wait on the accept");
+        assert!(next_waits_on_no_accept(&said("ready", "review the change, then push"), || false, || false).is_ok(), "a task without subtasks is not judged here");
+        assert!(next_waits_on_no_accept(&said("needs-you", "review the split, then push"), || true, || false).is_ok(), "only a ready report goes under Ready to push");
+        let source = include_str!("report.rs");
+        let wired = &source[source.find("\npub fn report(").unwrap()..];
+        assert!(wired[..wired.find("\n}\n").unwrap()].contains(concat!("next_waits_on_no_accept(&report,", " ")), "every report goes through the check");
     }
 
     #[test]

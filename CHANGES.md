@@ -40,6 +40,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### Fixed
 
 - Ready to push shows a task's ready subtasks as waiting on you only when task.require_accept is on.
+- A task in subtasks can no longer report ready with a next step asking you to review or accept them first.
 - A sandboxed task's kebbie command written as the skills write it, such as kebbie backlog template, reaches kebbie's config instead of failing with Operation not permitted.
 - done, drop and reset stop the programs a task left running, such as its dev server, on Linux.
 - The keeper stops programs left on a free worktree or by a task whose Space you closed, on Linux.
