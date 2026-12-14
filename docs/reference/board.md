@@ -40,6 +40,7 @@ The lead line shows while the lead is stale, and says what happens next:
 | Line | When |
 | --- | --- |
 | `↻ The lead restarts on the new kebbie when it's idle · L restarts it now` | The keeper restarts it once it is idle; `when you leave it` while you are in its pane. |
+| `↻ The lead restarts with kebbie's current hooks when you leave it, or in your pane after 30 min · L restarts it now` | Its settings lack hooks kebbie writes now and you are in its pane: after 30 minutes the keeper restarts it there between turns, with its input box empty. |
 | `↻ The lead runs the old kebbie until you restart it · L restarts it` | `restart.auto` is off. |
 | `↻ The lead's restart on the new kebbie failed · L tries again` | A restart failed; the keeper tries again in 30 minutes. |
 | `↻ A restart left the lead on the old kebbie · L tries again` | A restart onto the new kebbie left the lead on the old one. |
@@ -47,10 +48,11 @@ The lead line shows while the lead is stale, and says what happens next:
 | `↻ The lead's hooks still run a kebbie that is gone after a restart · kebbie doctor shows the fix` | A restart left its hooks broken. No `L`: run `kebbie doctor`. |
 | `↻ The lead stays stale after a restart and another would not mend it · kebbie restart says why` | Another reason a restart did not mend. No `L`. |
 
-The line names why the lead is stale. `on the new kebbie` and `the old kebbie` mean a kebbie update; with several reasons, a kebbie update is named first:
+The line names why the lead is stale. `on the new kebbie` and `the old kebbie` mean a kebbie update; with several reasons, hooks its settings lack are named first, then a kebbie update:
 
 | Reason | `The lead runs …` | `The lead restarts …`, `restart … failed` |
 | --- | --- | --- |
+| Its settings lack hooks kebbie writes now | `without hooks kebbie added since it started` | `with kebbie's current hooks` |
 | `kebbie update` ran | `the old kebbie` | `on the new kebbie` |
 | A newer Claude Code | `an older Claude Code` | `on the new Claude Code` |
 | A plugin was updated | `the old plugin vault` | `with the updated plugin vault` |

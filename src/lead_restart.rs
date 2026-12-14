@@ -9,7 +9,7 @@ use crate::keeper::REASONS;
 use crate::known::{self, Record};
 use crate::messages::Message;
 use crate::notice::{Notice, Tone};
-use crate::restart::{HELD, HOOKS_GONE, KEBBIE_UPDATE, LEAD_NO_ROLE, OUTSIDE_LEAD_DIR};
+use crate::restart::{HELD, HOOKS_GONE, KEBBIE_UPDATE, LEAD_NO_ROLE, OUTSIDE_LEAD_DIR, SETTINGS_BEHIND, SETTINGS_OVERDUE};
 use crate::sh::Result;
 use crate::status::{Group, Item, LEAD_LABEL};
 use crate::tasks::SubtaskState;
@@ -30,12 +30,14 @@ struct Cause {
     short: String,
 }
 
-// A lead without its role outranks the other reasons, as kebbie refuses it the lead's commands, then a kebbie update; a line without reasons comes from a keeper older than this kebbie, so it is the update's.
+// A lead without its role outranks the other reasons, as kebbie refuses it the lead's commands, then hooks it lacks, which restart it in the user's pane too, then a kebbie update; a line without reasons comes from a keeper older than this kebbie, so it is the update's.
 fn cause(reasons: &[&str]) -> Cause {
     let cause = |runs: &str, on: &str, short: &str| Cause { runs: runs.to_string(), on: on.to_string(), short: short.to_string() };
-    let reason = [LEAD_NO_ROLE, KEBBIE_UPDATE].into_iter().find(|first| reasons.contains(first)).or_else(|| reasons.first().copied()).unwrap_or(KEBBIE_UPDATE);
+    let reason = [LEAD_NO_ROLE, SETTINGS_BEHIND, KEBBIE_UPDATE].into_iter().find(|first| reasons.contains(first)).or_else(|| reasons.first().copied()).unwrap_or(KEBBIE_UPDATE);
     if reason == LEAD_NO_ROLE {
         cause("without kebbie's lead settings", "with kebbie's lead settings", "Lead without its settings")
+    } else if reason == SETTINGS_BEHIND {
+        cause("without hooks kebbie added since it started", "with kebbie's current hooks", "Lead lacks new hooks")
     } else if reason == KEBBIE_UPDATE {
         cause("the old kebbie", "on the new kebbie", "Lead on old kebbie")
     } else if claude_reason(reason) {
@@ -87,6 +89,9 @@ pub fn line(stale: &[String], auto: bool, width: usize) -> Option<String> {
         [format!("↻ The lead's restart {} failed · {key} tries again", cause.on), format!("↻ Lead restart failed · {key} retries")]
     } else if !auto || said.contains("run kebbie restart") {
         [format!("↻ The lead runs {} until you restart it · {key} restarts it", cause.runs), format!("↻ {} · {key} restarts", cause.short)]
+    } else if said.starts_with("you are in it") && reasons.contains(&SETTINGS_BEHIND) {
+        let minutes = SETTINGS_OVERDUE / 60;
+        [format!("↻ The lead restarts {} when you leave it, or in your pane after {minutes} min · {key} restarts it now", cause.on), format!("↻ Lead lacks new hooks, restarts soon · {key} now")]
     } else if said.starts_with("you are in it") {
         [format!("↻ The lead restarts {} when you leave it · {key} restarts it now", cause.on), format!("↻ Lead restarts when you leave · {key} now")]
     } else {
@@ -334,6 +339,10 @@ mod tests {
         assert_eq!(line(&lead("restarted", &[KEBBIE_UPDATE]), true, 120), None, "the reasons do not keep the restarted round's line up");
         assert_eq!(line(&lead(&manual, &[KEBBIE_UPDATE, LEAD_NO_ROLE]), false, 120).unwrap(), "↻ The lead runs without kebbie's lead settings until you restart it · L restarts it", "a lead kebbie refuses its commands is named first");
         assert_eq!(line(&lead(&crate::restart::Verdict::Focused.words(true), &[LEAD_NO_ROLE]), true, 120).unwrap(), "↻ The lead restarts with kebbie's lead settings when you leave it · L restarts it now");
+        let focused = crate::restart::Verdict::Focused.words(true);
+        assert_eq!(line(&lead(&focused, &[KEBBIE_UPDATE, SETTINGS_BEHIND]), true, 120).unwrap(), "↻ The lead restarts with kebbie's current hooks when you leave it, or in your pane after 30 min · L restarts it now", "hooks it lacks are named first, with the bound on the wait");
+        assert_eq!(line(&lead(&focused, &[SETTINGS_BEHIND]), true, 40).unwrap(), "↻ Lead lacks new hooks, restarts soon · L now");
+        assert_eq!(line(&lead(&manual, &[SETTINGS_BEHIND]), false, 120).unwrap(), "↻ The lead runs without hooks kebbie added since it started until you restart it · L restarts it");
         for reasons in [["MCP servers changed"], [OUTSIDE_LEAD_DIR], ["a newer Claude Code"], [HOOKS_GONE], [KEBBIE_UPDATE]] {
             let shown = line(&lead(&manual, &reasons), false, 40).unwrap();
             assert!(crate::board::widgets::text_width(&shown) <= 40, "{shown} is cut at 40");

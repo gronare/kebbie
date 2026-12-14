@@ -97,7 +97,8 @@ A running Claude session keeps the code it started with. kebbie calls it stale w
 - your MCP server config changed after it started,
 - `kebbie update` ran after it started, or
 - it is a task's Claude running without the role and settings kebbie gives a task, or its role file is gone. Such a session has none of kebbie's hooks and never reports, so the board would keep it under Needs you. kebbie takes it for an agent and refuses it the task's own commands, such as `kebbie subtasks`, and the refusal tells it that `kebbie restart` run outside its pane gives it its role back, or
-- it is the lead's Claude running without the lead's role and settings. kebbie then takes it for an agent and refuses it the lead's commands, such as `kebbie approve` and `kebbie issue add`.
+- it is the lead's Claude running without the lead's role and settings. kebbie then takes it for an agent and refuses it the lead's commands, such as `kebbie approve` and `kebbie issue add`, or
+- it is the lead's Claude on a settings file that lacks a hook kebbie writes into the lead's settings now. Claude Code reads a session's hooks only when it starts, so only a restart brings them.
 
 A Codex task keeps the role and hooks it started with too. It is stale when:
 
@@ -209,7 +210,7 @@ The status line shows `↻ N stale` while sessions wait. With `restart.auto = fa
 
 ## A restart on its own never interrupts work
 
-- A session mid-turn, or the pane you are in, is never restarted on its own, as what you type would land in a pane being ended.
+- A session mid-turn, or the pane you are in, is never restarted on its own, as what you type would land in a pane being ended. One exception bounds the wait: a lead whose settings lack hooks kebbie writes now restarts in the pane you are in once it has been so for 30 minutes, between turns, after it has waited a minute and with its input box empty.
 - A session with background work running, such as a background shell, an agent or a monitor, is not cut off. The board asks you once, as a question, which stays only while that session runs: once it ends, is restarted another way or its task closes, the question leaves the board and `kebbie next`. kebbie reads this from Claude's transcript, so it does not apply to a Codex task.
 - A Codex task on one of Codex's start-up questions, such as its trust or hooks question, or on a view titled Action Required, such as an approval, waits until you have answered it, even for `kebbie restart`.
 - A session with text in its input box that you have not sent, or whose box kebbie cannot read, waits until the box is empty, so a restart never loses a draft. A restart you ask for refuses typed text too, but goes ahead when the box cannot be read.
@@ -239,7 +240,7 @@ Which kebbie the lead runs and which is installed, with their commits and dates,
 
 ## The keeper restarts the lead a minute after it is idle
 
-With `restart.auto` on, the keeper restarts the lead the same way it restarts any session, but a minute after it is idle and you are out of its pane, such as on the board beside it, rather than after `restart.idle_minutes`. The restart is `kebbie lead --restart`, so the conversation is resumed under the new role, and the lead says in one line that it will be restarted; you never need another pane for it.
+With `restart.auto` on, the keeper restarts the lead the same way it restarts any session, but a minute after it is idle and you are out of its pane, such as on the board beside it, rather than after `restart.idle_minutes`. A lead whose settings lack hooks kebbie writes now does not wait for you to leave: 30 minutes after the keeper first sees it so, it restarts in your pane too, once a turn has ended, it has waited a minute and its input box is empty, and the line says `↻ The lead restarts with kebbie's current hooks when you leave it, or in your pane after 30 min · L restarts it now` meanwhile. Until then a gate your word opens tells the lead that its settings cannot record your word. The restart is `kebbie lead --restart`, so the conversation is resumed under the new role, and the lead says in one line that it will be restarted; you never need another pane for it.
 
 With `restart.auto = false` the line says `↻ The lead runs the old kebbie until you restart it · L restarts it`, and the lead says so too.
 

@@ -83,9 +83,10 @@ pub struct Facts {
     pub idle_for: u64,
     pub asked: bool,
     pub answer: Option<Answer>,
+    pub overdue: bool,
 }
 
-// Nothing mid-turn or in the focused pane is ever restarted; background work is only cut off on the user's yes.
+// Nothing mid-turn is ever restarted, nor the focused pane unless its routine restart is overdue; background work is only cut off on the user's yes.
 pub fn decide(mode: Mode, auto: bool, facts: &Facts, background: impl FnOnce() -> bool) -> Verdict {
     if !facts.stale && mode != (Mode::Manual { all: true }) {
         return Verdict::Fresh;
@@ -96,10 +97,12 @@ pub fn decide(mode: Mode, auto: bool, facts: &Facts, background: impl FnOnce() -
     if !facts.waiting {
         return Verdict::Busy;
     }
-    if facts.focused && mode != Mode::Restore {
+    let overdue = facts.overdue && matches!(mode, Mode::Routine { .. });
+    if facts.focused && mode != Mode::Restore && !overdue {
         return Verdict::Focused;
     }
     if let Mode::Routine { min_idle } = mode
+        && !overdue
         && facts.idle_for < min_idle
     {
         return Verdict::Quiet;
@@ -153,6 +156,24 @@ pub const NO_ROLE: &str = "it runs without its task role";
 pub const LEAD_NO_ROLE: &str = "it runs without the lead's role and settings";
 pub const HOOKS_GONE: &str = "its hooks run a kebbie that is gone";
 pub const OUTSIDE_LEAD_DIR: &str = "it runs outside the lead's folder";
+pub const SETTINGS_BEHIND: &str = "its settings lack hooks kebbie writes now";
+
+// Claude Code reads a session's hooks only when it starts, so a lead with hooks kebbie added since gets them from a restart alone, in its focused pane too once this has passed.
+pub const SETTINGS_OVERDUE: u64 = 30 * 60;
+
+// Each hook kebbie writes into the lead's settings now that the settings file the running lead started on lacks.
+pub fn lacks_hooks(running: &Value, wanted: &Value) -> bool {
+    let commands = |settings: &Value, event: &str| -> HashSet<String> {
+        settings["hooks"][event].as_array().into_iter().flatten().flat_map(|entry| entry["hooks"].as_array().into_iter().flatten()).filter_map(|hook| hook["command"].as_str().map(str::to_string)).collect()
+    };
+    wanted["hooks"].as_object().into_iter().flatten().any(|(event, _)| !commands(wanted, event).is_subset(&commands(running, event)))
+}
+
+fn settings_behind_in(argv: &[String], kebbie: &str) -> bool {
+    let running = settings_file(argv).and_then(|file| std::fs::read_to_string(file).ok()).and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let wanted = serde_json::from_str::<Value>(&lead::settings_for(kebbie, crate::dev::on())).ok();
+    running.zip(wanted).is_some_and(|(running, wanted)| lacks_hooks(&running, &wanted))
+}
 
 // A lead started in another folder than the lead's own works on state kebbie no longer reads.
 pub fn outside_lead_dir(cwd: Option<&Path>, own: &Path) -> bool {
@@ -757,9 +778,28 @@ fn restarted_said(label: &str, agent: Agent, reasons: &[String], started: &tasks
 pub struct Memory {
     active: HashMap<String, u64>,
     background: HashMap<PathBuf, (u64, u64, u64, Vec<String>)>,
+    waiting: HashMap<String, u64>,
+    behind: HashMap<String, u64>,
 }
 
 impl Memory {
+    // How long a session has waited between turns, focused or not.
+    fn waited_for(&mut self, session: &str, waiting: bool, now: u64) -> u64 {
+        if !waiting {
+            self.waiting.remove(session);
+            return 0;
+        }
+        now.saturating_sub(*self.waiting.entry(session.to_string()).or_insert(now))
+    }
+
+    fn behind_for(&mut self, session: &str, behind: bool, now: u64) -> u64 {
+        if !behind {
+            self.behind.remove(session);
+            return 0;
+        }
+        now.saturating_sub(*self.behind.entry(session.to_string()).or_insert(now))
+    }
+
     fn idle_for(&mut self, session: &str, quiet: bool, transcript: Option<&Path>, now: u64) -> u64 {
         if !quiet {
             self.active.insert(session.to_string(), now);
@@ -800,6 +840,12 @@ pub fn with_conversation(verdict: Verdict, lead: bool, transcript: bool) -> Verd
         Verdict::Restart if !transcript && !lead => Verdict::Skip("its conversation file is not found".to_string()),
         other => other,
     }
+}
+
+// A lead behind on kebbie's hooks long enough restarts in the pane the user is in, once it has waited between turns as long as an unfocused one would.
+pub fn overdue(behind_for: u64, waited_for: u64, mode: Mode) -> bool {
+    let Mode::Routine { min_idle } = mode else { return false };
+    behind_for >= SETTINGS_OVERDUE && waited_for >= min_idle
 }
 
 pub fn mode_for(mode: Mode, lead: bool) -> Mode {
@@ -941,7 +987,7 @@ fn handover_round(state: &Path, round: Round, memory: &mut Memory, pane: &Pane, 
     }
     let transcript = pane.agent.home().and_then(|home| pane.agent.session_transcript(&home, cwd, session));
     let mode = mode_for(mode, true);
-    let facts = Facts { stale: true, waiting: pane.waiting, focused: pane.focused, idle_for: memory.idle_for(session, pane.waiting && !pane.focused, transcript.as_deref(), at), asked: false, answer: None };
+    let facts = Facts { stale: true, waiting: pane.waiting, focused: pane.focused, idle_for: memory.idle_for(session, pane.waiting && !pane.focused, transcript.as_deref(), at), asked: false, answer: None, overdue: false };
     let verdict = match decide(mode, auto, &facts, || transcript.as_deref().is_some_and(|path| !memory.background(path, start, at).is_empty())) {
         Verdict::Ask | Verdict::Asked => Verdict::Keep,
         other => with_screen(mode, other, pane.agent, &pane.title, || false, || effects.screen()),
@@ -1051,6 +1097,9 @@ pub fn run_counted(mode: Mode, memory: &mut Memory, only: Option<&str>, counted:
         if lead && lead::lead_dir().is_ok_and(|own| outside_lead_dir(cwd.as_deref(), &own)) {
             reasons.push(OUTSIDE_LEAD_DIR.to_string());
         }
+        if lead && process.argv.as_deref().is_some_and(|argv| crate::peers::kebbie_command().is_ok_and(|kebbie| settings_behind_in(argv, &kebbie))) {
+            reasons.push(SETTINGS_BEHIND.to_string());
+        }
         if mode == Mode::Restore {
             reasons.retain(|reason| restores(reason));
         }
@@ -1086,6 +1135,7 @@ pub fn run_counted(mode: Mode, memory: &mut Memory, only: Option<&str>, counted:
             idle_for: memory.idle_for(&session, pane.waiting && !pane.focused, transcript.as_deref(), at),
             asked: entry.is_some(),
             answer: answer_of(entry),
+            overdue: overdue(memory.behind_for(&session, reasons.iter().any(|reason| reason == SETTINGS_BEHIND), at), memory.waited_for(&session, pane.waiting, at), mode),
         };
         let verdict = match &args {
             Err(reason) if facts.stale || mode == (Mode::Manual { all: true }) => Verdict::Skip(reason.clone()),
@@ -1347,7 +1397,7 @@ mod tests {
     }
 
     fn facts(stale: bool, waiting: bool, focused: bool, idle_for: u64) -> Facts {
-        Facts { stale, waiting, focused, idle_for, asked: false, answer: None }
+        Facts { stale, waiting, focused, idle_for, asked: false, answer: None, overdue: false }
     }
 
     const ROUTINE: Mode = Mode::Routine { min_idle: 600 };
@@ -1361,6 +1411,61 @@ mod tests {
         assert_eq!(decide(Mode::Update, true, &facts(true, true, false, 0), none), Verdict::Restart, "kebbie update does not wait the idle minutes");
         assert_eq!(decide(Mode::Manual { all: false }, true, &facts(false, true, false, 0), none), Verdict::Fresh);
         assert_eq!(decide(Mode::Manual { all: true }, true, &facts(false, true, false, 0), none), Verdict::Restart, "--all restarts a free session that is current");
+    }
+
+    #[test]
+    fn a_lead_behind_on_kebbies_hooks_restarts_in_the_pane_the_user_stays_in_once_overdue_and_never_mid_turn() {
+        let mode = mode_for(ROUTINE, true);
+        let mut memory = Memory::default();
+        let at = 1_000_000;
+        let round = |memory: &mut Memory, now: u64, waiting: bool| {
+            let overdue = overdue(memory.behind_for("lead-1", true, now), memory.waited_for("lead-1", waiting, now), mode);
+            let facts = Facts { overdue, idle_for: memory.idle_for("lead-1", false, None, now), ..facts(true, waiting, true, 0) };
+            decide(mode, true, &facts, || false)
+        };
+        assert_eq!(round(&mut memory, at, true), Verdict::Focused, "the user is in its pane: it waits for them to leave");
+        assert_eq!(round(&mut memory, at + SETTINGS_OVERDUE - 1, true), Verdict::Focused);
+        assert_eq!(round(&mut memory, at + SETTINGS_OVERDUE, false), Verdict::Busy, "a turn is never cut off");
+        assert_eq!(round(&mut memory, at + SETTINGS_OVERDUE + LEAD_IDLE - 1, true), Verdict::Focused, "a turn just ended: the user may be reading or about to type");
+        assert_eq!(round(&mut memory, at + SETTINGS_OVERDUE + 2 * LEAD_IDLE, true), Verdict::Restart, "overdue: the user who never leaves its pane still gets the hooks");
+        assert_eq!(with_screen(mode, Verdict::Restart, Agent::Claude, "", || false, || None), Verdict::Drafted, "and only with an input box kebbie reads empty");
+        let overdue_facts = Facts { overdue: true, ..facts(true, true, true, 0) };
+        for other in [Mode::Update, Mode::Manual { all: false }] {
+            assert_eq!(decide(other, true, &overdue_facts, || false), Verdict::Focused, "{other:?}: only the routine restarts a focused pane");
+        }
+        assert_eq!(decide(mode, true, &overdue_facts, || true), Verdict::Ask, "background work still waits for the user's yes");
+        assert_eq!(decide(mode, false, &overdue_facts, || false), Verdict::Manual, "restart.auto off still restarts nothing");
+        assert!(!overdue(SETTINGS_OVERDUE, LEAD_IDLE, Mode::Update));
+        assert!(!overdue(SETTINGS_OVERDUE * 10, LEAD_IDLE - 1, mode));
+        memory.behind_for("lead-1", false, at + SETTINGS_OVERDUE * 3);
+        assert_eq!(memory.behind_for("lead-1", true, at + SETTINGS_OVERDUE * 3), 0, "a lead that caught up starts its clock again the next time it falls behind");
+    }
+
+    #[test]
+    fn a_lead_on_settings_without_a_hook_kebbie_writes_now_is_behind_and_one_on_todays_settings_is_not() {
+        let kebbie = "/opt/kebbie/kebbie";
+        let today: Value = serde_json::from_str(&lead::settings_for(kebbie, false)).unwrap();
+        assert!(!lacks_hooks(&today, &today));
+        let mut advised = today.clone();
+        advised["advisorModel"] = json!("opus");
+        advised["permissions"]["allow"] = json!([]);
+        assert!(!lacks_hooks(&advised, &today), "only the hooks count: the advisor and the allow list differ by machine");
+        let mut old = today.clone();
+        old["hooks"]["UserPromptSubmit"][0]["hooks"].as_array_mut().unwrap().retain(|hook| !hook["command"].as_str().unwrap().ends_with(crate::word::WORD_HOOK));
+        old["hooks"].as_object_mut().unwrap().remove("Stop");
+        assert!(lacks_hooks(&old, &today), "the lead from before the word hook, as it ran for weeks");
+        assert!(lacks_hooks(&json!({}), &today));
+        let moved: Value = serde_json::from_str(&lead::settings_for("/elsewhere/kebbie", false)).unwrap();
+        assert!(lacks_hooks(&moved, &today), "hooks that run another kebbie are not today's");
+        let dir = scratch("settings-behind");
+        let file = dir.join("lead.settings.json");
+        std::fs::write(&file, old.to_string()).unwrap();
+        let argv = ["claude".to_string(), "--settings".to_string(), file.to_string_lossy().to_string()];
+        assert!(settings_behind_in(&argv, kebbie));
+        std::fs::write(&file, today.to_string()).unwrap();
+        assert!(!settings_behind_in(&argv, kebbie));
+        assert!(!settings_behind_in(&["claude".to_string()], kebbie), "no settings file is the missing role's reason, not this one");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
