@@ -233,7 +233,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
             modal(frame, "push".to_string(), vec![Line::from(Span::styled(label.clone(), style(TEXT))), Line::from(Span::styled("esc closes", style(MUTED)))], 72);
         }
         Mode::Input { label, buffer, .. } => draw_input(frame, label, buffer),
-        Mode::Chat(chat) => super::chat::draw_chat(frame, chat, &app.queued_for(&chat.address)),
+        Mode::Chat(chat) => super::chat::draw_chat(frame, chat, &app.queued_for(&chat.address), &app.side_for(&chat.address), app.price_for(&chat.address)),
     }
     if matches!(app.mode, Mode::Normal) {
         draw_corner(frame, app);

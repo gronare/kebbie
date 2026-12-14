@@ -522,11 +522,13 @@ In the `c` window:
 | Key | Does |
 | --- | --- |
 | `⏎` | Queue the message, or send it at once while its Claude is at rest. |
-| `tab` | Switch to steering: `⏎` then stops the turn with Esc and sends the message at once, with what you queued before it, as [`kebbie tell --steer`](commands.md#the-lead-and-away-mode) does. Refused while its Claude shows a prompt of its own. |
-| `↑` `↓` | Pick one of your queued messages, listed above the line. |
+| `tab` | Switch to steering: `⏎` then stops the turn with Esc and sends the message at once, with what you queued before it, as [`kebbie tell --steer`](commands.md#the-lead-and-away-mode) does. Refused while its Claude shows a prompt of its own. A second `tab` asks beside the turn instead, and a third goes back to queueing. |
+| `⏎` beside its turn | Ask the line as a side question, as [`kebbie side`](commands.md#kebbie-side) does: a copy of the task's conversation answers on Sonnet, reading only, while its turn goes on. The line says what one question costs, from the conversation's size. The window stays open and the answer shows under `Asked beside its turn`; with the window closed, the row says `1 side answer`. |
+| `↑` `↓` | Pick one of your queued messages or side answers, listed above the line. |
 | `e` | Change the picked message; `⏎` keeps the change and it stays queued, `esc` leaves it as it was. |
 | `S` | Steer now with what you queued, without a new message. |
-| `x` | Drop the picked message. |
+| `b` | Bring the picked side answer back: it and its question are queued as your message, marked as answered by a copy the session never saw. |
+| `x` | Drop the picked message or side answer. |
 
 For an older Claude Code, or when the inbox refuses a message, kebbie types it instead:
 

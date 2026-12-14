@@ -152,3 +152,12 @@ fn the_fork_runs_in_kebbies_own_environment_and_finds_claude_on_its_path() {
     let body = &source[source.find("fn run_claude(").unwrap()..source.find("// Your answer, sent").unwrap()];
     assert!(body.contains("reviewer_env(std::env::vars())") && body.contains(".env_clear().envs(env)") && body.contains("claude_path(&env)"), "a task's environment would point the fork at another Claude home");
 }
+
+#[test]
+fn a_side_questions_price_follows_the_conversations_size_as_herdr_shows_it() {
+    assert_eq!(price("250k").as_deref(), Some("about $1.00"));
+    assert_eq!(price("1.2M").as_deref(), Some("about $4.80"));
+    assert_eq!(price("41k").as_deref(), Some("about $0.16"));
+    assert_eq!(price("?"), None);
+    assert_eq!(price("0k"), None);
+}

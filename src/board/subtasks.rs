@@ -184,7 +184,7 @@ pub(super) fn subtask_choices(item: &Item, step: &Subtask) -> Vec<super::widgets
         choice(Act::Card, "Show the card", "what it does, its commits and its files, ← → the other subtasks"),
         choice(Act::Review, "Open the review", "its diff in the review split next to its Claude"),
     ];
-    choices.push(choice(Act::Chat, "Message its Claude", "send it a line without leaving"));
+    choices.push(choice(Act::Chat, "Message its Claude", "send it a line, or ask beside its turn, without leaving"));
     if super::steps::accept_offered(item, step) {
         choices.push(choice(Act::Permit, "Accept", "mark it reviewed, so a push can take it ahead of the subtasks still being built"));
     }

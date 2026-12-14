@@ -27,7 +27,7 @@ pub(super) fn task_choices(item: Option<&Item>, dev_server: Option<&str>, dev_wo
     };
     let mut choices = vec![
         go,
-        choice(Act::Chat, "Message its Claude", "send it a line without leaving"),
+        choice(Act::Chat, "Message its Claude", "send it a line, or ask beside its turn, without leaving"),
         choice(Act::Review, "Open the review", "the review split next to its Claude"),
     ];
     if let Some(command) = dev_server {

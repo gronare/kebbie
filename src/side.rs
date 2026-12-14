@@ -52,6 +52,10 @@ pub fn ask(to: &str, question: &str) -> Result<String> {
 }
 
 pub fn ask_as(caller: &Caller, to: &str, question: &str) -> Result<String> {
+    Ok(asked_as(caller, to, question)?.iter().map(answered).collect::<Vec<_>>().join("\n\n"))
+}
+
+pub fn asked_as(caller: &Caller, to: &str, question: &str) -> Result<Vec<Asked>> {
     let question = question.trim();
     if question.is_empty() {
         return Err("kebbie side needs a question: kebbie side <task|task@repo|lead> \"<question>\"".to_string());
@@ -61,13 +65,7 @@ pub fn ask_as(caller: &Caller, to: &str, question: &str) -> Result<String> {
     let recipients = peers::resolve(to, from, &sessions)?;
     let agents = crate::herdr::agents()?;
     let dir = crate::lead::state_dir()?;
-    let mut said = Vec::new();
-    for session in recipients {
-        let target = target_of(session, &agents)?;
-        let asked = ask_in(&dir, from, &target, question, &mut run_claude)?;
-        said.push(answered(&asked));
-    }
-    Ok(said.join("\n\n"))
+    recipients.into_iter().map(|session| ask_in(&dir, from, &target_of(session, &agents)?, question, &mut run_claude)).collect()
 }
 
 fn answered(asked: &Asked) -> String {
@@ -207,6 +205,18 @@ pub(crate) fn yours_from(asked: Vec<Asked>, address: Option<&str>, now: u64) -> 
             false => asked,
         })
         .collect()
+}
+
+// What one side question to a conversation of this size costs: Sonnet writes it to the cache at about $4 a million tokens.
+pub fn price(context: &str) -> Option<String> {
+    let text = context.trim().to_ascii_lowercase();
+    let (number, scale) = match (text.strip_suffix('m'), text.strip_suffix('k')) {
+        (Some(number), _) => (number, 1e6),
+        (_, Some(number)) => (number, 1e3),
+        _ => (text.as_str(), 1.0),
+    };
+    let tokens = number.trim().parse::<f64>().ok().filter(|tokens| *tokens > 0.0)? * scale;
+    Some(format!("about ${:.2}", tokens * 4.0 / 1e6))
 }
 
 pub fn list() -> String {

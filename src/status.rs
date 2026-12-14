@@ -202,6 +202,7 @@ pub struct Item {
     pub held_by_draft: Option<String>,
     pub held_messages: usize,
     pub queued_from_you: Vec<Message>,
+    pub side_answers: Vec<crate::side::Asked>,
     pub unsent_start: bool,
     pub phase: Option<crate::phase::Record>,
     pub landed: Option<tasks::LandedUnsure>,
@@ -266,7 +267,7 @@ impl Item {
             name: wait.task.clone(), title, place: name_of(&wait.repo), repo: Some(wait.repo.clone()), path: None, workspace: None, agent: None, git: None,
             report: None, question: None, asked: String::new(), ci: None, recover: None, routine: None, push_waits: None,
             queued: Some(Queued { after, blocked: wait.blocked.clone(), waiting, names, base, at, backlog: wait.backlog.is_some(), notes: wait.notes.clone() }),
-            held_by_draft: None, held_messages: 0, queued_from_you: Vec::new(), unsent_start: false, phase: None, landed: None, ci_outside: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(), mock: None,
+            held_by_draft: None, held_messages: 0, queued_from_you: Vec::new(), side_answers: Vec::new(), unsent_start: false, phase: None, landed: None, ci_outside: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(), mock: None,
         }
     }
 
@@ -426,6 +427,15 @@ impl Item {
 
     pub fn report_state(&self) -> Option<&str> {
         self.report.as_ref()?.report.as_ref().map(|report| report.state.as_str())
+    }
+
+    fn side_note(&self) -> Option<String> {
+        let answered = self.side_answers.iter().filter(|asked| asked.answer.is_some()).count();
+        match answered {
+            0 => self.side_answers.iter().any(|asked| asked.answer.is_none() && asked.failed.is_none()).then(|| "side question being answered".to_string()),
+            1 => Some("1 side answer".to_string()),
+            many => Some(format!("{many} side answers")),
+        }
     }
 
     fn phase_note(&self) -> Option<String> {
@@ -817,7 +827,7 @@ impl Item {
             let to = git.push_to.as_ref().map(|branch| format!(" to {branch}")).unwrap_or_default();
             return format!("{} · ready to push{to}{dirty}{behind}{review}{turn}", plural(git.ahead, "commit"));
         }
-        let mut parts: Vec<String> = self.git_error().map(|_| GIT_UNREAD.to_string()).into_iter().chain(self.back_to_work()).chain(self.build_wait.map(crate::builds::board_note)).chain((!self.queued_from_you.is_empty()).then(|| format!("{} queued from you", self.queued_from_you.len()))).chain(self.obstacle.as_ref().filter(|_| surface == Surface::Lead).map(crate::obstacle::Shown::note)).chain(crate::tasks::rollout::note(&self.subtasks.stages)).chain(self.staged.then(|| STAGED.to_string())).chain(self.phase_note()).chain(self.ci_note()).chain(self.recover_note()).chain(self.push_note()).chain(self.landed.filter(|why| !why.waits_for_you()).and(self.landed_note())).collect();
+        let mut parts: Vec<String> = self.git_error().map(|_| GIT_UNREAD.to_string()).into_iter().chain(self.back_to_work()).chain(self.build_wait.map(crate::builds::board_note)).chain((!self.queued_from_you.is_empty()).then(|| format!("{} queued from you", self.queued_from_you.len()))).chain(self.side_note()).chain(self.obstacle.as_ref().filter(|_| surface == Surface::Lead).map(crate::obstacle::Shown::note)).chain(crate::tasks::rollout::note(&self.subtasks.stages)).chain(self.staged.then(|| STAGED.to_string())).chain(self.phase_note()).chain(self.ci_note()).chain(self.recover_note()).chain(self.push_note()).chain(self.landed.filter(|why| !why.waits_for_you()).and(self.landed_note())).collect();
         if git.ahead > 0 {
             parts.push(plural(git.ahead, "commit"));
         }
@@ -1223,6 +1233,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
 
     let began = messages::now();
     let log = messages::load();
+    let side = crate::lead::state_location().map(|dir| crate::side::load_in(&dir)).unwrap_or_default();
     let reports = messages::latest_reports(&log);
     let questions = crate::questions::open_now(&log);
     let mut items = Vec::new();
@@ -1311,6 +1322,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 held_by_draft: held_by_draft(&log, &task, &address),
                 held_messages: held_messages(&log, &address),
                 queued_from_you: queued_from_you(&log, &address),
+                side_answers: crate::side::yours_from(side.clone(), Some(&address), began),
                 unsent_start: state.as_deref().is_some_and(|state| crate::typing::unsent_in(state, &address).is_some()),
                 landed: state.as_deref().and_then(|state| tasks::landed_mark(state, &address, &slot.path)),
                 ci_outside: state.as_deref().and_then(|state| tasks::ci_outside_reason(state, &address)),
@@ -1398,6 +1410,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
             held_by_draft: None,
             held_messages: 0,
             queued_from_you: Vec::new(),
+            side_answers: Vec::new(),
             unsent_start: false,
             phase: None,
             landed: None,
@@ -1516,6 +1529,7 @@ pub(crate) mod tests {
             held_by_draft: None,
             held_messages: 0,
             queued_from_you: Vec::new(),
+            side_answers: Vec::new(),
             unsent_start: false,
             phase: None,
             landed: None,
@@ -1596,6 +1610,19 @@ pub(crate) mod tests {
         item.agent = task(Some("idle"), None, 0).agent;
         assert_eq!(item.summary(), "1 commit · 2 uncommitted files · 1 untracked file");
         assert_eq!(task(None, None, 0).summary(), "no Space · nothing yet");
+    }
+
+    #[test]
+    fn a_side_answer_waiting_to_be_brought_back_shows_on_the_row() {
+        let mut item = task(Some("working"), None, 0);
+        in_phase(&mut item, Phase::Working);
+        let asked = |answer: Option<&str>| crate::side::Asked { id: "s".to_string(), at: 1, from: "you".to_string(), to: "billing@web".to_string(), question: "why?".to_string(), answer: answer.map(str::to_string), failed: None, brought: false, dropped: false };
+        item.side_answers = vec![asked(None)];
+        assert_eq!(item.summary(), "side question being answered");
+        item.side_answers = vec![asked(Some("because")), asked(None)];
+        assert_eq!(item.summary(), "1 side answer");
+        item.side_answers = vec![asked(Some("because")), asked(Some("so"))];
+        assert_eq!(item.summary(), "2 side answers");
     }
 
     #[test]
