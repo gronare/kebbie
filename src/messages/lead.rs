@@ -280,7 +280,7 @@ pub fn ask_lead(text: &str) -> Result<String> {
     Ok(asked)
 }
 
-// A check the lead lost (dropped at its inbox, or typed and never taken) is no longer pending, so it is asked again.
+// A check the lead lost (dropped at its inbox, or typed and never taken) is no longer pending, so it is asked again; with no lead running it waits for one, so the task never stands unchecked.
 pub(super) fn ask_lead_in(dir: &Path, lead: &str, text: &str, sessions: &[Session], type_into: TypeInto, taken: &dyn Fn(&Message, &Session) -> bool) -> Result<String> {
     let session = sessions.iter().find(|session| session.address == lead);
     let subject = crate::tasks::rules_check_subject(text);
@@ -289,6 +289,9 @@ pub(super) fn ask_lead_in(dir: &Path, lead: &str, text: &str, sessions: &[Sessio
     if asked {
         return Ok(format!("{lead} already has this rules check ({}).", subject.unwrap_or_default()));
     }
-    let session = session.ok_or_else(|| format!("no {lead} session to check the rules"))?;
+    let Some(session) = session else {
+        append_in(dir, &json!({ "id": new_id("held"), "at": now(), "from": "kebbie", "to": lead, "text": text, "state": "held", "kind": RULES_KIND }), ROTATE_BYTES)?;
+        return Ok(format!("{lead} has no session now; the rules check waits for it."));
+    };
     Ok(send_locked_in(dir, "kebbie", &[session], text, sessions, None, Some(RULES_KIND), type_into)?.join("\n"))
 }

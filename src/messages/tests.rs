@@ -1304,3 +1304,19 @@ fn a_leads_own_open_question_holds_nothing_delivered_to_it() {
     assert_eq!(questions::open_now(&messages).len(), 3, "the board still shows every question open");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_rules_check_waits_for_a_lead_that_does_not_run_rather_than_being_lost() {
+    let dir = state("rules-no-lead");
+    let check = "cart@api is ready at a1b2c3d: check its commits (the reviewer gave no rules verdict (exit status 1), so the check is yours)";
+    let said = ask_lead_in(&dir, "shop.lead", check, &[], &mut |_, _, _| panic!("no lead to type into"), &|_, _| false).unwrap();
+    assert!(said.contains("waits for it"), "{said}");
+    let held: Vec<Message> = load_in(&dir).into_iter().filter(|message| message.held && message.to == "shop.lead" && message.kind.as_deref() == Some(RULES_KIND)).collect();
+    assert_eq!(held.len(), 1);
+    assert!(ask_lead_in(&dir, "shop.lead", check, &[], &mut |_, _, _| panic!("not asked twice"), &|_, _| false).unwrap().contains("already has this rules check"));
+    let typed = std::cell::RefCell::new(Vec::new());
+    let mut type_into = |pane: &str, text: &str, _: &str| { typed.borrow_mut().push((pane.to_string(), text.to_string())); Ok(Via::Typed) };
+    flush_held_in(&dir, &[lead_session("shop.lead", "w5:p2")], &mut type_into, &|_, _| false, &|_, _| true).unwrap();
+    assert!(typed.borrow().iter().any(|(pane, text)| pane == "w5:p2" && text.contains("cart@api is ready at a1b2c3d")), "the check reaches the lead once it runs: {:?}", typed.borrow());
+    fs::remove_dir_all(&dir).unwrap();
+}
