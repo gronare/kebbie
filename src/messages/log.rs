@@ -71,7 +71,7 @@ impl Message {
 
 const LOG: &str = "messages.jsonl";
 pub(super) const LEAD_MARK: &str = "messages-lead-read";
-pub(super) const ROTATE_BYTES: u64 = 1 << 20;
+pub const ROTATE_BYTES: u64 = 1 << 20;
 
 pub(super) fn log_in(dir: &Path) -> PathBuf {
     dir.join(LOG)

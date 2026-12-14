@@ -835,7 +835,11 @@ fn run(arguments: &Arguments) -> Result<String> {
             let text: Vec<String> = std::env::args().skip_while(|argument| argument != "notify").skip(1).collect();
             notify::notify(&cwd, &text.join(" "))
         }
-        Some("answered") => questions::answered(name.ok_or("kebbie answered needs the task whose question is settled")?),
+        Some("answered") => {
+            let to = name.ok_or("kebbie answered needs the task whose question is settled")?;
+            let answer: Vec<String> = std::env::args().skip_while(|argument| argument != "answered").skip(2).collect();
+            questions::answered(to, &answer.join(" "))
+        }
         Some("decide") => {
             let to = name.ok_or("kebbie decide needs the task whose question you answer")?;
             let answer: Vec<String> = std::env::args().skip_while(|argument| argument != "decide").skip(2).collect();

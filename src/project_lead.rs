@@ -8,10 +8,10 @@ use crate::herdr;
 use crate::projects::Project;
 use crate::sh::Result;
 
-const ALLOWED: [&str; 13] = ["peers", "tell", "messages", "status", "start", "ask", "project", "subtasks", "recipe", "decide", "approve", "after", "wait"];
+const ALLOWED: [&str; 14] = ["peers", "tell", "messages", "status", "start", "ask", "project", "subtasks", "recipe", "decide", "approve", "after", "wait", "answered"];
 
 // kebbie refuses each of these to the project lead on any task outside its project, so its settings let them through.
-const ON_OWN_TASKS: [&str; 4] = ["decide", "approve", "after", "wait"];
+const ON_OWN_TASKS: [&str; 5] = ["decide", "approve", "after", "wait", "answered"];
 
 fn place(state: &Path, name: &str) -> PathBuf {
     state.join("projects").join("leads").join(name)

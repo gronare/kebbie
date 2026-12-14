@@ -570,29 +570,42 @@ fn of_task(question: &Message, to: &str) -> bool {
 }
 
 // For a question the user settled elsewhere, in the task's Space or through the lead: it stays tappable until the task's turn on that answer is over.
-pub fn answered(to: &str) -> Result<String> {
-    answered_as(&crate::permit::caller(), to)
+pub fn answered(to: &str, answer: &str) -> Result<String> {
+    let dir = state_dir()?;
+    let _lock = Lock::take_in(&dir, true)?;
+    answered_in(&dir, &crate::permit::caller(), to, answer)
 }
 
-// The user and the lead settle any question; a task only its own, so no session hides another's question from the user.
-fn answered_as(caller: &crate::permit::Caller, to: &str) -> Result<String> {
+// The user and the lead settle any question; a task only its own, so no session hides another's question from the user; a project lead its own, by writing down the answer the user gave it in its chat.
+fn answered_in(dir: &Path, caller: &crate::permit::Caller, to: &str, answer: &str) -> Result<String> {
     use crate::permit::Caller;
     let own = match caller {
         Caller::User | Caller::Lead => None,
-        Caller::Task(address) => Some(address.as_str()),
-        Caller::ProjectLead(_) | Caller::Agent | Caller::Sandboxed | Caller::LeadSandboxed | Caller::Hub { .. } | Caller::Keeper => return Err(format!("marking a question answered is the user's or the lead's; {} cannot", crate::permit::describe(caller))),
+        Caller::Task(address) => Some(address.clone()),
+        Caller::ProjectLead(project) => Some(crate::projects::lead_address(project)),
+        Caller::Agent | Caller::Sandboxed | Caller::LeadSandboxed | Caller::Hub { .. } | Caller::Keeper => return Err(format!("marking a question answered is the user's or the lead's; {} cannot", crate::permit::describe(caller))),
     };
-    let _lock = Lock::take(true)?;
-    let messages = messages::load();
+    let messages = messages::load_in(dir);
     let settled: Vec<&Message> = open_now(&messages).into_iter().filter(|question| of_task(question, to)).collect();
-    if let Some(own) = own && settled.iter().any(|question| question.from != own) {
+    if let Some(own) = &own && settled.iter().any(|question| &question.from != own) {
         return Err(format!("{own} marks only its own question answered; the user or the lead settles the one from {to}"));
     }
     if settled.is_empty() {
         return Err(format!("No question from \"{to}\" waits for the user; kebbie status --json lists each task's question"));
     }
+    if let Caller::ProjectLead(_) = caller {
+        let answer = answer.trim();
+        if answer.is_empty() {
+            return Err(format!("Write down what the user answered: kebbie answered {to} \"<their answer, in their words>\""));
+        }
+        for question in &settled {
+            messages::append_in(dir, &json!({ "id": messages::new_id("answer"), "at": messages::now(), "from": USER_LABEL, "to": question.from, "text": answer, "state": "delivered", "via": "chat", "about": question.id, "kind": "answer" }), messages::ROTATE_BYTES)?;
+            messages::append_in(dir, &json!({ "id": question.id, "at": messages::now(), "state": "answered" }), messages::ROTATE_BYTES)?;
+        }
+        return Ok(format!("Closed your question with the user's answer: {answer}"));
+    }
     for question in &settled {
-        messages::append(&json!({ "id": question.id, "at": messages::now(), "state": "relayed" }))?;
+        messages::append_in(dir, &json!({ "id": question.id, "at": messages::now(), "state": "relayed" }), messages::ROTATE_BYTES)?;
     }
     let from: Vec<&str> = settled.iter().map(|question| question.from.as_str()).collect();
     Ok(format!("Marked the question from {} answered through the lead; your kebbie tell now reaches it. The question stays on the board, still the user's to answer, until the task's turn on your message is over or it reports anything but needs-you.", from.join(", ")))
@@ -886,6 +899,26 @@ mod tests {
         assert_eq!(open_from(&open_kept, "search").unwrap().id, "q2");
         assert_eq!(open_from(&open_kept, "billing@web").unwrap().id, "q1");
         assert!(open_from(&open_kept, "payments").is_err());
+    }
+
+    #[test]
+    fn a_project_lead_closes_only_its_own_question_by_writing_down_the_users_answer() {
+        let dir = crate::sh::test_dir("answered-project-lead");
+        let mut own = record("q1", 10, "shop.lead", &asked(), None, None);
+        own["question"]["open_question"] = json!("Card or invoice?");
+        for line in [own, record("q2", 11, "cart@api", &asked(), None, None)] {
+            messages::append_in(&dir, &line, messages::ROTATE_BYTES).unwrap();
+        }
+        let shop = crate::permit::Caller::ProjectLead("shop".to_string());
+        assert!(answered_in(&dir, &shop, "shop.lead", "  ").unwrap_err().contains("Write down what the user answered"));
+        assert!(answered_in(&dir, &shop, "cart@api", "Card").unwrap_err().contains("marks only its own question"));
+        assert!(answered_in(&dir, &crate::permit::Caller::Agent, "shop.lead", "Card").is_err());
+        assert_eq!(answered_in(&dir, &shop, "shop.lead", "Card, and invoices later").unwrap(), "Closed your question with the user's answer: Card, and invoices later");
+        let messages = messages::load_in(&dir);
+        assert_eq!(open_now(&messages).iter().map(|question| question.id.as_str()).collect::<Vec<_>>(), ["q2"], "its question is closed, the task's stays");
+        let answer = messages.iter().find(|message| message.about.as_deref() == Some("q1")).unwrap();
+        assert_eq!((answer.from.as_str(), answer.kind.as_deref(), answer.text.as_str()), (USER_LABEL, Some("answer"), "Card, and invoices later"), "the answer counts as the user's, so the spec gate sees it given");
+        assert!(crate::project_questions::unasked(&["Card or invoice?".to_string()], &messages, "shop.lead").is_empty(), "the plan's question counts as answered, so the spec can go up");
     }
 
     #[test]
