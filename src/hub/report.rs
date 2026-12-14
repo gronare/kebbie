@@ -728,7 +728,7 @@ pub fn arm_in(state: &Path, caller: &Caller, on: bool, text: crate::config::Repo
 
 pub fn arm_cli(on: bool) -> Result<String> {
     let text = crate::config::report_settings()?.text();
-    arm_in(&crate::lead::state_dir()?, &crate::word::caller_for("issue report --always or --ask"), on, text, crate::messages::now())
+    arm_in(&crate::lead::state_dir()?, &crate::word::caller_for("issue report --always or --ask")?, on, text, crate::messages::now())
 }
 
 // Only text = "always" in config.toml together with the user's arming sends a report nobody was asked about; it goes out redacted like any other.
@@ -788,7 +788,7 @@ struct Asked {
 
 fn asked(what: &str) -> Result<Asked> {
     let found = crate::permit::caller();
-    let caller = crate::word::lift(found.clone(), what);
+    let caller = crate::word::lift(found.clone(), what)?;
     crate::permit::user_only_as(&caller, what)?;
     Ok(Asked { on_word: found != caller, caller, state: crate::lead::state_dir()?, settings: crate::config::report_settings()? })
 }

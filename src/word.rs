@@ -77,21 +77,42 @@ pub fn lift_in(state: &Path, caller: Caller, action: &str, now: u64) -> Caller {
     Caller::User
 }
 
-pub fn lift(caller: Caller, action: &str) -> Caller {
+// The caller at a gate the user's word opens, refused outright when the lead runs settings that cannot record that word.
+pub fn lift(caller: Caller, action: &str) -> crate::sh::Result<Caller> {
     match crate::lead::state_location() {
-        Ok(state) => lift_in(&state, caller, action, crate::messages::now()),
-        Err(_) => caller,
+        Ok(state) => heard_in(&state, lift_in(&state, caller, action, crate::messages::now())),
+        Err(_) => Ok(caller),
     }
 }
 
-// The caller at a gate the user's word opens.
-pub fn caller_for(action: &str) -> Caller {
+pub fn caller_for(action: &str) -> crate::sh::Result<Caller> {
     lift(crate::permit::caller(), action)
 }
 
 // Whether a tool call the lead's hook checks is covered by the user's word; it counts as a use.
-pub fn covers_in(state: &Path, action: &str, now: u64) -> bool {
-    lift_in(state, Caller::Lead, action, now) == Caller::User
+pub fn covers_in(state: &Path, action: &str, now: u64) -> crate::sh::Result<bool> {
+    heard_in(state, lift_in(state, Caller::Lead, action, now)).map(|caller| caller == Caller::User)
+}
+
+fn heard_in(state: &Path, lifted: Caller) -> crate::sh::Result<Caller> {
+    match (lifted == Caller::Lead).then(|| unheard(&lead_settings(state))).flatten() {
+        Some(why) => Err(why),
+        None => Ok(lifted),
+    }
+}
+
+fn lead_settings(state: &Path) -> PathBuf {
+    state.join("roles").join(format!("{}.settings.json", crate::status::LEAD_LABEL))
+}
+
+pub const WORD_HOOK: &str = " hook word";
+
+// kebbie writes the lead's settings file only when it starts the lead, so the file holds the hooks the running lead loaded; one without the word's prompt hook never records the user's word.
+pub fn unheard(settings: &Path) -> Option<String> {
+    let settings: serde_json::Value = serde_json::from_str(&fs::read_to_string(settings).ok()?).ok()?;
+    let records = settings["hooks"]["UserPromptSubmit"].as_array().into_iter().flatten().flat_map(|entry| entry["hooks"].as_array().into_iter().flatten())
+        .filter_map(|hook| hook["command"].as_str()).any(|command| command.ends_with(WORD_HOOK));
+    (!records).then(|| "The lead runs settings from before kebbie recorded the user's word in its chat, so no word of theirs reaches this gate, whatever they said. Tell the user so and that the lead needs a restart onto kebbie's current settings: L on the board, or kebbie lead --restart from another pane. Then ask again.".to_string())
 }
 
 fn used(state: &Path, word: &Word, action: &str, now: u64) {
@@ -316,6 +337,22 @@ mod tests {
         for caller in [Caller::Task("billing@app".to_string()), Caller::Agent, Caller::Sandboxed, Caller::LeadSandboxed, Caller::ProjectLead("shop".to_string())] {
             assert_eq!(lift_in(&state, caller.clone(), "push", NOW), caller, "the user's turn lifts no one but the lead");
         }
+    }
+
+    #[test]
+    fn a_lead_whose_settings_lack_the_word_hook_is_refused_with_that_cause_at_every_word_gate() {
+        let state = state("word-old-settings");
+        fs::create_dir_all(state.join("roles")).unwrap();
+        assert_eq!(covers_in(&state, "push", NOW), Ok(false), "without a settings file the gate refuses as before");
+        fs::write(lead_settings(&state), json!({ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "'/opt/kebbie' messages --unread" }] }] } }).to_string()).unwrap();
+        let refused = covers_in(&state, "push billing@app", NOW).unwrap_err();
+        assert!(refused.contains("runs settings from before kebbie recorded the user's word") && refused.contains("L on the board"), "{refused}");
+        assert_eq!(heard_in(&state, Caller::Task("billing@app".to_string())), Ok(Caller::Task("billing@app".to_string())), "only the lead hears of its settings");
+        fs::write(lead_settings(&state), crate::lead::settings_for("/opt/kebbie", false)).unwrap();
+        assert_eq!(covers_in(&state, "push billing@app", NOW), Ok(false));
+        answer_in(&state, &Caller::Lead, &prompt("push billing"), NOW_MS);
+        assert_eq!(covers_in(&state, "push billing@app", NOW), Ok(true));
+        assert_eq!(heard_in(&state, lift_in(&state, Caller::Lead, "issue send 3", NOW)), Ok(Caller::User));
     }
 
     #[test]

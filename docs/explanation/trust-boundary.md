@@ -58,6 +58,8 @@ A message from a task or another session that reaches the lead during your turn 
 
 **How long it lasts.** Until the turn ends: the lead's `Stop` hook takes it away, as does a message from a task or another session, and it lapses after 60 minutes if no stop came. `LASTS` in `src/word.rs` switches it to the next gated action only. Each action taken on your word is logged with the word's text in `word/used.jsonl`.
 
+**A lead on older settings.** kebbie writes the lead's settings file only when it starts the lead, and Claude Code reads its hooks only then too, so a lead started before kebbie added `kebbie hook word` records no word at all. Every gate the word opens sees that in the lead's settings file and refuses with that cause: the lead runs settings from before kebbie recorded your word and needs a restart, `L` on the board or `kebbie lead --restart` from another pane.
+
 A Claude that writes kebbie's state directory itself, as the lead's shell can, gets past this as it does every user-only decision kept there (see [Where it ends](#where-it-ends)).
 
 ## Only you and the lead decide

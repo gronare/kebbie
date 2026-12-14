@@ -1072,10 +1072,10 @@ fn issue(arguments: &Arguments, action: Option<&str>) -> Result<String> {
         Some("reopen") => issues::reopen_watched(&lead::state_dir()?, &caller(), id()?, env!("KEBBIE_BUILT_FROM"), dev::on()),
         Some("recheck") if arguments.flag("--run") => issue_recheck::run(id()?),
         Some("list") => Ok(issues::list_watched(&dir, arguments.flag("--all"), arguments.flag("--json"), dev::on())),
-        Some("link") => issues::link_in(&dir, &word::caller_for(&format!("issue link {}", id()?)), id()?, arguments.positional(3)),
+        Some("link") => issues::link_in(&dir, &word::caller_for(&format!("issue link {}", id()?))?, id()?, arguments.positional(3)),
         Some("send") => {
             let opener = board::images::image_viewer(std::env::consts::OS, &|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
-            issues::send_in(&dir, &word::caller_for(&format!("issue send {}", id()?)), id()?, opener, &issues::open_url, messages::now())
+            issues::send_in(&dir, &word::caller_for(&format!("issue send {}", id()?))?, id()?, opener, &issues::open_url, messages::now())
         }
         Some("report") if arguments.flag("--always") => hub::report::arm_cli(true),
         Some("report") if arguments.flag("--ask") => hub::report::arm_cli(false),

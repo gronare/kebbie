@@ -43,6 +43,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- A lead started on settings from before kebbie recorded your word in its chat is told so at the push gate and the other gates your word opens, and that it needs a restart, rather than being refused as if you had said nothing.
 - A task whose change touches only files the repo's CI runs no tests for, such as docs its workflows skip with paths-ignore, can report ready after review findings without a test run.
 - A test run on uncommitted changes is always recorded, also when kebbie cannot save the tree it ran on, and the task hears at once that it does not count for HEAD.
 - A restarted Claude task runs its profile's model and effort again, also after a terminal restored it as a plain resume.

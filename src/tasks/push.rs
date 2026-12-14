@@ -371,7 +371,7 @@ pub fn push(cwd: &Path, name: Option<&str>, through: Option<&str>, keep_open: bo
 
 // The lead's push the user asked for in its chat this turn stands under a permission for that one push, as the board's would, and the push's end takes it away.
 pub(super) fn on_word(state: &Path, caller: &Caller, address: &str, repo: &str, now: u64) -> Result<bool> {
-    if *caller != Caller::Lead || crate::permit::in_state(state, address, repo).is_some() || !crate::word::covers_in(state, &format!("push {address}"), now) {
+    if *caller != Caller::Lead || crate::permit::in_state(state, address, repo).is_some() || !crate::word::covers_in(state, &format!("push {address}"), now)? {
         return Ok(false);
     }
     crate::permit::set_word_in(state, address, true)?;
@@ -2583,6 +2583,20 @@ mod tests {
         assert!(refused.contains("is being assessed") && refused.contains("stays under Ready to push while the assessor reads it") && !refused.contains("In review"), "{refused}");
         crate::assessment::forget_in(&state, &address);
         cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_lead_on_settings_that_cannot_record_the_users_word_is_told_so_at_the_push_gate() {
+        use crate::permit::Caller;
+        let state = crate::sh::test_dir("wordpush-old-settings");
+        let _ = std::fs::remove_dir_all(&state);
+        std::fs::create_dir_all(state.join("roles")).unwrap();
+        std::fs::write(state.join("roles/lead.settings.json"), r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"'/opt/kebbie' messages --unread"}]}]}}"#).unwrap();
+        let refused = on_word(&state, &Caller::Lead, "billing@app", "app", messages::now()).unwrap_err();
+        assert!(refused.contains("runs settings from before kebbie recorded the user's word") && refused.contains("kebbie lead --restart"), "{refused}");
+        std::fs::write(state.join("roles/lead.settings.json"), crate::lead::settings_for("/opt/kebbie", false)).unwrap();
+        assert_eq!(on_word(&state, &Caller::Lead, "billing@app", "app", messages::now()), Ok(false), "settings kebbie writes now record the word, so no word is a plain no");
+        std::fs::remove_dir_all(state).unwrap();
     }
 
     #[test]

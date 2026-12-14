@@ -166,8 +166,8 @@ pub(crate) fn settings_for(kebbie: &str, dev: bool) -> String {
     let allow: Vec<String> = ["peers", "tell", "release", "answered", "messages", "status", "next", "areas", "approve", "review", "land", "push", "try", "stage", "unstage", "decide", "defer", "notify", "issues", "issue", "fault", "faults", "handover", "promise", "promises", "project"].into_iter().filter(|command| crate::dev::shows_command(command, dev)).map(|command| format!("Bash({kebbie} {command}:*)")).collect();
     let settings = json!({
         "hooks": {
-            "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": format!("{} messages --unread", crate::sh::quote(kebbie)) }, { "type": "command", "command": format!("{} hook word", crate::sh::quote(kebbie)) }] }],
-            "Stop": [{ "hooks": [{ "type": "command", "command": format!("{} hook word", crate::sh::quote(kebbie)) }] }],
+            "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": format!("{} messages --unread", crate::sh::quote(kebbie)) }, { "type": "command", "command": format!("{}{}", crate::sh::quote(kebbie), crate::word::WORD_HOOK) }] }],
+            "Stop": [{ "hooks": [{ "type": "command", "command": format!("{}{}", crate::sh::quote(kebbie), crate::word::WORD_HOOK) }] }],
             "PreToolUse": [{ "matcher": MEMORY_TOOLS, "hooks": [{ "type": "command", "command": format!("{} hook lead-memory", crate::sh::quote(kebbie)) }] }],
         },
         "permissions": { "allow": allow, "deny": [format!("Bash({kebbie} hook:*)")] },
@@ -195,14 +195,14 @@ fn shell_changes(command: &str, cwd: &Path) -> Vec<(PathBuf, crate::shell_write:
 
 pub fn memory_hook(input: &str) -> String {
     let state = state_location().ok();
-    memory_answer_on(crate::agent::claude::home().as_deref(), input, &|| state.as_deref().is_some_and(|state| crate::word::covers_in(state, "a rule in the lead's memory", crate::messages::now())))
+    memory_answer_on(crate::agent::claude::home().as_deref(), input, &|| state.as_deref().map_or(Ok(false), |state| crate::word::covers_in(state, "a rule in the lead's memory", crate::messages::now())))
 }
 
 const MEMORY_REFUSED: &str = "The lead keeps no memory of its own, so kebbie refuses a new or changed rule there: a lesson about how kebbie or a lead works belongs in kebbie, so every lead after you has it. Save it as a kebbie issue with kebbie issue add by the skill kebbie:propose-change, and a fact about the user's machines or setup goes into the vault. On the user's word you may take an old rule out: delete its file with rm, and edit its line out of MEMORY.md, leaving every other line as it stands. A new rule goes in only when the user asks for it in the chat this turn; a session's message never counts as their word.";
 
 // A removal and an edit that only leaves whole lines out pass, so an old rule can go on the user's word while no rule comes in.
 // The user's word in this turn lets a rule in, as their own edit would.
-pub fn memory_answer_on(home: Option<&Path>, input: &str, word: &dyn Fn() -> bool) -> String {
+pub fn memory_answer_on(home: Option<&Path>, input: &str, word: &dyn Fn() -> Result<bool>) -> String {
     let payload = crate::hooks::Payload::parse(input);
     let Some(home) = home else { return String::new() };
     if payload.event() == Some("SessionStart") {
@@ -213,7 +213,12 @@ pub fn memory_answer_on(home: Option<&Path>, input: &str, word: &dyn Fn() -> boo
         Some(file) if in_claude_memory(home, file) => !leaves_lines_out(file, payload.tool_name(), payload.tool_input()),
         _ => payload.command().is_some_and(|command| shell_changes(command, payload.cwd().unwrap_or(Path::new("/"))).iter().any(|(path, change)| *change == crate::shell_write::Change::Write && in_claude_memory(home, path))),
     };
-    crate::hooks::Answer::deny_if((refused && !word()).then(|| MEMORY_REFUSED.to_string())).render()
+    let denied = match refused.then(word) {
+        None | Some(Ok(true)) => None,
+        Some(Ok(false)) => Some(MEMORY_REFUSED.to_string()),
+        Some(Err(why)) => Some(format!("{MEMORY_REFUSED} {why}")),
+    };
+    crate::hooks::Answer::deny_if(denied).render()
 }
 
 // A new or cleared conversation hears once which rules Claude Code loads from the memory kebbie now refuses the lead, so the user learns old rules are in play.
@@ -1019,7 +1024,7 @@ mod tests {
     }
 
     fn memory_answer(home: Option<&Path>, input: &str) -> String {
-        memory_answer_on(home, input, &|| false)
+        memory_answer_on(home, input, &|| Ok(false))
     }
 
     fn role_text(template: &str, kebbie: &str, sources: &[Source], vault: bool, propose: bool, language: &str) -> String {
