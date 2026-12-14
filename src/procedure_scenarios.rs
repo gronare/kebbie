@@ -12,7 +12,7 @@ fn file(path: &str) -> String {
 fn task_role() -> String {
     let template = file("roles/task.md");
     let noticed = noticed_section(AlsoNoticed::Backlog, true, "/bin/kebbie");
-    let steps = steps_section(true, "/bin/kebbie");
+    let steps = steps_section(true, false, "/bin/kebbie");
     fill(&template, &[("kebbie", "/bin/kebbie"), ("noticed", &noticed), ("steps", &steps)])
 }
 
@@ -214,7 +214,7 @@ fn the_push_summary_and_the_decision_lines_are_written_for_a_reader_without_cont
     assert_eq!((parsed.built.len(), parsed.decisions.len()), (1, 1));
     let decision = file("skills/write-decision-line/SKILL.md");
     says(&decision, &["would weigh", "mechanics", "the decision it settled", "never the question and his answer pasted in"], "a card listed internal mechanics and pasted the user's answer with the whole English question");
-    says(&crate::peers::steps_section(true, "/bin/kebbie"), &["vault's language", "never by a file, a path or a word from the code", "do not repeat the title"], "subtask titles read \"Roles/lead.md task titles\"");
+    says(&crate::peers::steps_section(true, false, "/bin/kebbie"), &["vault's language", "never by a file, a path or a word from the code", "do not repeat the title"], "subtask titles read \"Roles/lead.md task titles\"");
 }
 
 #[test]
@@ -254,8 +254,8 @@ fn a_task_cuts_its_history_for_the_reader_and_never_one_commit_per_planned_step(
     says(section(&cut, "## Plan the cut"), &["never a step of building one", "a line is never cut to match a subtask"], situation);
     says(section(&cut, "## Check the branch"), &["read the branch as a whole", "several commits fragment one change", "a later commit moves, renames, fixes or undoes", "touched again and again for one purpose", "out of proportion to the change"], situation);
     says(section(&cut, "## What a whole change looks like"), &["one commit per guide", "A fix and its test: one commit."], situation);
-    says(&steps_section(true, "/bin/kebbie"), &["Subtasks are for planning and commits follow the change", "never cut a coherent change to match the list", "list the subtasks again to match"], situation);
-    for text in [&rules, &cut, &steps_section(true, "/bin/kebbie")] {
+    says(&steps_section(true, false, "/bin/kebbie"), &["Subtasks are for planning and commits follow the change", "never cut a coherent change to match the list", "list the subtasks again to match"], situation);
+    for text in [&rules, &cut, &steps_section(true, false, "/bin/kebbie")] {
         for procedure in ["small increments", "one or more small commits", "Each commit is an **increment**", "One logical change per commit", "Done when each commit has a verdict on each question."] {
             assert!(!text.contains(procedure), "{situation}: the text reads as a procedure again: {procedure:?}");
         }

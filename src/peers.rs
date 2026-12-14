@@ -412,19 +412,25 @@ pub fn noticed_section(choice: AlsoNoticed, vault: bool, kebbie: &str) -> String
 }
 
 // The {steps} part of roles/task.md, only with task.steps on.
-pub fn steps_section(on: bool, kebbie: &str) -> String {
+pub fn steps_section(on: bool, accept_required: bool, kebbie: &str) -> String {
     if !on {
         return String::new();
     }
+    let accepts = if accept_required { "the user follows and accepts: task.require_accept holds every commit until its subtask is accepted" } else { "the user follows; accepting one is the user's option, and no push waits on it" };
+    let pushes = if accept_required {
+        "The user pushes the accepted run from the top of the branch while you build on, so keep building, and make each subtask finished and pushable on its own."
+    } else {
+        "While you build on, the user may push the subtasks they accepted from the top of the branch, so make each subtask finished and pushable on its own; once you report ready the push takes every commit, accepted or not, so a ready report's --next names the push and never a review or accept of the subtasks."
+    };
     format!(
         "## Subtasks\n\nBefore your first line of code, list your subtasks with `{kebbie} subtasks \"<subtask>\" \"<subtask>\" …`, in the order they must go out, preparatory ones first and a migration as a subtask of its own (`--` before the titles when one starts with `-`). \
          Name each in the vault's language by the change the user gets, as he would say it (\"Diskvarningen syns på boardet\"), never by a file, a path or a word from the code; its commit subjects say how the code changes, so they do not repeat the title. \
-         A subtask is a part of the work the user follows and accepts, holding the commits its part needs, each a whole change deployable on its own. Subtasks are for planning and commits follow the change: never cut a coherent change to match the list, and list the subtasks again to match. \
+         A subtask is a part of the work {accepts}, holding the commits its part needs, each a whole change deployable on its own. Subtasks are for planning and commits follow the change: never cut a coherent change to match the list, and list the subtasks again to match. \
          Your commits go to the first subtask not done, or to the one you named with `{kebbie} subtasks on <id>`; when its slice is finished, run `{kebbie} subtasks done <id>`: it is ready for the user. \
          A subtask's commits need not lie together in the branch: a commit keeps its subtask through a rebase, a reword or a squash, and `{kebbie} subtasks move <sha> <id>` moves one. \
          When the work needs a subtask you did not list, run `{kebbie} subtasks add \"<subtask>\" --because \"<why>\"` (`--prepares <id>` to put it first); the user sees each added subtask with its reason. \
          The branch's order is the push order: move a late preparatory commit up with `{kebbie} order move <sha> --before <sha> --because \"<why>\"`, right before the first commit it prepares, and bind commits that only work together with `{kebbie} order group <sha> <sha> --because \"<why>\"`. \
-         The user pushes the accepted run from the top of the branch while you build on, so keep building, and make each subtask finished and pushable on its own.\n"
+         {pushes}\n"
     )
 }
 
@@ -465,7 +471,7 @@ fn role_values(task: &str, place: &Place, peers: &str) -> Result<Vec<(&'static s
     let noticed = noticed_section(settings.also_noticed.value, in_vault && tools && crate::vault_cli::detect().is_some(), &kebbie);
     let docs = docs_line(place.agent, settings.docs_required.value);
     let tests = tests_line(&settings.test_commands.value, crate::required_runs::full(&settings).as_deref(), settings.tests_lint_command.value.as_deref());
-    let steps = steps_section(settings.steps.value, &kebbie);
+    let steps = steps_section(settings.steps.value, settings.require_accept.value, &kebbie);
     let mut values = vec![("address", me.clone()), ("task", task.to_string()), ("repo", repo), ("noticed", noticed), ("steps", steps), ("kebbie", kebbie), ("peers", peers), ("plan", plan), ("vault", vault), ("docs", docs), ("tests", tests), ("language", crate::item_template::content_language())];
     values.extend(worktree_values(place)?);
     Ok(values)
@@ -836,12 +842,16 @@ mod tests {
 
     #[test]
     fn the_steps_section_shows_only_with_task_steps_on() {
-        let off = fill(include_str!("../roles/task.md"), &[("steps", &steps_section(false, "/bin/kebbie"))]);
+        let off = fill(include_str!("../roles/task.md"), &[("steps", &steps_section(false, false, "/bin/kebbie"))]);
         assert!(!off.contains("## Subtasks") && !off.contains("kebbie subtasks") && !off.contains("{steps}"), "off, a task commits its own way");
-        let on = fill(include_str!("../roles/task.md"), &[("steps", &steps_section(true, "/bin/kebbie"))]);
-        for needed in ["## Subtasks\n\nBefore your first line of code, list your subtasks with `/bin/kebbie subtasks \"<subtask>\"", "preparatory ones first", "A subtask is a part of the work the user follows and accepts", "`/bin/kebbie subtasks on <id>`", "run `/bin/kebbie subtasks done <id>`: it is ready for the user", "A subtask's commits need not lie together", "`/bin/kebbie subtasks add \"<subtask>\" --because \"<why>\"`", "the user sees each added subtask with its reason", "pushes the accepted run from the top of the branch while you build on", "`/bin/kebbie order move <sha> --before <sha> --because \"<why>\"`, right before the first commit it prepares", "`/bin/kebbie order group <sha> <sha>", "make each subtask finished and pushable on its own.\n\n## What you notice outside your task"] {
+        let on = fill(include_str!("../roles/task.md"), &[("steps", &steps_section(true, false, "/bin/kebbie"))]);
+        for needed in ["## Subtasks\n\nBefore your first line of code, list your subtasks with `/bin/kebbie subtasks \"<subtask>\"", "preparatory ones first", "A subtask is a part of the work the user follows; accepting one is the user's option, and no push waits on it", "`/bin/kebbie subtasks on <id>`", "run `/bin/kebbie subtasks done <id>`: it is ready for the user", "A subtask's commits need not lie together", "`/bin/kebbie subtasks add \"<subtask>\" --because \"<why>\"`", "the user sees each added subtask with its reason", "once you report ready the push takes every commit, accepted or not, so a ready report's --next names the push and never a review or accept of the subtasks.\n\n## What you notice outside your task", "`/bin/kebbie order move <sha> --before <sha> --because \"<why>\"`, right before the first commit it prepares", "`/bin/kebbie order group <sha> <sha>"] {
             assert!(on.contains(needed), "{needed}: {on}");
         }
+        assert!(!on.contains("follows and accepts") && !on.contains("pushes the accepted run"), "without task.require_accept no push waits on an accept, so the role never says one does: {on}");
+        let accepting = steps_section(true, true, "/bin/kebbie");
+        assert!(accepting.contains("the user follows and accepts: task.require_accept holds every commit until its subtask is accepted") && accepting.contains("The user pushes the accepted run from the top of the branch while you build on"), "{accepting}");
+        assert!(include_str!("peers.rs").contains(concat!("steps_section(settings.steps.value, settings.require_accept", ".value,")), "the role follows the repo's task.require_accept");
         let source = include_str!("peers.rs");
         let values = &source[source.find("\nfn role_values(").unwrap()..];
         assert!(values[..values.find("\n}\n").unwrap()].contains("steps_section(settings.steps.value,"), "the role follows the repo's setting");

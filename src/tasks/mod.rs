@@ -59,7 +59,9 @@ pub(crate) use plan::{run_of, Added as SubtaskAdded, Commit as SubtaskCommit, or
 pub(crate) fn rollout_run(order: &[Placed], stages: &[kebbie_hub_protocol::Stage]) -> Option<plan::Run> {
     plan::run_in(order, stages, None)
 }
-pub(crate) use plan::{Placed, Subtask, Subtasks, State as SubtaskState, order_json, pushable_json, subtasks_json, tests_word, Tips as SubtaskTips, read_at as subtasks_read, shown_at as subtasks_shown_at, for_path as subtasks_for, mark as subtask_mark, word as subtask_word};
+pub(crate) use plan::{Placed, Subtask, Subtasks, State as SubtaskState, order_json, pushable_json, subtasks_json, tests_word, Tips as SubtaskTips, read_at as subtasks_read, shown_at as subtasks_shown_at, for_path as subtasks_for, subtasks_in, mark as subtask_mark, word as subtask_word};
+#[cfg(test)]
+pub(crate) use plan::{done_at as subtasks_done_at, list_at as subtasks_list_at};
 pub(crate) use order::{Asked as OrderAsked, command as order};
 pub(crate) use rollout::command as stages;
 pub(crate) use pool::{Slot, clean_build_output, find_task, list, move_work, slots, task_of, task_slots};

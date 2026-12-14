@@ -30,10 +30,10 @@ Tasks work in subtasks by default. Turned off, a task commits its own way and yo
      ◐ 2. Refund an invoice [refund-invoice]  in progress · 1 commit
           c3d4e5f Refund an invoice in full
      ○ 3. Document refunds [document-refunds]
-   Pushable: nothing yet; the top commit's subtask is not accepted
+   Pushable before the task reports ready: nothing accepted yet. Once it reports ready the push takes every commit, accepted or not; accepting is optional.
    ```
 
-   `○` is planned, `◐` in progress, `●` ready and waiting for you to accept it, `✓` accepted, and `↑ 2 pushed` counts the subtasks already on the default branch.
+   `○` is planned, `◐` in progress, `●` ready, `✓` accepted, and `↑ 2 pushed` counts the subtasks already on the default branch. On the board a ready subtask is yellow while accepting it is yours and means something: with `task.require_accept`, or while a later subtask is still being built and accepting lets you push this one ahead. Otherwise it is teal: the push takes it as committed. With `task.require_accept` the last line reads `Pushable: nothing yet; the top commit's subtask is not accepted`.
 
 - If the work needs a subtask the task did not list, it adds one with its reason, `kebbie subtasks add "Backfill old refunds" --because "<why>"`, placed before the subtask it prepares with `--prepares <id>`. You see the reason beside the subtask.
 - If the split is wrong, tell the task. It lists its subtasks again: a subtask keeps its id and its commits under the same title, and one left out that still holds commits stays, marked `(not in the list)`.
@@ -41,7 +41,7 @@ Tasks work in subtasks by default. Turned off, a task commits its own way and yo
 
 ## Accept and push the run
 
-The push order is the branch's commits, oldest at the top. The **pushable run** is the commits from the top that you accepted, up to the first one you have not, never splitting a group. Accepting is how you push part of a task; pushing all of it needs no accept unless you [require every subtask accepted](#require-every-subtask-accepted).
+The push order is the branch's commits, oldest at the top. The **pushable run** is the commits from the top that you accepted, up to the first one you have not, never splitting a group. Accepting is how you push part of a task; pushing all of it needs no accept unless you [require every subtask accepted](#require-every-subtask-accepted). A task reported ready waits on nothing under Ready to push: the push takes every commit and the phone's ready notice counts commits rather than subtasks.
 
 1. Read a ready subtask in review, the whole subtask or one commit at a time, and accept it with `a`. From the command line:
 

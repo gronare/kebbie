@@ -648,7 +648,7 @@ Puts an open commit under that subtask, which keeps it from then on as it keeps 
 
 ### `kebbie subtasks [name] done [<id>]`
 
-Marks a subtask ready: its slice of the work is finished and waits for you to review and accept it. A subtask with commits counts as ready without it once a later subtask holds commits, and the last one once the task reports ready. Without an id, it marks the one commits go to now. A task's agent runs it in its worktree; you or the lead name the task. It is refused while the subtask holds no commit, and while one of its commits lacks a subject under 72 characters, a blank line and a body.
+Marks a subtask ready: its slice of the work is finished, for you to review and accept if you want; only [`task.require_accept`](configuration.md#keys) makes a push wait on the accept. A subtask with commits counts as ready without it once a later subtask holds commits, and the last one once the task reports ready. Without an id, it marks the one commits go to now. A task's agent runs it in its worktree; you or the lead name the task. It is refused while the subtask holds no commit, and while one of its commits lacks a subject under 72 characters, a blank line and a body.
 
 A new commit goes to the subtask named with `on`, else to the first subtask not done; once every subtask is done, a commit opens an extra subtask titled by its subject. A subtask keeps its commits by their change: a clean rebase, a reworded message or a reorder keeps them in it, a commit whose change a fixup or an amend rewrote stays in its subtask by its subject, a commit with a new subject that leaves the same tree as one the subtask held, as squashing a subtask's commits into one in order does, takes that subtask, and a commit squashed into another stays with the subtask of the change beside it. While HEAD stands on an earlier commit of the branch, as a checkout to test one commit or an amend there leaves it, the branch's later commits keep their subtasks. Its commits need not lie together in the branch. A subtask counts as pushed once all its commits' changes are on the default branch, however they got there: `kebbie push`, a staged task you pushed with main, or a push from elsewhere.
 
@@ -658,7 +658,7 @@ The **push order** is the branch's commits not yet on origin's default branch, o
 | --- | --- |
 | `↑ 2 pushed` | The subtasks on the default branch, as a count. |
 | `✓` | Accepted: you accepted every commit in it. `accepted · waits for <subtask>` when a commit of a subtask you have not accepted lies above one of its own. |
-| `●` | Ready, with its commits: waiting for you to accept it. |
+| `●` | Ready, with its commits. On the board it is yellow while accepting it is yours and means something (with `task.require_accept`, or while a later subtask is still being built), and teal when the push takes it as committed. |
 | `◐` | In progress, with the commits it holds so far. |
 | `○` | Planned. |
 

@@ -744,7 +744,7 @@ pub fn subtasks(cwd: &Path, words: &[String], asked: &Asked) -> Result<String> {
     if asked.as_json {
         return serde_json::to_string_pretty(&to_json(&address, &subtasks, last.as_deref())).map_err(|error| error.to_string());
     }
-    let shown = shown(&address, &subtasks);
+    let shown = shown(&address, &subtasks, super::accept::accept_required(&repo));
     Ok(said.map_or(shown.clone(), |said| format!("{said}\n\n{shown}")))
 }
 
@@ -960,7 +960,8 @@ pub fn label(subtask: &Subtask) -> String {
     }
 }
 
-fn shown(address: &str, subtasks: &Subtasks) -> String {
+// Without task.require_accept a push of the reported task takes every commit, so the pushable run is only what a push may take while the task still works.
+fn shown(address: &str, subtasks: &Subtasks, accept_required: bool) -> String {
     if !subtasks.listed() {
         return format!("{address} has no subtasks: kebbie subtasks \"<subtask>\" … lists them, and kebbie subtasks done marks each one ready.");
     }
@@ -981,9 +982,12 @@ fn shown(address: &str, subtasks: &Subtasks) -> String {
         lines.extend(item.commits.iter().map(|commit| format!("       {} {}", short(&commit.sha), commit.subject)));
     }
     if !subtasks.order.is_empty() {
-        lines.push(match &subtasks.pushable {
-            Some(run) => format!("Pushable: the first {} through {}", if run.count == 1 { "commit".to_string() } else { format!("{} commits", run.count) }, short(&run.through)),
-            None => "Pushable: nothing yet; the top commit's subtask is not accepted".to_string(),
+        let run = subtasks.pushable.as_ref().map(|run| format!("the first {} through {}", if run.count == 1 { "commit".to_string() } else { format!("{} commits", run.count) }, short(&run.through)));
+        lines.push(match (run, accept_required) {
+            (Some(run), true) => format!("Pushable: {run}"),
+            (None, true) => "Pushable: nothing yet; the top commit's subtask is not accepted".to_string(),
+            (Some(run), false) => format!("Pushable before the task reports ready: {run}. Once it reports ready the push takes every commit, accepted or not; accepting is optional."),
+            (None, false) => "Pushable before the task reports ready: nothing accepted yet. Once it reports ready the push takes every commit, accepted or not; accepting is optional.".to_string(),
         });
     }
     lines.join("\n")

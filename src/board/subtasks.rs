@@ -20,7 +20,7 @@ use crate::status::Item;
 use crate::tasks::{Subtask, SubtaskState};
 use super::beside::section;
 use super::review_data::{self as data, File, Range};
-use super::steps::{mark_color, walked};
+use super::steps::{step_color, walked};
 use super::widgets::{GREEN, MANTLE, MAUVE, MUTED, PEACH, RED, TEAL, TEXT, bold, centered, cut, fit, plural, rule, style, text_width, wrap};
 use super::{App, Column, Mode};
 
@@ -205,10 +205,10 @@ pub(super) fn read_text((read, total): (usize, usize)) -> String {
     format!("{read}/{total} read")
 }
 
-fn facts(step: &Subtask, loaded: &Loaded) -> Line<'static> {
+fn facts(item: &Item, step: &Subtask, loaded: &Loaded) -> Line<'static> {
     let (word, color) = match &loaded.obstacle {
         Some(_) => ("obstacle", PEACH),
-        None => (crate::tasks::subtask_word(&step.state), mark_color(&step.state)),
+        None => (crate::tasks::subtask_word(&step.state), step_color(item, step)),
     };
     let mut spans = vec![Span::styled(word.to_string(), style(color))];
     if step.commits.is_empty() {
@@ -260,8 +260,8 @@ fn file_line(file: &File, room: usize) -> Line<'static> {
 }
 
 // The subtask's card: its state line, its title, what its commits say it does, its commits and its files with their read marks.
-pub(super) fn subtask_card(step: &Subtask, loaded: &Loaded, width: usize) -> Vec<Line<'static>> {
-    let mut lines = vec![facts(step, loaded), Line::default(), Line::from(Span::styled(step.title.clone(), bold(TEXT)))];
+pub(super) fn subtask_card(item: &Item, step: &Subtask, loaded: &Loaded, width: usize) -> Vec<Line<'static>> {
+    let mut lines = vec![facts(item, step, loaded), Line::default(), Line::from(Span::styled(step.title.clone(), bold(TEXT)))];
     if let Some(obstacle) = &loaded.obstacle {
         lines.push(Line::default());
         lines.extend(obstacle_lines(obstacle, width));
@@ -307,7 +307,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
     let Mode::SubtaskCard(view) = &app.mode else { return };
     let total = item.subtasks.pushed.len() + item.subtasks.items.len();
     let (body, _, foot) = card_window(frame, format!("▸ {} › {} of {total}", cut(&item.titled(), 60), steps[at].number));
-    let lines = subtask_card(&steps[at], &loaded, body.width as usize);
+    let lines = subtask_card(&item, &steps[at], &loaded, body.width as usize);
     let scroll = view.scroll.min(lines.len().saturating_sub(body.height as usize) as u16);
     frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), body);
     let accept = if super::steps::accept_offered(&item, &steps[at]) { format!(" · {} accept", keys::key(Act::Permit)) } else { String::new() };

@@ -60,9 +60,9 @@ pub(super) fn accept_wanted(item: &Item) -> Option<String> {
     Some(format!("accept “{}” · {} review", subtask.title, keys::key(Act::Review)))
 }
 
-// A ready subtask the lead pushes waits on no one at this board, so it is not drawn in the user's yellow.
-fn step_color(item: &Item, state: &SubtaskState) -> Color {
-    if *state == SubtaskState::Ready && item.lead_pushes() { TEAL } else { mark_color(state) }
+// A ready subtask is drawn in the user's yellow only while accepting it is the user's and means something; one the lead pushes, or one the push takes as committed, waits on no one.
+pub(super) fn step_color(item: &Item, step: &Subtask) -> Color {
+    if step.state == SubtaskState::Ready && (item.lead_pushes() || !accept_matters(item, step)) { TEAL } else { mark_color(&step.state) }
 }
 
 pub(super) fn mark_color(state: &SubtaskState) -> Color {
@@ -117,7 +117,7 @@ fn step_line(item: &Item, step: &Subtask, width: usize, on: bool, read: Option<(
     let number = format!("{} ", step.number);
     let room = width.saturating_sub(INDENT.len() + 2 + number.len());
     let (title, label) = fitted(&step.title, &state_word(item, step, read), room);
-    let color = step_color(item, &step.state);
+    let color = step_color(item, step);
     let planned = step.state == SubtaskState::Planned;
     let gap = room.saturating_sub(text_width(&title) + text_width(&label));
     let indent = if on { vec![Span::raw("  "), Span::styled("▌ ", style(MAUVE))] } else { vec![Span::raw(INDENT)] };
@@ -318,10 +318,11 @@ pub(crate) mod tests {
         crate::status::tests::in_phase(&mut item, Phase::Ready { head: None });
         let mut app = test_app(vec![item.clone()]);
         app.work_selected = 9;
-        let (rows, _) = render(&mut app, 120, 30);
+        let (rows, buffer) = render(&mut app, 120, 30);
         let screen = rows.join("\n");
         let at = find(&rows, "Switch the payment provider to Stripe")[0].1;
         assert!(screen.contains("READY TO PUSH") && !screen.contains("NEEDS YOU") && !screen.contains("accept") && rows[at].trim_end().ends_with("2 commits"), "every subtask ready and no task.require_accept: the push takes them all, so nothing asks to accept: {screen}");
+        assert_eq!((cell_fg(&rows, &buffer, "● 3"), cell_fg(&rows, &buffer, "● 4")), (Some(TEAL), Some(TEAL)), "a ready subtask nothing waits on is never drawn in the user's yellow: {screen}");
         let mut planned = stepped(stripe());
         crate::status::tests::in_phase(&mut planned, Phase::Ready { head: None });
         let mut app = test_app(vec![planned]);
@@ -336,6 +337,21 @@ pub(crate) mod tests {
         let at = find(&rows, "Switch the payment provider to Stripe")[0].1;
         assert!(find(&rows, "NEEDS YOU")[0].1 < at && !screen.contains("READY TO PUSH"), "{screen}");
         assert!(rows[at].trim_end().ends_with(" 1 subtask to accept") && screen.contains("accept “Step 2” · r review"), "{screen}");
+        let (rows, buffer) = render(&mut app, 120, 30);
+        assert_eq!(cell_fg(&rows, &buffer, "● 3"), Some(YELLOW), "with task.require_accept a ready subtask waits on the user");
+    }
+
+    #[test]
+    fn a_ready_subtasks_card_draws_its_state_by_the_same_rule_as_its_row() {
+        let mut steps = stripe();
+        holds(&mut steps.items[1], &["3333333cccc"], false);
+        holds(&mut steps.items[2], &["4444444dddd"], false);
+        let mut item = stepped(steps);
+        crate::status::tests::in_phase(&mut item, Phase::Ready { head: None });
+        let state_color = |item: &Item| super::super::subtasks::subtask_card(item, &item.subtasks.items[1], &Default::default(), 80)[0].spans[0].style.fg;
+        assert_eq!(state_color(&item), Some(TEAL), "the push takes it as committed, so its card does not ask in the user's yellow");
+        item.to_accept = Some(crate::status::tests::waiting_to_accept(2, 1));
+        assert_eq!(state_color(&item), Some(YELLOW));
     }
 
     #[test]

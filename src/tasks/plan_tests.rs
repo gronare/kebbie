@@ -402,9 +402,14 @@ fn the_shown_subtasks_mark_each_state_with_its_commits_and_what_is_pushable() {
     let listed = plan(vec![part("model", "Model", true), part("command", "Command", true), part("docs", "Docs", false), part("tests", "Tests", false)], [seen("model", &["a"]), seen("command", &["code of abcdef0123", "code of 1234567890"])].concat());
     let landed = ["a".to_string()];
     let commits = [commit_of("abcdef0123", "Add the command", true), commit_of("1234567890", "Wire the command", true), commit_of("fedcba9876", "Write the docs", false)];
-    let text = shown("billing@app", &derive(Some(&listed), &landed, &commits, true).0);
+    let text = shown("billing@app", &derive(Some(&listed), &landed, &commits, true).0, true);
     assert_eq!(text, "billing@app's subtasks:\n  ↑ 1 pushed\n  ✓ 2. Command [command]  accepted · 2 commits\n       abcdef0 Add the command\n       1234567 Wire the command\n  ◐ 3. Docs [docs]  in progress · 1 commit\n       fedcba9 Write the docs\n  ○ 4. Tests [tests]\nPushable: the first 2 commits through 1234567");
-    assert!(shown("billing@app", &Subtasks::default()).contains("has no subtasks"));
+    assert!(shown("billing@app", &Subtasks::default(), true).contains("has no subtasks"));
+    let optional = shown("billing@app", &derive(Some(&listed), &landed, &commits, true).0, false);
+    assert!(optional.ends_with("Pushable before the task reports ready: the first 2 commits through 1234567. Once it reports ready the push takes every commit, accepted or not; accepting is optional."), "without task.require_accept the task is never told its push waits on an accept: {optional}");
+    let none: Vec<Unpushed> = commits.iter().map(|commit| Unpushed { accepted: false, ..commit.clone() }).collect();
+    let unaccepted = shown("billing@app", &derive(Some(&listed), &landed, &none, true).0, false);
+    assert!(unaccepted.contains("nothing accepted yet") && !unaccepted.contains("is not accepted"), "{unaccepted}");
     let value = to_json("billing@app", &derive(Some(&listed), &landed, &commits, false).0, Some("abc"));
     assert_eq!((value["pushed"].as_u64(), value["last_accepted"].as_str(), value["subtasks"][0]["id"].as_str(), value["subtasks"][0]["state"].as_str(), value["subtasks"][1]["state"].as_str(), value["subtasks"][2]["state"].as_str()), (Some(1), Some("abc"), Some("command"), Some("accepted"), Some("in-progress"), Some("planned")));
     assert_eq!(value["subtasks"][0]["commits"], json!([{ "sha": "abcdef0123", "subject": "Add the command", "accepted": true }, { "sha": "1234567890", "subject": "Wire the command", "accepted": true }]));

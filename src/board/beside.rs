@@ -206,7 +206,7 @@ impl App {
             let step = walked(&item)[at].clone();
             let subject = super::subtasks::subject_of(&address_of(&item), &step);
             let loaded = self.subtask_loaded(&item, &step);
-            let lines = super::subtasks::subtask_card(&step, &loaded, width);
+            let lines = super::subtasks::subtask_card(&item, &step, &loaded, width);
             let title = vec![Span::styled(format!("{} › {} of {}", item.titled(), step.number, item.subtasks.pushed.len() + item.subtasks.items.len()), bold(TEXT))];
             return (heading(title, focused, width), lines, subject);
         }

@@ -357,9 +357,17 @@ fn ready_notice(cwd: &Path, state: &Path, me: &str, summary: &str, verdict: Opti
         Some(crate::assessment::Word::Assessing | crate::assessment::Word::NotAssessed) | None => None,
         Some(word) => Some(word.text()),
     };
-    let subtasks = crate::tasks::subtasks_for(cwd, false);
-    let to_review = subtasks.listed().then(|| subtasks.items.iter().filter(|subtask| subtask.state == crate::tasks::SubtaskState::Ready).count());
-    Some(crate::hub::notices::About::Ready { address: me.to_string(), does: summary.to_string(), commits, review, to_review })
+    Some(crate::hub::notices::About::Ready { address: me.to_string(), does: summary.to_string(), commits, review, to_accept: subtasks_to_accept(cwd, state) })
+}
+
+// Only task.require_accept makes a ready subtask wait on the user; without it the push takes every commit, so nothing is counted as waiting.
+fn subtasks_to_accept(cwd: &Path, state: &Path) -> Option<usize> {
+    let repo = main_checkout(cwd).ok()?;
+    if !crate::tasks::accept_required(&repo) {
+        return None;
+    }
+    let subtasks = crate::tasks::subtasks_in(state, cwd, false).ok()?;
+    subtasks.listed().then(|| subtasks.items.iter().filter(|subtask| subtask.state == crate::tasks::SubtaskState::Ready).count())
 }
 
 // The tasks a ready task must be pushed after, each as task@repo; a bare name is a task in its own repo.
@@ -703,6 +711,27 @@ mod tests {
         fs::create_dir_all(config.parent().unwrap()).unwrap();
         fs::write(&config, "[task]\nrequire_accept = true\n").unwrap();
         assert_eq!(told("commits to accept"), 1, "with task.require_accept on, the user accepts its commits first, so it waits on them");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_ready_notice_counts_subtasks_to_accept_only_while_accepting_holds_the_push() {
+        use crate::tasks::test_support::{cleanup, state_of, task_with_a_commit};
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let address = peers::address("billing", &name_of(&dir));
+        crate::tasks::subtasks_list_at(&state, &slot.path, &upstream, &address, &["Charge it", "Document it"]).unwrap();
+        crate::tasks::subtasks_done_at(&state, &slot.path, &upstream, &address).unwrap();
+        let counted = || match ready_notice(&slot.path, &state, &address, "Charges it", None) {
+            Some(crate::hub::notices::About::Ready { to_accept, .. }) => to_accept,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(counted(), None, "without task.require_accept the push takes every committed subtask, so the phone counts commits, never subtasks waiting on the user");
+        let config = crate::config::repo_file(&dir);
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(&config, "[task]\nrequire_accept = true\n").unwrap();
+        assert_eq!(counted(), Some(1), "with task.require_accept the ready subtask waits on the user's accept");
+        fs::remove_file(config).unwrap();
         cleanup(dir, origin, &slot);
     }
 
