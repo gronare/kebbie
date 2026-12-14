@@ -255,6 +255,37 @@ mod tests {
     }
 
     #[test]
+    fn a_key_the_user_fills_in_reaches_only_the_tasks_own_file_never_kebbies_logs() {
+        let (dir, origin, slot, _) = test_support::task_with_a_commit("payments");
+        let state = crate::lead::state_dir().unwrap();
+        assert!(crate::questions::ask_secret(&slot.path, "stripe-key", "for the refund test").unwrap_err().contains("capitals"));
+        let said = crate::questions::ask_secret(&slot.path, "STRIPE_KEY", "for the refund test").unwrap();
+        assert!(said.contains("never its value"), "{said}");
+        let asked = crate::questions::open_now(&crate::messages::load()).into_iter().find(|message| message.from.starts_with("payments@")).cloned().expect("the key question waits on the board");
+        assert_eq!(asked.kind.as_deref(), Some(crate::secrets::KIND));
+        let hub = crate::permit::Caller::Hub { account: "acc_1".to_string(), name: "phone".to_string() };
+        assert!(matches!(crate::questions::answer_as(&hub, &asked.id, Some(crate::secrets::FILL_IN), "sk_live_SENTINEL"), Err(crate::questions::Unanswered::NotAllowed(_))), "the phone and the connector never fill in a key");
+        assert!(crate::questions::answer(&asked.id, None, "sk_live_SENTINEL").unwrap_err().contains("Fill in or Decline"), "nor do the user's own words carry one");
+        assert!(crate::questions::decide(&asked.from, "sk_live_SENTINEL").is_err(), "nor the lead's call");
+        crate::questions::answer(&asked.id, Some(crate::secrets::FILL_IN), "sk_live_SENTINEL\n").unwrap();
+        let file = crate::secrets::file_in(&crate::tasks::task_tmp(&slot.path).unwrap());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "export STRIPE_KEY='sk_live_SENTINEL'\n");
+        let leaks: Vec<String> = walk(&state).into_iter().filter(|path| std::fs::read(path).is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains("SENTINEL"))).map(|path| path.display().to_string()).collect();
+        assert!(leaks.is_empty(), "the key is in no file of kebbie's state: {leaks:?}");
+        let told: Vec<String> = crate::messages::load().into_iter().filter(|message| message.about.as_deref() == Some(asked.id.as_str())).map(|message| message.text).collect();
+        assert!(told.iter().any(|text| text.contains("STRIPE_KEY is set")), "the task hears that the key is set: {told:?}");
+        assert!(crate::questions::open_now(&crate::messages::load()).iter().all(|message| message.id != asked.id), "and the question closes");
+        test_support::cleanup(dir, origin, &slot);
+    }
+
+    fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(dir).into_iter().flatten().flatten().flat_map(|entry| {
+            let path = entry.path();
+            if path.is_dir() { walk(&path) } else { vec![path] }
+        }).collect()
+    }
+
+    #[test]
     fn a_question_about_a_look_keeps_a_copy_of_each_options_picture_and_refuses_one_it_cannot_show() {
         let (dir, origin, slot, _) = test_support::task_with_a_commit("bids");
         let (strip, row) = (dir.join("strip.png"), dir.join("row.png"));

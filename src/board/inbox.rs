@@ -92,10 +92,11 @@ impl QuestionWindow {
     // A click selects an answer, and opens the comment field of one that takes a comment; it never sends.
     pub(super) fn click(&mut self, questions: &[Message], index: usize) {
         (self.option, self.picked, self.confirming) = (index, true, false);
-        let answers = questions.get(self.selected).map(answers).unwrap_or_default();
+        let message = questions.get(self.selected);
+        let answers = message.map(answers).unwrap_or_default();
         self.typing = false;
         if let Some(answer) = answers.get(index).filter(|answer| answer.takes_comment) {
-            self.open_comment(answer);
+            self.open_comment(answer, message.is_some_and(asks_secret));
         }
     }
 
@@ -122,8 +123,19 @@ impl QuestionWindow {
         }
     }
 
-    fn open_comment(&mut self, answer: &Answer) {
-        self.comment.set_placeholder_text(if answer.choice.is_none() { "your answer" } else { "your comment" });
+    // A key is typed behind a mask, so it never shows on the screen, in a screenshot or over a shoulder.
+    fn open_comment(&mut self, answer: &Answer, secret: bool) {
+        let key = secret && answer.choice == Some(crate::secrets::FILL_IN);
+        self.comment.set_placeholder_text(match (key, answer.choice) {
+            (true, _) => "paste the key",
+            (false, None) => "your answer",
+            (false, Some(_)) => "your comment",
+        });
+        if key {
+            self.comment.set_mask_char('•');
+        } else {
+            self.comment.clear_mask_char();
+        }
         self.typing = true;
     }
 
@@ -162,11 +174,19 @@ fn answers(message: &Message) -> Vec<Answer> {
         let takes_comment = question.is_some_and(|question| question.comment.contains(&index));
         Answer { key, short, label, about, meaning, recommended, choice: Some(index), takes_comment }
     }).collect();
+    if asks_secret(message) {
+        return answers;
+    }
     answers.push(Answer {
         key: 'w', short: "own words".to_string(), label: OWN_WORDS.to_string(), about: "the comment is the whole answer".to_string(),
         meaning: "write the answer yourself".to_string(), recommended: false, choice: None, takes_comment: true,
     });
     answers
+}
+
+// A key's answers are Fill in and Decline alone: words of the user's own would reach the task's transcript.
+fn asks_secret(message: &Message) -> bool {
+    message.question.as_ref().is_some_and(|question| question.secret.is_some())
 }
 
 // What o opens: a vault plan's note in Obsidian, a file plan's kept copy.
@@ -342,9 +362,10 @@ impl App {
 
     fn choose(&mut self, window: &mut QuestionWindow, answers: &[Answer]) {
         let Some(answer) = answers.get(window.option) else { return };
-        let planned = self.questions.get(window.selected).and_then(|message| message.question.as_ref()).is_some_and(|question| question.plan.is_some());
+        let message = self.questions.get(window.selected);
+        let planned = message.and_then(|message| message.question.as_ref()).is_some_and(|question| question.plan.is_some());
         if answer.takes_comment {
-            window.open_comment(answer);
+            window.open_comment(answer, message.is_some_and(asks_secret));
         } else if planned {
             window.confirming = true;
             window.notice = Some((false, format!("{} the plan as written? {CONFIRM} sends it, any other key goes back.", answer.label)));
@@ -744,13 +765,16 @@ fn pick_hints(pick: String) -> Vec<String> {
     vec![pick, format!("{} send", keys::map().label(Act::Options)), "pgup pgdn scroll".to_string()]
 }
 
-fn ask_keys(typing: bool, options: usize, several: bool, wide: bool, (larger, open): (bool, bool)) -> String {
+fn ask_keys(typing: bool, (options, own_words): (usize, bool), several: bool, wide: bool, (larger, open): (bool, bool)) -> String {
     let map = keys::map();
     if typing {
         return format!("{} send · pgup pgdn scroll · {} back to the answers", map.label(Act::Options), map.label(Act::Back));
     }
     let range = if options > 1 { format!("1–{options}") } else { "1".to_string() };
-    let mut keys = vec![format!("{range} answer"), "w own words".to_string()];
+    let mut keys = vec![format!("{range} answer")];
+    if own_words {
+        keys.push("w own words".to_string());
+    }
     if larger {
         keys.push(format!("{} picture larger", map.label(Act::Fullscreen)));
     }
@@ -793,6 +817,7 @@ fn ask_body(message: &Message, answers: &[Answer], option: usize, typing: bool, 
     lines.push(Line::default());
     let mut blocks = Vec::new();
     let mut field = None;
+    let worded = answers.iter().any(|answer| answer.choice.is_none());
     for (index, answer) in answers.iter().enumerate() {
         let own = answer.choice.is_none();
         if own {
@@ -811,7 +836,8 @@ fn ask_body(message: &Message, answers: &[Answer], option: usize, typing: bool, 
         }
         lines.push(Line::from(head));
         let indent = " ".repeat(INDENT);
-        if typing && own {
+        // With no own-words row, as for a key, the field opens under the option it answers.
+        if typing && (own || (!worded && active && answer.takes_comment)) {
             field = Some(lines.len());
             lines.extend((0..comment_rows).map(|_| Line::default()));
         } else {
@@ -907,7 +933,7 @@ fn draw_ask(frame: &mut Frame, window: &mut QuestionWindow, message: &Message, c
         keys.push(Span::styled(format!("{} {} · ", if *ok { "✓" } else { "!" }, notice.split_whitespace().collect::<Vec<_>>().join(" ")), style(if *ok { GREEN } else { RED })));
     }
     let options = answers.iter().filter(|answer| answer.choice.is_some()).count();
-    keys.push(Span::styled(ask_keys(window.typing, options, tab && count > 1, inner_width >= 70, (pictured && protocol, pictured && viewer)), style(MUTED)));
+    keys.push(Span::styled(ask_keys(window.typing, (options, !asks_secret(message)), tab && count > 1, inner_width >= 70, (pictured && protocol, pictured && viewer)), style(MUTED)));
     frame.render_widget(Paragraph::new(fit(keys, foot.width as usize)), foot);
     pane
 }
@@ -945,6 +971,25 @@ mod tests {
         app.questions = messages::fold(&line.to_string());
         app.open_questions(None);
         (app, wide, tall)
+    }
+
+    #[test]
+    fn a_key_is_typed_behind_a_mask_and_never_in_the_users_own_words() {
+        let mut app = test_app(Vec::new());
+        let line = serde_json::json!({"id":"qs","at":1,"from":"payments@web","to":"you","text":"Fill in STRIPE_KEY: for the refund test","state":"asked","kind":"secret","question":{"options":[{"label":"Fill in","meaning":"put the key in the task's environment","comment":true},{"label":"Decline","meaning":"the task goes on without it"}],"recommend":1,"secret":{"name":"STRIPE_KEY","file":"/tmp/kebbie-1/wt1-abc/secrets.env"}}});
+        app.questions = messages::fold(&line.to_string());
+        app.open_questions(None);
+        let (rows, _) = render(&mut app, 120, 40);
+        assert!(!rows.join("\n").contains("own words"), "a key question offers no answer in the user's own words: {}", rows.join("\n"));
+        press(&mut app, KeyCode::Char('1'));
+        for char in "zqxv".chars() {
+            press(&mut app, KeyCode::Char(char));
+        }
+        let (rows, _) = render(&mut app, 120, 40);
+        let screen = rows.join("\n");
+        assert!(screen.contains("••••") && !screen.contains("zqxv"), "the key shows only as its mask: {screen}");
+        let Mode::Questions(window) = &app.mode else { panic!("the window stays open") };
+        assert_eq!(window.comment(), "zqxv", "and is sent as typed");
     }
 
     #[test]

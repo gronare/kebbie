@@ -106,6 +106,7 @@ mod routine_page;
 mod routine_wizard;
 mod routines;
 mod sandbox;
+mod secrets;
 mod settings_page;
 mod sh;
 mod state;
@@ -849,6 +850,7 @@ fn run(arguments: &Arguments) -> Result<String> {
         Some("costs") => arguments.only("costs", &["--days"]).and_then(|_| arguments.value("--days").map_or(Ok(7), |days| days.parse::<u64>().map_err(|_| format!("--days takes a whole number of days, not {days}"))).and_then(helper_cost::run)),
         Some("found") => found::command(arguments.rest(1), arguments.flag("--json")),
         Some("ask") if arguments.value("--verify").is_some() => arguments.only("ask", &["--verify"]).and_then(|_| kebbie_questions::ask_from_task(&cwd, arguments.value("--verify").unwrap_or_default())),
+        Some("ask") if arguments.value(secrets::FLAG).is_some() => arguments.only("ask", &[secrets::FLAG]).and_then(|_| questions::ask_secret(&cwd, arguments.value(secrets::FLAG).unwrap_or_default(), &arguments.rest(1).join(" "))),
         Some("ask") => {
             arguments.only("ask", &["--option", "--recommend", "--plan", "--mock", project_questions::FLAG, question_images::FLAG, "-"])?;
             let mut text = String::new();
@@ -896,6 +898,9 @@ fn run(arguments: &Arguments) -> Result<String> {
             }
             if name == Some("builds") {
                 return Ok(builds::hook());
+            }
+            if name == Some("secrets") {
+                return Ok(secrets::hook(arguments.positional(2)));
             }
             if name == Some("inbox") {
                 return Ok(arguments.positional(2).map(|address| inbox::hook(address, &input)).unwrap_or_default());

@@ -225,6 +225,14 @@ fn question(item: &status::Item) -> Option<Question> {
     question_of(message, next, item.mock.as_ref())
 }
 
+// A key's Fill in takes no text on the phone: the key is typed only on the board at the machine.
+fn phone_option(asked: &crate::messages::Question, index: usize, label: &str, meaning: &str) -> QuestionOption {
+    match asked.secret {
+        Some(_) if index == crate::secrets::FILL_IN => QuestionOption { label: label.to_string(), meaning: "only on the board at the machine".to_string(), comment: false },
+        _ => QuestionOption { label: label.to_string(), meaning: meaning.to_string(), comment: asked.comment.contains(&index) },
+    }
+}
+
 fn question_of(message: &crate::messages::Message, next: Option<&str>, mock: Option<&crate::mock::Read>) -> Option<Question> {
     let asked = message.question.as_ref()?;
     let (title, body) = match (asked.mock.as_deref(), title_and_body(&message.text, next)) {
@@ -240,8 +248,8 @@ fn question_of(message: &crate::messages::Message, next: Option<&str>, mock: Opt
         links,
         plan_note: None,
         id: message.id.clone(),
-        text: message.text.clone(),
-        options: asked.options.iter().enumerate().map(|(index, (label, meaning))| QuestionOption { label: label.clone(), meaning: meaning.clone(), comment: asked.comment.contains(&index) }).collect(),
+        text: if asked.secret.is_some() { format!("{} {}", message.text, crate::secrets::ON_THE_BOARD) } else { message.text.clone() },
+        options: asked.options.iter().enumerate().map(|(index, (label, meaning))| phone_option(asked, index, label, meaning)).collect(),
         recommend: u8::try_from(asked.recommend).ok().filter(|recommend| *recommend > 0),
         kept_for_user: asked.waits,
         plan: None,
@@ -700,7 +708,7 @@ pub(crate) mod tests {
         item.place = place.to_string();
         item.question = Some(Message {
             id: "1761069540-4411-0-question".to_string(), at: 1_761_069_540, from: format!("{name}@{place}"), to: "you".to_string(), text: "Keep the old endpoint for a release?".to_string(), held: false, report: None, ended: false,
-            question: Some(Asked { options: vec![("Keep it".to_string(), "deprecate now".to_string()), ("Remove it".to_string(), "drop it in this task".to_string())], recommend: 2, plan: Some("/Users/someone/plans/refunds.md".to_string()), plan_at: None, comment: Vec::new(), answered: false, waits: false, relayed: None, images: Vec::new(), mock: None, open_question: None }),
+            question: Some(Asked { options: vec![("Keep it".to_string(), "deprecate now".to_string()), ("Remove it".to_string(), "drop it in this task".to_string())], recommend: 2, plan: Some("/Users/someone/plans/refunds.md".to_string()), plan_at: None, comment: Vec::new(), answered: false, waits: false, relayed: None, images: Vec::new(), mock: None, open_question: None, secret: None }),
             about: None, kind: None, landed: None, why: None, forced: false, fyi: false,
         });
         in_phase(&mut item, Phase::NeedsYou(crate::phase::Why::Question));

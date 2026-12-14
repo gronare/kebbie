@@ -11,7 +11,7 @@ use crate::report;
 use crate::sh::Result;
 use crate::status::LEAD_LABEL;
 
-const USAGE: &str = "kebbie ask --option \"<label>: <what it means>\" --option \"<label>: <what it means>\" [--option …] --recommend <n> \"<question>\", where an option ending in \" +comment\" takes the user's written comment, or kebbie ask --plan <vault:<note path> | file> \"<one line on what the user approves>\" (or - with it and a brief on stdin), where --image <path> shows a picture with the question and --image <n>:<path> one with option n, beside the options on the board, or kebbie ask --mock <url> \"<what the mock shows>\"";
+const USAGE: &str = "kebbie ask --option \"<label>: <what it means>\" --option \"<label>: <what it means>\" [--option …] --recommend <n> \"<question>\", where an option ending in \" +comment\" takes the user's written comment, or kebbie ask --plan <vault:<note path> | file> \"<one line on what the user approves>\" (or - with it and a brief on stdin), where --image <path> shows a picture with the question and --image <n>:<path> one with option n, beside the options on the board, or kebbie ask --mock <url> \"<what the mock shows>\", or kebbie ask --secret <NAME> \"<what the key is for>\"";
 
 pub const COMMENT_MARK: &str = "+comment";
 
@@ -379,6 +379,11 @@ fn answer_heard(caller: &crate::permit::Caller, id: &str, choice: Option<usize>,
     if message.kind.as_deref() == Some(crate::faults::question::QUESTION_KIND) {
         return Err(Unanswered::NotAllowed("The fault watcher's questions go to the lead, which asks them in its chat; this one moves there within minutes".to_string()));
     }
+    if message.kind.as_deref() == Some(crate::secrets::KIND) {
+        let said = crate::secrets::answer(message, choice, comment, &sessions, caller, false)?;
+        crate::phase::record(&state_dir()?, &message.from, "answer", &crate::phase::Event::Answered);
+        return Ok((said, None));
+    }
     let text = answer_text(message, choice, comment).map_err(Unanswered::Invalid)?;
     let told = match sessions.iter().find(|session| session.address == message.from) {
         Some(task) => {
@@ -470,6 +475,9 @@ fn answer_late(messages: &[Message], id: &str, choice: Option<usize>, comment: &
         messages::append(&json!({ "id": id, "at": messages::now(), "state": "answered" }))?;
         return Err(Unanswered::Settled(crate::notice::Notice::new(crate::notice::Tone::NotNow, "Not sent: its task ended before you answered").detail("task", &message.from).to_string()));
     }
+    if message.kind.as_deref() == Some(crate::secrets::KIND) {
+        return crate::secrets::answer(message, choice, comment, sessions, caller, true).map(|said| (said, None));
+    }
     let text = format!("{} {}", answer_text(message, choice, comment).map_err(Unanswered::Invalid)?, closed_before(&closed));
     let told = match sessions.iter().find(|session| session.address == message.from) {
         Some(task) => messages::send_locked(USER_LABEL, &[task], &text, sessions, Some(id), Some("answer"))?.join(" "),
@@ -552,6 +560,41 @@ pub fn ask(cwd: &Path, (options, recommend, open_question): (&[&str], Option<&st
         "Asked the user; the question waits for them on the board:\n{}\n{}{pictures}\nStop your turn now, with this question in one line as your last words; the answer arrives as a message from the user, [from {USER_LABEL}].",
         asked.text, options_text(&asked),
     ))
+}
+
+// A key the task needs: the user fills it in on the board, and the task hears only that it is set.
+pub fn ask_secret(cwd: &Path, name: &str, why: &str) -> Result<String> {
+    use crate::secrets;
+    let name = secrets::check_name(name)?;
+    let why = one_line(why);
+    if why.is_empty() {
+        return Err(format!("kebbie ask {} {name} needs one line on what the key is for: kebbie ask {} {name} \"<what it is for>\"", secrets::FLAG, secrets::FLAG));
+    }
+    let me = peers::me(cwd).filter(|me| me != LEAD_LABEL).ok_or_else(|| peers::not_its_session(cwd).unwrap_or_else(|| "kebbie ask runs in a task's worktree".to_string()))?;
+    let sessions = peers::sessions().unwrap_or_default();
+    if sessions.iter().any(|session| session.address == me && session.agent == Some(crate::agent::Agent::Codex)) {
+        return Err(format!("kebbie ask {} reaches a Claude task's commands through Claude Code's env file, which Codex has none of; ask the user to set {name} another way", secrets::FLAG));
+    }
+    let file = secrets::file_in(&crate::tasks::task_tmp(cwd)?);
+    let _lock = Lock::take(true)?;
+    if open_now(&messages::load()).iter().any(|question| question.from == me && !relayed(question)) {
+        return Err("Your earlier question still waits for the user; one question at a time, so stop your turn and wait for the answer.".to_string());
+    }
+    let asked = Asked { text: format!("Fill in {name}: {why}"), options: secrets::OPTIONS.iter().map(|(label, meaning)| (label.to_string(), meaning.to_string())).collect(), recommend: 1, comment: vec![secrets::FILL_IN] };
+    let id = messages::new_id("question");
+    let report = Report { state: "needs-you".to_string(), next: format!("fill in {name} on the board: {why}"), head: None, after: Vec::new() };
+    messages::log_report(&me, &report, &format!("asked the user: {}", asked.text))?;
+    crate::phase::record(&state_dir()?, &me, "ask", &crate::phase::Event::Asked);
+    report::show_in_sidebar(&report);
+    let mut record = record(&id, messages::now(), &me, &asked, None, None);
+    record["kind"] = json!(secrets::KIND);
+    record["question"]["secret"] = json!({ "name": name, "file": file.to_string_lossy() });
+    messages::append(&record)?;
+    let message = messages::fold(&record.to_string()).remove(0);
+    messages::copy_to_lead_locked(&format!("{me} asks the user to fill in {name} on the board ({why}). Only the user fills in a key; leave this question to them."), Some(&id), &sessions)?;
+    crate::notify::send(cwd, &crate::notify::Notice::from(crate::notify::Event::Question, &me, format!("{me} asks: {}", message.text)));
+    crate::hub::notices::send(&question_notice(&me, &asked, false), None);
+    Ok(format!("Asked the user to fill in {name} on the board. Stop your turn now; the answer arrives as a message from the user, [from {USER_LABEL}], saying only whether {name} is set, never its value. Once set, read it as ${name} in your commands and never print it."))
 }
 
 pub fn question_notice(address: &str, asked: &Asked, plan: bool) -> crate::hub::notices::About {
@@ -651,6 +694,9 @@ pub fn decide(to: &str, answer: &str) -> Result<String> {
     let _lock = Lock::take(true)?;
     let messages = messages::load();
     let question = open_from(&open_now(&messages), to)?;
+    if question.kind.as_deref() == Some(crate::secrets::KIND) {
+        return Err(format!("{} asks the user for a key, which only they fill in on the board; leave the question to them", question.from));
+    }
     settles_for(&state_dir()?, &caller, &question.from, away)?;
     let task = sessions.iter().find(|session| session.address == question.from).ok_or_else(|| format!("{} has no session to answer", question.from))?;
     let text = format!("Your question is about how to build it, so this is the lead's call, not the user's: {}", answer.trim());
@@ -1052,7 +1098,7 @@ mod tests {
         assert_eq!(copy, base.join("state/plans/billing@web-10.md"));
         assert_eq!(fs::read_to_string(&copy).unwrap(), "# Plan\n1. rename");
         assert!(keep_plan(&base.join("missing.md"), &base.join("state"), "billing@web", "11").is_err());
-        let question = Question { options: Vec::new(), recommend: 1, plan: Some(copy.display().to_string()), plan_at: None, comment: Vec::new(), answered: false, waits: false, relayed: None, images: Vec::new(), mock: None, open_question: None };
+        let question = Question { options: Vec::new(), recommend: 1, plan: Some(copy.display().to_string()), plan_at: None, comment: Vec::new(), answered: false, waits: false, relayed: None, images: Vec::new(), mock: None, open_question: None, secret: None };
         assert_eq!(plan_text(&question).as_deref(), Some("# Plan\n1. rename"));
         let own = base.join("state/plans/billing@web.md");
         fs::write(&own, "# Own plan").unwrap();
@@ -1078,7 +1124,7 @@ mod tests {
 
     #[test]
     fn a_vault_plan_reads_as_changed_once_its_note_changed_after_it_was_asked() {
-        let question = |plan: &str, plan_at: Option<i64>| Question { options: Vec::new(), recommend: 1, plan: Some(plan.to_string()), plan_at, comment: Vec::new(), answered: false, waits: false, relayed: None, images: Vec::new(), mock: None, open_question: None };
+        let question = |plan: &str, plan_at: Option<i64>| Question { options: Vec::new(), recommend: 1, plan: Some(plan.to_string()), plan_at, comment: Vec::new(), answered: false, waits: false, relayed: None, images: Vec::new(), mock: None, open_question: None, secret: None };
         let note = |at: f64| move |key: &str| (key == "Projects/billing.md").then_some(at);
         assert!(!plan_changed_in(&question("vault:Projects/billing.md", Some(5000)), note(5.0)));
         assert!(plan_changed_in(&question("vault:Projects/billing.md", Some(5000)), note(9.0)));

@@ -383,6 +383,9 @@ pub(crate) fn settings(kebbie: &str, address: &str, dirs: Option<&TaskDirs>, san
     if sandbox.is_some() {
         deny.extend(Protected::here().deny_rules(kebbie, dirs));
     }
+    if let Some(dirs) = dirs {
+        deny.extend(crate::secrets::deny_rules(&dirs.tmp));
+    }
     let mut written = json!({
         "env": env,
         "permissions": { "deny": deny, "allow": allow },
@@ -398,6 +401,19 @@ pub(crate) fn settings(kebbie: &str, address: &str, dirs: Option<&TaskDirs>, san
 pub(crate) fn with_build_guard(settings: &str, kebbie: &str) -> String {
     let mut written: Value = serde_json::from_str(settings).expect("kebbie writes its own task settings as JSON");
     let entry = json!({ "hooks": [{ "type": "command", "command": format!("{} hook builds", crate::sh::quote(kebbie)) }] });
+    match written["hooks"]["SessionStart"].as_array_mut() {
+        Some(entries) => entries.push(entry),
+        None => written["hooks"]["SessionStart"] = json!([entry]),
+    }
+    written.to_string()
+}
+
+// After the inbox hook, like the build guard: the keys the user fills in reach every command the session runs.
+pub(crate) fn with_secrets(settings: &str, kebbie: &str, dirs: Option<&TaskDirs>) -> String {
+    let Some(dirs) = dirs else { return settings.to_string() };
+    let mut written: Value = serde_json::from_str(settings).expect("kebbie writes its own task settings as JSON");
+    let file = crate::secrets::file_in(&dirs.tmp);
+    let entry = json!({ "hooks": [{ "type": "command", "command": format!("{} hook secrets {}", crate::sh::quote(kebbie), crate::sh::quote(&file.to_string_lossy())) }] });
     match written["hooks"]["SessionStart"].as_array_mut() {
         Some(entries) => entries.push(entry),
         None => written["hooks"]["SessionStart"] = json!([entry]),
@@ -890,6 +906,18 @@ mod tests {
 
     fn dirs() -> TaskDirs {
         TaskDirs::new(Path::new("/src/wt1.app"), Path::new("/src/app/.git/worktrees/1"), Path::new("/tmp/kebbie-501/wt1.app-a1b2c3"))
+    }
+
+    #[test]
+    fn a_task_sources_its_keys_before_every_command_while_claudes_read_tool_stays_out_of_them() {
+        let dirs = dirs();
+        let written: Value = serde_json::from_str(&with_secrets(&crate::inbox::with_inbox(&settings("/bin/kebbie", "billing@app", Some(&dirs), None), "/bin/kebbie", "billing@app"), "/bin/kebbie", Some(&dirs))).unwrap();
+        assert_eq!(written["hooks"]["SessionStart"][1]["hooks"][0]["command"], "'/bin/kebbie' hook secrets '/tmp/kebbie-501/wt1.app-a1b2c3/secrets.env'", "after the inbox hook, which stays first");
+        let deny = strings(&written["permissions"]["deny"]);
+        for rule in ["Read(//tmp/kebbie-501/wt1.app-a1b2c3/secrets.env)", "Read(//tmp/kebbie-501/wt1.app-a1b2c3/secrets/**)"] {
+            assert!(deny.contains(&rule.to_string()), "{rule} in {deny:?}");
+        }
+        assert_eq!(with_secrets("{}", "/bin/kebbie", None), "{}", "a session with no temp folder of its own has no key file");
     }
 
     fn strings(value: &Value) -> Vec<String> {
