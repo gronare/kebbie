@@ -94,6 +94,26 @@ pub fn seen(state: &Path, kind: &str, key: &str, summary: &str, checkout: Option
     super::add_case(state, &NewCase { source: Source::Incident, from: kind, words: summary, context: &format!("fingerprint: {print}"), fingerprint: Some(&print) }, now)
 }
 
+fn log_message(line: &str) -> &str {
+    let message = line.rsplit('\t').next().unwrap_or(line).trim();
+    message.split_once(' ').filter(|(stamp, _)| stamp.ends_with('Z') && stamp.contains('T')).map_or(message, |(_, rest)| rest)
+}
+
+fn passed(message: &str) -> bool {
+    message.starts_with("test result: ok") || (message.starts_with("test ") && (message.ends_with(" ... ok") || message.contains(" ... ignored")))
+}
+
+fn failed(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    !lower.starts_with("##[error]") && (lower.starts_with("error:") || lower.starts_with("error[") || message.ends_with(" ... FAILED") || message.contains("' panicked at ") || message.starts_with("panicked at "))
+}
+
+// A line that only names "error", such as a passing test called after one, must never stand for the failure, or unlike red runs share one fingerprint.
+fn first_error(log: &str) -> &str {
+    let lines = || log.lines().filter(|line| !passed(log_message(line)));
+    lines().find(|line| failed(log_message(line))).or_else(|| lines().find(|line| line.to_lowercase().contains("error"))).unwrap_or_default()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Incident {
     pub kind: &'static str,
@@ -103,9 +123,8 @@ pub struct Incident {
 
 impl Incident {
     pub fn red_ci(repo: &str, job: &str, address: &str, what: &str, log: &str) -> Incident {
-        let first = log.lines().find(|line| line.to_lowercase().contains("error")).unwrap_or_default();
-        let message = first.rsplit('\t').next().unwrap_or(first).trim();
-        let error = message.split_once(' ').filter(|(stamp, _)| stamp.ends_with('Z') && stamp.contains('T')).map_or(message, |(_, rest)| rest);
+        let first = first_error(log);
+        let error = log_message(first);
         Incident { kind: "red CI", key: format!("{repo} {job} {error}"), summary: format!("CI went red for {address} in {repo}: {what}; first error: {}", super::clipped(first, 300)) }
     }
 
@@ -245,6 +264,21 @@ mod tests {
         assert!(one.fingerprint().starts_with("red CI: app lint · clippy error: unused variable"), "{}", one.fingerprint());
         assert_ne!(one.fingerprint(), run("test\tRun tests\t2026-11-26T07:51:40.9Z error: a test failed").fingerprint());
         assert!(one.summary.contains("billing@app") && one.summary.contains("first error:"), "{}", one.summary);
+    }
+
+    #[test]
+    fn a_red_test_run_is_keyed_by_the_test_that_failed_never_by_a_passing_test_named_error() {
+        let run = |failing: &str| {
+            let log = format!("test\tcargo test\t2026-12-14T15:21:03.0270598Z running 12 tests\ntest\tcargo test\t2026-12-14T15:21:03.0270598Z test agent::codex::tests::a_turn_codex_ended_on_an_api_error_is_read_from_its_task_complete_with_the_apis_own_words ... ok\ntest\tcargo test\t2026-12-14T15:21:03.1Z test {failing} ... FAILED\ntest\tcargo test\t2026-12-14T15:21:04.2Z thread '{failing}' panicked at src/board/mod.rs:88:9:\ntest\tcargo test\t2026-12-14T15:21:04.9Z error: test failed, to rerun pass `--bin kebbie`\ntest\tcargo test\t2026-12-14T15:21:05.0Z ##[error]Process completed with exit code 101.");
+            Incident::red_ci("kebbie", "test · cargo test", "side-chat@kebbie", "ci · test · cargo test", &log)
+        };
+        let board = run("board::tests::the_row_shows_its_state");
+        assert!(board.summary.contains("the_row_shows_its_state ... FAILED") && !board.summary.contains("... ok"), "{}", board.summary);
+        assert_ne!(board.fingerprint(), run("ci::tests::a_red_run_waits").fingerprint(), "two different failing tests are two incidents");
+        let only_passing = Incident::red_ci("app", "test", "a@app", "w", "test\tt\t2026-12-14T15:21:03.0Z test handles_an_error ... ok\ntest\tt\t2026-12-14T15:21:04.0Z test result: ok. 1 passed; 0 failed");
+        assert!(!only_passing.summary.contains("handles_an_error"), "{}", only_passing.summary);
+        let compiler = Incident::red_ci("app", "test", "a@app", "w", "test\tt\t2026-12-14T15:21:03.0Z Compiling app v0.1.0\ntest\tt\t2026-12-14T15:21:04.0Z error[E0308]: mismatched types\ntest\tt\t2026-12-14T15:21:05.0Z ##[error]Process completed with exit code 101.");
+        assert!(compiler.summary.contains("error[E0308]: mismatched types"), "{}", compiler.summary);
     }
 
     #[test]
