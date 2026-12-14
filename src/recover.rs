@@ -605,7 +605,7 @@ fn apply(state: &Path, task: &Task, old: Option<&Record>, act: Act) {
             crate::phase::record(state, &record.address, "recover", &crate::phase::Event::Stopped);
             let line = stuck_line(&record, task.agent);
             crate::faults::incidents::Incident::stuck(&record.reason).note();
-            if let Err(error) = messages::to_lead(messages::ToLead::TaskStopped, &line) {
+            if let Err(error) = messages::to_lead_about(&record.address, messages::ToLead::TaskStopped, &line) {
                 eprintln!("Could not tell the lead that {} stopped: {error}", record.address);
             }
             notify::send(&task.repo, &Notice::from(NotifyEvent::ApiError, &record.address, format!("{}: {}", record.address, record.note())));

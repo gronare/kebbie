@@ -705,7 +705,7 @@ pub(super) fn cancel_as(state: &Path, caller: &Caller, repo: &Path, slot: &Slot)
         return Notice::new(Tone::NotNow, "Not in the push line any more").detail("task", task).err();
     }
     leave_line(state, repo, slot, &address);
-    if let Err(error) = messages::to_lead(messages::ToLead::PushCancelled, &format!("{} took {address} out of the push line before it went out; nothing of it was pushed.", capitalized(by.word()))) {
+    if let Err(error) = messages::to_lead_about(&address, messages::ToLead::PushCancelled, &format!("{} took {address} out of the push line before it went out; nothing of it was pushed.", capitalized(by.word()))) {
         eprintln!("Could not tell the lead: {error}");
     }
     Notice::new(Tone::Done, "Taken out of the push line").next("Nothing was pushed; it waits under Ready to push.").detail("task", task).ok()
@@ -820,7 +820,7 @@ fn prepare(state: &Path, caller: &Caller, repo: &Path, slot: &Slot, through: Thr
                     .you("Push again; if this repeats, rebase it yourself in its worktree.").detail("task", &task).detail("files", files.join(" · ")).detail("folder", slot.path.display().to_string()).detail("error", cannot).err();
             }
             crate::phase::record(state, &address, by.key(), &crate::phase::Event::PushHanded);
-            tell_lead(&format!("{}; rebasing onto {upstream} conflicted, so its Claude resolves it as part of the push. When it reports ready, the reviewer checks the resolved commits against the rules and kebbie pushes them{} then; you hear only of a break, or when the reviewer gives no verdict. The task keeps the head of its repo's push line while its Claude works, and for up to {} minutes once another push waits behind it; then it lets that one go first and keeps its push in the line.", who_pushed(&pusher, &address), for_by(&by), super::line::CEILING / 60));
+            tell_lead(&address, &format!("{}; rebasing onto {upstream} conflicted, so its Claude resolves it as part of the push. When it reports ready, the reviewer checks the resolved commits against the rules and kebbie pushes them{} then; you hear only of a break, or when the reviewer gives no verdict. The task keeps the head of its repo's push line while its Claude works, and for up to {} minutes once another push waits behind it; then it lets that one go first and keeps its push in the line.", who_pushed(&pusher, &address), for_by(&by), super::line::CEILING / 60));
             return Ok(Prepared::Handed(Notice::new(Tone::Moving, format!("Not pushed yet: it conflicts with {}", main_of(&upstream)))
                 .next(format!("Its Claude resolves the conflict, the reviewer checks the result against the rules, then kebbie pushes it{}.", for_whom(&pusher))).detail("task", &task).detail("files", files.join(" · ")).to_string()));
     }
@@ -894,7 +894,7 @@ pub(super) fn deliver(repo: &Path, slot: &Slot, upstream: &str, through: Through
         let rolled = (!matches!(watch, crate::ci::Begin::Watching)).then(|| unwatched_stages(state, repo, &address, &sha, &target, &staged, &watch, keep_open));
         let stages = rolled.as_ref().map(|rolled| rolled.text()).filter(|text| !text.is_empty()).unwrap_or_else(|| "kebbie follows CI for them, then asks for each stage's requirement".to_string());
         if !keep_open && !rolled.as_ref().is_some_and(|rolled| rolled.all_met && staged.check.is_none()) {
-            if let Err(error) = messages::to_lead(messages::ToLead::Pushed, &format!("{}: {} to {target}, the last of its stages: {stages}; the task closes once every stage is met.", who_pushed(pusher, &address), plural(count, "commit"))) {
+            if let Err(error) = messages::to_lead_about(&address, messages::ToLead::Pushed, &format!("{}: {} to {target}, the last of its stages: {stages}; the task closes once every stage is met.", who_pushed(pusher, &address), plural(count, "commit"))) {
                 eprintln!("Could not tell the lead about the push: {error}");
             }
             let notice = said(Notice::new(Tone::Done, headline(false)).next(format!("Stages: {stages}; kebbie closes the task once every stage is met."))).detail("freed", tidy());
@@ -905,7 +905,7 @@ pub(super) fn deliver(repo: &Path, slot: &Slot, upstream: &str, through: Through
         let check = crate::report::check_in(state, &address);
         if matches!(watch, crate::ci::Begin::Watching) {
             let then = check.as_ref().map(|check| format!(" and the check it named for after the push holds ({check})")).unwrap_or_default();
-            if let Err(error) = messages::to_lead(messages::ToLead::Pushed, &format!("{}: {} to {target}. kebbie watches CI for {short} and closes the task once every run is green{then}; you hear what landed then.", who_pushed(pusher, &address), plural(count, "commit"))) {
+            if let Err(error) = messages::to_lead_about(&address, messages::ToLead::Pushed, &format!("{}: {} to {target}. kebbie watches CI for {short} and closes the task once every run is green{then}; you hear what landed then.", who_pushed(pusher, &address), plural(count, "commit"))) {
                 eprintln!("Could not tell the lead about the push: {error}");
             }
             let next = match &check {
@@ -1043,8 +1043,8 @@ fn after_push(state: &Path, repo: &Path, slot: &Slot, address: &str, task: &str,
     (vault, log)
 }
 
-fn tell_lead(text: &str) {
-    if let Err(error) = messages::to_lead(messages::ToLead::PushRebasing, text) {
+fn tell_lead(address: &str, text: &str) {
+    if let Err(error) = messages::to_lead_about(address, messages::ToLead::PushRebasing, text) {
         eprintln!("Could not tell the lead: {error}");
     }
 }
@@ -1182,7 +1182,7 @@ fn pushed_notice(landed: &Landed) -> String {
 
 // Only a push kebbie logged itself leaves the lead nothing to do now; without that, the notice asks it to write the log line.
 fn tell_lead_pushed(landed: &Landed) {
-    let told = messages::to_lead(if landed.logged != Some(true) { messages::ToLead::PushToLog } else { messages::ToLead::Landed }, &pushed_notice(landed));
+    let told = messages::to_lead_about(landed.address, if landed.logged != Some(true) { messages::ToLead::PushToLog } else { messages::ToLead::Landed }, &pushed_notice(landed));
     if let Err(error) = told {
         eprintln!("Could not tell the lead about the push: {error}");
     }
@@ -1361,7 +1361,7 @@ fn deliver_to_branch(repo: &Path, slot: &Slot, upstream: &str, through: Through,
         Some(false) => " kebbie could not write the repo's log line: write it in the vault with what landed on the branch and these shas.",
         None => " Write the repo's log line in the vault with what went to the branch and these shas.",
     });
-    if let Err(error) = messages::to_lead(if logged == Some(true) { messages::ToLead::Landed } else { messages::ToLead::PushToLog }, &lead) {
+    if let Err(error) = messages::to_lead_about(&address, if logged == Some(true) { messages::ToLead::Landed } else { messages::ToLead::PushToLog }, &lead) {
         eprintln!("Could not tell the lead about the push: {error}");
     }
     let told = if target.per_task {
@@ -2485,7 +2485,7 @@ mod tests {
         let repos = [dir.clone()];
         let world = World { repos: &repos, workspaces: &[], agents: &[], log: &[], gh: "false", began: 0, fresh: None };
         let told = std::cell::Cell::new(0);
-        pass(&state, &world, &mut |_, _| panic!("a task kept open is never closed by the round"), &mut |_| told.set(told.get() + 1));
+        pass(&state, &world, &mut |_, _| panic!("a task kept open is never closed by the round"), &mut |_, _| told.set(told.get() + 1));
         assert!(branch_exists(&dir, "billing") && told.get() == 0);
         assert_eq!(crate::tasks::landed_mark(&state, &address, &slot.path), None, "no landed line asks the user to close it");
         let idle = Seen { status: Some("idle".to_string()), question: false };
@@ -2545,7 +2545,7 @@ mod tests {
         let workspaces = [serde_json::json!({ "workspace_id": "w1", "worktree": { "checkout_path": slot.path.to_string_lossy() } })];
         let agents = [serde_json::json!({ "workspace_id": "w1", "agent_status": "idle" })];
         let world = World { repos: &repos, workspaces: &workspaces, agents: &agents, log: &[], gh: "false", began: 0, fresh: None };
-        pass(&state, &world, &mut |_, _| panic!("a task kept open is never closed by the round"), &mut |_| panic!("nothing to tell"));
+        pass(&state, &world, &mut |_, _| panic!("a task kept open is never closed by the round"), &mut |_, _| panic!("nothing to tell"));
         assert_eq!(crate::tasks::landed_mark(&state, &address, &slot.path), None, "no landed line");
         crate::tasks::finish::finish(&dir, &slot, &upstream, &state, None).unwrap();
         assert!(!branch_exists(&dir, "billing"), "done closes it when the user chooses");

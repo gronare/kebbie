@@ -49,7 +49,7 @@ pub fn reset(cwd: &Path, name: Option<&str>) -> Result<String> {
         shown = shown.detail("card", line);
     }
     notice.push_str(" Drop any review or recommendation about it.");
-    if let Err(error) = messages::to_lead(messages::ToLead::TaskEnded, &notice) {
+    if let Err(error) = messages::to_lead_about(&address, messages::ToLead::TaskEnded, &notice) {
         eprintln!("Could not tell the lead: {error}");
     }
     shown.ok()

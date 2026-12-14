@@ -96,17 +96,35 @@ pub fn member_of(state: &Path, address: &str) -> Option<String> {
 }
 
 pub fn join(state: &Path, address: &str, project: &str) -> Result<()> {
+    let _ = fs::remove_file(left_file(state, address));
     crate::state::write(&member_file(state, address), project)
 }
 
-// The halves that started, or were queued, join the project; a half that failed to start does not.
+// The halves that started, or were queued, join the project; a half that failed to start does not, and a task started outside any project forgets one an earlier task by its name left.
 pub fn join_started(state: &Path, addresses: &[String], started: &[bool], project: Option<&str>) -> Vec<String> {
-    let Some(project) = project else { return Vec::new() };
+    let Some(project) = project else {
+        for address in addresses {
+            let _ = fs::remove_file(left_file(state, address));
+        }
+        return Vec::new();
+    };
     addresses.iter().zip(started).filter(|(_, started)| **started).filter_map(|(address, _)| join(state, address, project).err().map(|error| format!("{address} was not kept in its project: {error}"))).collect()
 }
 
+fn left_file(state: &Path, address: &str) -> PathBuf {
+    dir(state).join("left").join(address)
+}
+
+// A task that ended keeps the project it left, so what kebbie says of its landing and CI still reaches that project's lead.
 pub fn leave(state: &Path, address: &str) {
+    if let Some(project) = member_of(state, address) {
+        let _ = crate::state::write(&left_file(state, address), project);
+    }
     let _ = fs::remove_file(member_file(state, address));
+}
+
+pub fn answers_to(state: &Path, address: &str) -> Option<String> {
+    member_of(state, address).or_else(|| fs::read_to_string(left_file(state, address)).ok().map(|name| name.trim().to_string()).filter(|name| !name.is_empty()))
 }
 
 pub fn members(state: &Path, project: &str) -> Vec<String> {
@@ -365,6 +383,9 @@ mod tests {
         assert_eq!((member_of(&state, "cart@api").as_deref(), members(&state, "shop")), (Some("shop"), vec!["cart@api".to_string(), "pay@api".to_string()]));
         leave(&state, "pay@api");
         assert_eq!(members(&state, "shop"), vec!["cart@api".to_string()]);
+        assert_eq!(answers_to(&state, "pay@api").as_deref(), Some("shop"), "a task that left still answers to its project for what kebbie says of its end");
+        join_started(&state, &["pay@api".to_string()], &[true], None);
+        assert_eq!(answers_to(&state, "pay@api"), None, "a later task by the same name outside the project answers to no project");
         close(&state, "shop").unwrap();
         assert_eq!(member_of(&state, "cart@api"), None, "closing a project frees its tasks");
         assert!(all(&state).is_empty(), "the members folder is no project");

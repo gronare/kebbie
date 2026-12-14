@@ -729,9 +729,10 @@ fn running_task<T>(cwd: &Path, session: &str, then: impl FnOnce(&Launch) -> Resu
     let record = recorded_session(&task, &repo);
     let (profile, fell_back) = task_profile(&repo, None, record.profile.as_deref())?;
     if let Some(why) = fell_back {
-        let said = format!("{} restarts as the built-in task: {why}.", peers::address(&task, &name_of(&repo)));
+        let address = peers::address(&task, &name_of(&repo));
+        let said = format!("{address} restarts as the built-in task: {why}.");
         eprintln!("{said}");
-        if let Err(error) = messages::to_lead(messages::ToLead::TaskRestarted, &said) {
+        if let Err(error) = messages::to_lead_about(&address, messages::ToLead::TaskRestarted, &said) {
             eprintln!("Could not tell the lead: {error}");
         }
     }
@@ -1685,7 +1686,7 @@ mod tests {
         assert!(body("launch").contains("profile: Some(profile.name.clone())") && body("launch").contains("record_text(&record)"), "every start records the profile it ran with");
         assert!(body("begin").contains("recorded_session(&task, &repo).profile") && body("begin").find("task_profile(").unwrap() < body("begin").find("fetch(").unwrap(), "a running task keeps its profile, and a missing one is refused before a worktree is claimed");
         assert!(body("running_task<T>").contains("let record = recorded_session(&task, &repo);") && body("running_task<T>").contains("task_profile(&repo, None, record.profile.as_deref())") && body("task_role").contains("running_task(cwd,") && body("codex_resume_args").contains("running_task(cwd,"), "kebbie restart writes the role and settings of the profile the task started with");
-        assert!(body("begin").contains("detail(\"careful\", why)") && body("running_task<T>").contains("messages::to_lead(messages::ToLead::TaskRestarted, &said)"), "a recorded profile that no longer loads is said where the restart reports, and the restart goes on");
+        assert!(body("begin").contains("detail(\"careful\", why)") && body("running_task<T>").contains("messages::to_lead_about(&address, messages::ToLead::TaskRestarted, &said)"), "a recorded profile that no longer loads is said where the restart reports, and the restart goes on");
     }
 
     #[test]

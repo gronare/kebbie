@@ -6,6 +6,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### What's new
 
+- A project's lead hears what kebbie has on its tasks as it happens, typed into its chat: reports, review verdicts, a rules check the reviewer could not give, the investigator's decisions, push and CI results; the main lead keeps one line of each.
 - A message you send a working task with c on the board waits for its turn to end, and its row shows it queued, rather than landing mid-turn.
 - In the c window, tab steers instead: it stops the task's turn and sends at once; ↑ picks a queued message to change, drop or steer with.
 - The lead can stop a working task's turn and get your correction in at once, with kebbie tell --steer, rather than waiting for the turn to end.

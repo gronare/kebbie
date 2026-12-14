@@ -370,7 +370,7 @@ pub fn raise(cwd: &Path, on: Option<&str>, text: &str) -> Result<String> {
     Ok(match route {
         Route::Investigate => format!("Raised {}: kebbie's investigator decides it, and the decision comes to you as a message from kebbie. {then}", obstacle.id),
         Route::Lead => {
-            tell_lead(crate::messages::ToLead::Findings, &format!("{me} raised obstacle {}: {}. kebbie's investigator is off (investigate.profile = \"none\"): decide it with kebbie obstacles decide {me} \"<decision>\", or bring it to the user.", obstacle.id, obstacle.text));
+            tell_lead(&me, crate::messages::ToLead::Findings, &format!("{me} raised obstacle {}: {}. kebbie's investigator is off (investigate.profile = \"none\"): decide it with kebbie obstacles decide {me} \"<decision>\", or bring it to the user.", obstacle.id, obstacle.text));
             format!("Raised {}: the lead decides it, and its decision comes to you as a message. {then}", obstacle.id)
         }
         Route::User => {
@@ -442,7 +442,7 @@ pub fn raise_recurring(state: &Path, address: &str, worktree: &Path, item: &crat
     update(state, address, &raised.id, |obstacle| obstacle.found = Some(item.id.clone()))?;
     let decides = if investigate { "kebbie's investigator decides its root cause" } else { "the lead decides its root cause (the investigator is off)" };
     let then = if investigate { String::new() } else { format!(" Decide it with kebbie obstacles decide {address} --id {} \"<decision>\".", raised.id) };
-    tell_lead(crate::messages::ToLead::Findings, &format!("found:{} ({}) was found by a second task: {}. It is raised once as {address}'s obstacle {}, and {decides}; tell no task to work around it.{then}", item.id, item.line, item.sources.join(", "), raised.id));
+    tell_lead(address, crate::messages::ToLead::Findings, &format!("found:{} ({}) was found by a second task: {}. It is raised once as {address}'s obstacle {}, and {decides}; tell no task to work around it.{then}", item.id, item.line, item.sources.join(", "), raised.id));
     let stop = format!("found:{} ({}) was found by another task too, so kebbie has its root cause decided once ({decides}). Do not work around it in your task; when it blocks your work, raise that with kebbie obstacle naming found:{}.", item.id, item.line, item.id);
     for source in item.sources.iter().filter(|source| *source != address) {
         if let Err(error) = tell_task(source, QUESTION_FROM, &stop) {
@@ -452,8 +452,8 @@ pub fn raise_recurring(state: &Path, address: &str, worktree: &Path, item: &crat
     Ok(format!(" {stop}"))
 }
 
-fn tell_lead(what: crate::messages::ToLead, text: &str) {
-    if let Err(error) = crate::messages::to_lead(what, text) {
+fn tell_lead(task: &str, what: crate::messages::ToLead, text: &str) {
+    if let Err(error) = crate::messages::to_lead_about(task, what, text) {
         eprintln!("kebbie: could not tell the lead: {error}");
     }
 }
@@ -500,7 +500,7 @@ fn ask_user(state: &Path, address: &str, obstacle: &Obstacle, asked: &crate::que
         found.question = Some(id.clone());
     })?;
     let options = asked.options.iter().map(|(label, meaning)| format!("{label}: {}", meaning.trim_end_matches('.'))).collect::<Vec<_>>().join("; ");
-    tell_lead(crate::messages::ToLead::Notice, &format!("kebbie asks the user about {address}'s obstacle {}: {} Options: {options}. Their answer goes to the task; kebbie obstacles decide {address} \"<decision>\" settles it for them on their word.", obstacle.id, asked.text));
+    tell_lead(address, crate::messages::ToLead::Notice, &format!("kebbie asks the user about {address}'s obstacle {}: {} Options: {options}. Their answer goes to the task; kebbie obstacles decide {address} \"<decision>\" settles it for them on their word.", obstacle.id, asked.text));
     crate::notify::send(&obstacle.worktree, &crate::notify::Notice::from(crate::notify::Event::Question, address, asked.text.clone()));
     crate::hub::notices::send(&crate::questions::question_notice(address, asked, false), None);
     Ok(())
@@ -567,7 +567,7 @@ fn to_lead_unsettled(state: &Path, address: &str, id: &str, why: &str) -> Result
         update(state, address, id, |found| found.state = State::Decided)?;
         return Ok(());
     }
-    tell_lead(crate::messages::ToLead::Findings, &format!("{address}'s obstacle {id} has no decision: {why}. The obstacle: {}. Decide it with kebbie obstacles decide {address} \"<decision>\", or bring it to the user.", obstacle.text));
+    tell_lead(address, crate::messages::ToLead::Findings, &format!("{address}'s obstacle {id} has no decision: {why}. The obstacle: {}. Decide it with kebbie obstacles decide {address} \"<decision>\", or bring it to the user.", obstacle.text));
     Ok(())
 }
 
@@ -847,7 +847,7 @@ pub fn carry_out(state: &Path, address: &str, obstacle: &Obstacle, answer: &Answ
         crate::review::investigator_settles(address, &obstacle.worktree, &answer.reason)?;
     }
     record_and_tell(state, address, obstacle, &decision(kind), &said)?;
-    tell_lead(crate::messages::ToLead::Notice, &format!("{address}'s obstacle {} ({}) decided by the investigator: {}", obstacle.id, obstacle.short(), decision(kind).line()));
+    tell_lead(address, crate::messages::ToLead::Notice, &format!("{address}'s obstacle {} ({}) decided by the investigator: {}", obstacle.id, obstacle.short(), decision(kind).line()));
     Ok(said)
 }
 
@@ -888,7 +888,7 @@ fn start_task(state: &Path, address: &str, answer: &Answer, running: &[String]) 
     let prompt = answer.prompt.clone().unwrap_or_else(|| answer.plan.clone());
     let why = format!("the investigator: first for {address}'s obstacle");
     let queued = crate::tasks::queue_as(&Caller::Lead, &[repo], &crate::tasks::QueueAsked { name: &name, prompt: &prompt, after: &[], mode: None, profile: None, backlog: None, title: None, why: Some(&why), starts_at: Some(crate::messages::now()), overlap: false, after_out_of_the_way: false })?;
-    tell_lead(crate::messages::ToLead::Notice, &format!("kebbie queued {name} in {repo_name} for {address}'s obstacle, on the investigator's decision; the keeper starts it now. Give it its recipe with kebbie recipe {name} \"<recipe>: <why>\". {}", queued.unwrap_or_default()));
+    tell_lead(address, crate::messages::ToLead::Notice, &format!("kebbie queued {name} in {repo_name} for {address}'s obstacle, on the investigator's decision; the keeper starts it now. Give it its recipe with kebbie recipe {name} \"<recipe>: <why>\". {}", queued.unwrap_or_default()));
     Ok(format!("kebbie queued {name} in {repo_name} to start now: {prompt}. The work it blocks waits for it: go on with what it does not touch, or report blocked naming it."))
 }
 

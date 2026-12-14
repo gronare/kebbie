@@ -429,7 +429,7 @@ fn forget_reruns(state: &Path, address: &str) {
 }
 
 fn stop_rerunning(state: &Path, address: &str, worktree: &Path) {
-    if let Err(error) = messages::to_lead(messages::ToLead::Findings, &format!("{address}'s review {}, so kebbie stops sending it back: it waits under Needs you for the user to read it or push it. Send it to review again only on their word.", stopped_because(state, address))) {
+    if let Err(error) = messages::to_lead_about(address, messages::ToLead::Findings, &format!("{address}'s review {}, so kebbie stops sending it back: it waits under Needs you for the user to read it or push it. Send it to review again only on their word.", stopped_because(state, address))) {
         eprintln!("Could not tell the lead: {error}");
     }
     crate::notify::send(worktree, &crate::notify::Notice::from(crate::notify::Event::NeedsYou, address, format!("{address}: its review stopped after {} rounds; push it without a pass or send it to a last review", rounds_in(state, address) + 1)));
@@ -447,7 +447,7 @@ pub fn again_if_stale(cwd: &Path) -> Result<Option<String>> {
 pub fn again_for_tests(cwd: &Path, address: &str, shown_name: &str) {
     match again(cwd, false) {
         Ok(Some(_)) => {
-            if let Err(error) = messages::to_lead(messages::ToLead::ReviewAgain, &format!("{shown_name} passed its tests on the code its review asked tests for, so the reviewer reads it again; you hear its verdict.")) {
+            if let Err(error) = messages::to_lead_about(address, messages::ToLead::ReviewAgain, &format!("{shown_name} passed its tests on the code its review asked tests for, so the reviewer reads it again; you hear its verdict.")) {
                 eprintln!("Could not tell the lead: {error}");
             }
         }
@@ -500,7 +500,7 @@ fn withdraw_as(caller: &crate::permit::Caller, cwd: &Path, name: Option<&str>) -
     if !withdraw_in(&state_dir()?, &address) {
         return crate::notice::Notice::new(crate::notice::Tone::NotNow, "It is not in review").detail("task", &address).err();
     }
-    if let Err(error) = messages::to_lead(messages::ToLead::ReviewWithdrawn, &format!("The user withdrew {address} from review: it pushes without a reviewer's pass now. Drop any findings you have not passed on.")) {
+    if let Err(error) = messages::to_lead_about(&address, messages::ToLead::ReviewWithdrawn, &format!("The user withdrew {address} from review: it pushes without a reviewer's pass now. Drop any findings you have not passed on.")) {
         eprintln!("Could not tell the lead: {error}");
     }
     crate::notice::Notice::new(crate::notice::Tone::Done, "Withdrawn from review").next("Push is offered again.").detail("task", &address).ok()
@@ -680,7 +680,7 @@ fn tick_with(state: &Path, env: &[(String, String)]) -> Vec<String> {
     let mut said: Vec<String> = QUEUE.tick(state, env, |address| log_file(state, address)).into_iter().map(|(address, _, started)| match started {
         Ok(()) => format!("review: started the reviewer for {address}"),
         Err(error) => {
-            if let Err(told) = messages::to_lead(messages::ToLead::Findings, &format!("{address} asked for its reviewer, but it could not start: {error}. Send it again with kebbie review once that is fixed.")) {
+            if let Err(told) = messages::to_lead_about(&address, messages::ToLead::Findings, &format!("{address} asked for its reviewer, but it could not start: {error}. Send it again with kebbie review once that is fixed.")) {
                 eprintln!("Could not tell the lead: {told}");
             }
             format!("review: {address}: {error}")
@@ -709,7 +709,7 @@ fn run_as(cwd: &Path, which: Which) -> Result<String> {
     let queue = if which == Which::Second { SECOND } else { QUEUE };
     let Some(payload) = queue.take(&state, &address, &presented, &crate::permit::caller()) else {
         let refused = format!("A review of {address} was not started by kebbie review or the keeper, so it gives no verdict.");
-        if let Err(error) = messages::to_lead(messages::ToLead::Findings, &format!("{refused} Send it again with kebbie review if it should be reviewed.")) {
+        if let Err(error) = messages::to_lead_about(&address, messages::ToLead::Findings, &format!("{refused} Send it again with kebbie review if it should be reviewed.")) {
             eprintln!("Could not tell the lead: {error}");
         }
         return Err(refused);
@@ -726,7 +726,7 @@ fn run_as(cwd: &Path, which: Which) -> Result<String> {
         Err(error) if which == Which::Second => (messages::ToLead::Findings, format!("The second opinion on {address} failed: {error} (output in {}). It held nothing; send it again with kebbie review --second-only.", second_log(&state, &address).display())),
         Err(error) => (messages::ToLead::Findings, format!("The review of {address} failed: {error} (output in {}).{}", log_file(&state, &address).display(), if required_in(&state, &address) { " Its push stays held until a review passes: send it again with kebbie review." } else { "" })),
     };
-    if let Err(error) = messages::to_lead(what, &notice) {
+    if let Err(error) = messages::to_lead_about(&address, what, &notice) {
         eprintln!("Could not tell the lead: {error}");
     }
     if which == Which::Default && matches!(result, Ok((_, true))) {
@@ -870,7 +870,7 @@ pub fn investigator_settles(address: &str, worktree: &Path, reason: &str) -> Res
     let settings = config::resolve(Some(&repo))?.settings;
     let read_rules = rules_file(&settings.rules_skill.value, &slot.path, &install_root()?).is_some();
     confirm_as(&state, address, "settled by kebbie's investigator", reason, read_rules, |sha| tasks::fingerprint_at(&slot.path, &upstream, sha))?;
-    if let Err(error) = messages::to_lead(messages::ToLead::ReviewPassed, &format!("{address}'s review asked only about scope or intent, and kebbie's investigator settled it: {reason}. The review passes.")) {
+    if let Err(error) = messages::to_lead_about(address, messages::ToLead::ReviewPassed, &format!("{address}'s review asked only about scope or intent, and kebbie's investigator settled it: {reason}. The review passes.")) {
         eprintln!("Could not tell the lead: {error}");
     }
     Ok(())

@@ -82,7 +82,7 @@ pub fn after(state: &Path, repo: &Path, task: &str, sha: &str) {
             Ok(text) => (crate::messages::ToLead::TaskStarted, text),
             Err(error) => (crate::messages::ToLead::PushFailed, format!("{error}. Fix the action or push.then in the repo config; what it would do has not started.")),
         };
-        if let Err(error) = crate::messages::to_lead(kind, &text) {
+        if let Err(error) = crate::messages::to_lead_about(&crate::peers::address(task, &crate::repo::name_of(repo)), kind, &text) {
             eprintln!("Could not tell the lead: {error}");
         }
     }

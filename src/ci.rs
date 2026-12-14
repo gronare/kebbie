@@ -521,7 +521,7 @@ fn orphaned(state: &Path, address: &str) {
         return;
     }
     let text = format!("CI is still red on main for {address} ({}), but kebbie no longer watches it for a fix: start a task to fix it, then run kebbie ci fixer {address} <that task>; the user may instead dismiss it with kebbie ci dismiss {}. Every other push of {} waits until main is green again; only the fix goes out.", red.short(), red.task(), crate::repo::name_of(&red.repo));
-    if let Err(error) = messages::to_lead(messages::ToLead::RedCi, &text) {
+    if let Err(error) = messages::to_lead_about(address, messages::ToLead::RedCi, &text) {
         eprintln!("Could not tell the lead that red CI has no task: {error}");
     }
 }
@@ -787,7 +787,7 @@ pub fn rerun_with(state: &Path, address: &str, gh: &str, now: u64) -> Result<Str
     let names: Vec<&str> = again.iter().map(|run| run.title()).collect();
     crate::phase::record(state, address, "ci", &crate::phase::Event::PushOut { sha: &watch.sha });
     save(state, &Watch { state: State::Running, started_at: now, checked_at: None, runs: Vec::new(), error: None, erring_since: None, following: None, pushed: Pushed { held: None, refused: None, inherited: None, ..watch.pushed.clone() }, ..watch.clone() })?;
-    if let Err(error) = messages::to_lead(messages::ToLead::CiGreen, &format!("The user re-ran CI for {address} ({}): {}. kebbie watches the new runs as after a push.", watch.short(), names.join(", "))) {
+    if let Err(error) = messages::to_lead_about(address, messages::ToLead::CiGreen, &format!("The user re-ran CI for {address} ({}): {}. kebbie watches the new runs as after a push.", watch.short(), names.join(", "))) {
         eprintln!("Could not tell the lead: {error}");
     }
     crate::notice::Notice::new(crate::notice::Tone::Moving, format!("Re-running {}", names.join(", "))).next("kebbie watches the new runs and closes the task once they are green.").detail("task", address).ok()
@@ -936,7 +936,7 @@ fn cancelled_run(state: &Path, gh: &str, watch: &mut Watch, now: u64) -> Event {
     let _ = save(state, watch);
     let hours = if watch.pushed.window.is_none() && watch.cancelled_deploy(&what) { " If GitHub refuses this repo's deploys outside set hours, name them as ci.deploy_window in its kebbie config, and kebbie keeps such a run under CI running and re-runs it once they open." } else { "" };
     let text = format!("CI was cancelled for {} ({}): {what}. Nothing on {} that holds it is running; re-run it or dismiss it on the board, and kebbie closes the task once a later run there passes.{hours} {}", watch.address, watch.short(), watch.branch(), run.url);
-    if let Err(error) = messages::to_lead(messages::ToLead::Notice, &text) {
+    if let Err(error) = messages::to_lead_about(&watch.address, messages::ToLead::Notice, &text) {
         eprintln!("Could not tell the lead: {error}");
     }
     Event { address: watch.address.clone(), kind: Kind::Cancelled, text }
@@ -961,7 +961,7 @@ fn re_run(state: &Path, gh: &str, watch: &mut Watch, now: u64) -> bool {
     }
     *watch = Watch { state: State::Running, started_at: now, runs, error: None, erring_since: None, following: None, ..watch.clone() };
     let _ = save(state, watch);
-    if let Err(error) = messages::to_lead(messages::ToLead::CiGreen, &format!("{} runs again on {} ({}) after its cancel, so kebbie watches it as after a push.", was.join(", "), watch.address, watch.short())) {
+    if let Err(error) = messages::to_lead_about(&watch.address, messages::ToLead::CiGreen, &format!("{} runs again on {} ({}) after its cancel, so kebbie watches it as after a push.", was.join(", "), watch.address, watch.short())) {
         eprintln!("Could not tell the lead: {error}");
     }
     true
@@ -1012,7 +1012,7 @@ fn held_for_window(state: &Path, gh: &str, watch: &mut Watch, read_before: u64, 
     let text = format!("The deploy window opened, so kebbie re-ran {} for {} ({}), cancelled while it was shut, and watches the new runs as after a push.", names.join(", "), watch.address, watch.short());
     *watch = Watch { state: State::Running, started_at: now, checked_at: None, runs: Vec::new(), error: None, erring_since: None, following: None, pushed: Pushed { held: None, refused: None, ..watch.pushed.clone() }, ..watch.clone() };
     let _ = save(state, watch);
-    if let Err(error) = messages::to_lead(messages::ToLead::CiGreen, &text) {
+    if let Err(error) = messages::to_lead_about(&watch.address, messages::ToLead::CiGreen, &text) {
         eprintln!("Could not tell the lead: {error}");
     }
     None
@@ -1035,7 +1035,7 @@ fn unknown(state: &Path, watch: &mut Watch, now: u64, refused: bool) -> Event {
     } else {
         format!("CI is unknown for {} ({}): gh could not read its runs for {} min: {error}. Dismiss it on the board once you have looked.", watch.address, watch.short(), UNREADABLE_AFTER / 60)
     };
-    if let Err(error) = messages::to_lead(messages::ToLead::Notice, &text) {
+    if let Err(error) = messages::to_lead_about(&watch.address, messages::ToLead::Notice, &text) {
         eprintln!("Could not tell the lead: {error}");
     }
     Event { address: watch.address.clone(), kind: Kind::Unknown, text }
@@ -1078,7 +1078,7 @@ fn staged(state: &Path, watch: &Watch, what: String, unseen: Option<&str>, now: 
 fn rolled_on(state: &Path, watch: &Watch, text: String) -> Event {
     forget(state, &watch.address);
     crate::hub::notices::settle(crate::hub::notices::Subject::Ci, &watch.address);
-    if let Err(error) = messages::to_lead(messages::ToLead::CiGreen, &format!("{text} ({})", watch.address)) {
+    if let Err(error) = messages::to_lead_about(&watch.address, messages::ToLead::CiGreen, &format!("{text} ({})", watch.address)) {
         eprintln!("Could not tell the lead: {error}");
     }
     Event { address: watch.address.clone(), kind: Kind::Green, text }
@@ -1120,7 +1120,7 @@ pub fn ask_check_with(state: &Path, watch: &Watch, landed: &str, builds: &crate:
     if (builds.needed)(&watch.repo) && !(builds.holds)(&watch.repo, &watch.sha) && (builds.update)().is_ok() {
         save(state, &Watch { pushed: Pushed { check: Some(Check { asked: None, build: Some(Build { landed: landed.to_string(), since: now, again: false }), ..check.clone() }), ..watch.pushed.clone() }, ..watch.clone() })?;
         let text = format!("{landed}. kebbie updates the installed kebbie to {} first; {} runs the check it named for after the push once it holds it: {}", watch.short(), watch.address, check.what);
-        if let Err(error) = messages::to_lead(messages::ToLead::CiGreen, &text) {
+        if let Err(error) = messages::to_lead_about(&watch.address, messages::ToLead::CiGreen, &text) {
             eprintln!("Could not tell the lead: {error}");
         }
         return Ok(text);
@@ -1149,7 +1149,7 @@ fn hand_check(state: &Path, watch: &Watch, check: &Check, landed: &str, now: u64
     messages::hand_to(&watch.address, &check_message(landed, &check.what))?;
     save(state, &Watch { pushed: Pushed { check: Some(Check { asked: Some(now), build: None, ..check.clone() }), ..watch.pushed.clone() }, ..watch.clone() })?;
     let text = format!("{landed}. {} runs the check it named for after the push: {}; kebbie closes it once that holds.", watch.address, check.what);
-    if let Err(error) = messages::to_lead(messages::ToLead::CiGreen, &text) {
+    if let Err(error) = messages::to_lead_about(&watch.address, messages::ToLead::CiGreen, &text) {
         eprintln!("Could not tell the lead: {error}");
     }
     crate::hub::notices::settle(crate::hub::notices::Subject::Ci, &watch.address);
@@ -1162,7 +1162,7 @@ fn check_unreported(state: &Path, watch: &Watch) -> Event {
     let _ = save(state, watch);
     crate::phase::record(state, &watch.address, "ci", &crate::phase::Event::CiUnseen);
     let text = format!("{} never reported its check after the push of {} in {} min: {}. It waits for the user under Needs you.", watch.address, watch.short(), CHECK_UNREPORTED_AFTER / 60, watch.checking().map_or("", |check| check.what.as_str()));
-    if let Err(error) = messages::to_lead(messages::ToLead::CiHanded, &text) {
+    if let Err(error) = messages::to_lead_about(&watch.address, messages::ToLead::CiHanded, &text) {
         eprintln!("Could not tell the lead: {error}");
     }
     Event { address: watch.address.clone(), kind: Kind::Failed, text }
@@ -1190,7 +1190,7 @@ fn landed(state: &Path, watch: &Watch, what: String) -> Event {
         }
     } else {
         let text = format!("{what}, the commits pushed from {}.", watch.address);
-        if let Err(error) = messages::to_lead(messages::ToLead::CiGreen, &text) {
+        if let Err(error) = messages::to_lead_about(&watch.address, messages::ToLead::CiGreen, &text) {
             eprintln!("Could not tell the lead: {error}");
         }
         text
@@ -1273,7 +1273,7 @@ fn failed_run(state: &Path, gh: &str, watch: &mut Watch, run: &Run, now: u64) ->
         None => format!("CI failed for {} ({}): {what}. kebbie sent the task the failing log; it stays open under Needs you. {}", watch.address, watch.short(), run.url),
     };
     let kind = if open && handed { messages::ToLead::CiHanded } else { messages::ToLead::RedCi };
-    if let Err(error) = messages::to_lead(kind, &text) {
+    if let Err(error) = messages::to_lead_about(&watch.address, kind, &text) {
         eprintln!("Could not tell the lead that CI failed: {error}");
     }
     notify::send(&watch.repo, &Notice::from(NotifyEvent::CiFailed, &watch.address, format!("{}: CI failed: {what}", watch.address)));
@@ -1424,7 +1424,7 @@ fn inherit(state: &Path, watch: &mut Watch, inherited: Inherited, now: u64) -> E
         watch.address, watch.short(), inherited.what, inherited.short(), inherited.since_short(), inherited.by(), if fixing.is_some() { "it waits for that task's fix" } else { "no open task fixes it, so start one for it" }, inherited.url
     );
     let kind = if fixing.is_some() { messages::ToLead::CiHanded } else { messages::ToLead::RedCi };
-    if let Err(error) = messages::to_lead(kind, &text) {
+    if let Err(error) = messages::to_lead_about(&watch.address, kind, &text) {
         eprintln!("Could not tell the lead: {error}");
     }
     Event { address: watch.address.clone(), kind: Kind::Failed, text }

@@ -187,7 +187,7 @@ fn check_reported(state: &Path, me: &str, watch: &crate::ci::Watch, report: &Rep
                 crate::tasks::rollout::check_open(state, me, &watch.pushed.stages, &format!("the check did not hold: {}", report.next));
                 crate::evidence::hold_for_check(state, me, Some(messages::now()));
             }
-            if let Err(error) = messages::to_lead(messages::ToLead::CiHanded, &format!("The check {me} ran after its push did not hold ({check}): {}. It waits for the user under Needs you.", report.next)) {
+            if let Err(error) = messages::to_lead_about(me, messages::ToLead::CiHanded, &format!("The check {me} ran after its push did not hold ({check}): {}. It waits for the user under Needs you.", report.next)) {
                 eprintln!("Could not tell the lead: {error}");
             }
             Ok(None)
@@ -633,10 +633,10 @@ pub fn answer(input: &Payload) -> Answer {
     }
 }
 
-// The main lead sees a report on the board; a project's lead hears its tasks' reports as a message.
+// The main lead sees a report on the board; a project's lead hears its tasks' reports typed into its chat, or once it runs.
 fn tell_project_lead(me: &str, report: &Report, summary: &str) {
     let Some((lead, text)) = state_dir().ok().and_then(|state| to_project_lead(&state, me, report, summary)) else { return };
-    if let Err(error) = messages::notify(&lead, &text) {
+    if let Err(error) = messages::to_project_lead(&lead, &text) {
         eprintln!("kebbie: {lead} did not get the report: {error}");
     }
 }

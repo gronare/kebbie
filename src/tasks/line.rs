@@ -114,7 +114,7 @@ fn fixes(state: &Path, log: &[Message], now: u64, read: Read) -> Vec<String> {
             Next::Drop(why) => {
                 intent::forget(state, &waiting.address);
                 phase::forget(state, &waiting.address);
-                tell_lead(&format!("{why}."));
+                tell_lead(&waiting.address, &format!("{why}."));
                 notes.push(format!("push: {why}"));
             }
             Next::Push => {
@@ -264,7 +264,7 @@ fn turn(state: &Path, head: &Intent, log: &[Message], now: u64, read: Read, work
         let why = format!("{} is gone, so kebbie dropped the push {} asked for", head.address, head.by.word());
         intent::forget(state, &head.address);
         phase::forget(state, &head.address);
-        tell_lead(&format!("{why}."));
+        tell_lead(&head.address, &format!("{why}."));
         return Turn::Out(why);
     };
     let stamped;
@@ -336,7 +336,7 @@ fn turn(state: &Path, head: &Intent, log: &[Message], now: u64, read: Read, work
             intent::forget(state, &head.address);
             phase::record(state, &head.address, "push", &Event::PushFailed);
             let text = format!("kebbie could not finish the push of {} that {} asked for: {error}", head.address, head.by.word());
-            tell_lead(&failed_text(&text, lead_pushes_again(state, head)));
+            tell_lead(&head.address, &failed_text(&text, lead_pushes_again(state, head)));
             Turn::Out(text)
         }
     }
@@ -378,7 +378,7 @@ fn leave(state: &Path, head: &Intent, why: &str) -> Turn {
     phase::update(state, &head.address, "push", |current| (!matches!(current, Some(Phase::NeedsYou(_)))).then_some(Phase::NeedsYou(Why::LeftLine)));
     let spent = crate::permit::in_state(state, &head.address, &name_of(&head.repo)).is_some() && !intent::lead_may_repush(state, &head.address);
     let text = left_text(&head.address, why, lead_pushes_again(state, head));
-    tell_lead(&if spent { format!("{text} It left the line more than {} times, so your push permission no longer covers it until the user pushes it.", intent::REPUSHES) } else { text });
+    tell_lead(&head.address, &if spent { format!("{text} It left the line more than {} times, so your push permission no longer covers it until the user pushes it.", intent::REPUSHES) } else { text });
     Turn::Out(format!("out of the push line: {why}"))
 }
 
@@ -388,8 +388,8 @@ pub(super) fn restamp(state: &Path, repo: &Path) {
     }
 }
 
-fn tell_lead(text: &str) {
-    if let Err(error) = messages::to_lead(messages::ToLead::PushFailed, text) {
+fn tell_lead(address: &str, text: &str) {
+    if let Err(error) = messages::to_lead_about(address, messages::ToLead::PushFailed, text) {
         eprintln!("Could not tell the lead: {error}");
     }
 }

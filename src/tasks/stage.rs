@@ -179,13 +179,13 @@ fn restage_in(state: &Path, log: &[messages::Message], now: u64, opted: &dyn Fn(
                     match pending.waits {
                         None => {
                             let _ = save_pending(state, &address, &Pending { waits: Some(now), ..pending.clone() });
-                            tell_user(&format!("kebbie waits to put {address} on local main again, its conflict resolved: {why}. It goes on by itself once that is settled, for up to {} minutes.", WAIT_CEILING / 60));
+                            tell_user(&address, &format!("kebbie waits to put {address} on local main again, its conflict resolved: {why}. It goes on by itself once that is settled, for up to {} minutes.", WAIT_CEILING / 60));
                             notes.push(format!("stage: {address} waits: {why}"));
                         }
                         Some(since) if now.saturating_sub(since) >= WAIT_CEILING => {
                             let _ = fs::remove_file(pending_file(state, &address));
                             phase::record(state, &address, "stage", &Event::StageGaveUp);
-                            tell_user(&format!("kebbie gave up putting {address} on local main again after {} minutes: {why}. Stage it yourself once that is settled.", WAIT_CEILING / 60));
+                            tell_user(&address, &format!("kebbie gave up putting {address} on local main again after {} minutes: {why}. Stage it yourself once that is settled.", WAIT_CEILING / 60));
                             notes.push(format!("stage: {address} gave up: {why}"));
                         }
                         Some(_) => {}
@@ -196,7 +196,7 @@ fn restage_in(state: &Path, log: &[messages::Message], now: u64, opted: &dyn Fn(
                     let _ = fs::remove_file(pending_file(state, &address));
                 }
                 if let (Err(error), false) = (&outcome, waits) {
-                    tell_lead(&format!("kebbie could not put {address} on local main again after its Claude resolved the conflict: {error}"));
+                    tell_lead(&address, &format!("kebbie could not put {address} on local main again after its Claude resolved the conflict: {error}"));
                 }
                 if !waits {
                     notes.push(format!("stage: {address}: {}", outcome.unwrap_or_else(|error| error)));
@@ -231,7 +231,9 @@ pub(super) fn follow_staged(repo: &Path, upstream: &str, entries: &[Entry]) -> R
     let own = foreign(repo, upstream, entries)?;
     if !own.is_empty() {
         let note = foreign_note(local, &own);
-        tell_lead(&format!("{name}: kebbie left local {local} as it is after a push: {note}."));
+        if let Err(error) = messages::to_lead(messages::ToLead::Staged, &format!("{name}: kebbie left local {local} as it is after a push: {note}.")) {
+            eprintln!("Could not tell the lead: {error}");
+        }
         return Ok(format!("{name} left as is: {note}"));
     }
     if !uncommitted(repo)?.is_empty() {
@@ -411,7 +413,7 @@ pub(super) fn stage_in(state: &Path, caller: &Caller, repo: &Path, slot: &Slot, 
             if let Err(cannot) = hand_over(slot, &prompt).and_then(|_| save_pending(state, &address, &Pending { repo: repo.to_path_buf(), task: task.clone(), by, at: messages::now(), waits: None })) {
                 return Notice::new(Tone::Failed, format!("{refused}: it conflicts with local {local}, and kebbie could not pass the rebase to its Claude")).you(format!("Rebase it onto {local} yourself in its worktree.")).detail("task", &task).detail("error", cannot).err();
             }
-            tell_lead(&format!("{} asked to put {address} on local {local}; it conflicts with what is staged there, so its Claude rebases it onto {local}. {local} is as it was.", capitalized(&pusher)));
+            tell_lead(&address, &format!("{} asked to put {address} on local {local}; it conflicts with what is staged there, so its Claude rebases it onto {local}. {local} is as it was.", capitalized(&pusher)));
             return Notice::new(Tone::Moving, format!("{refused}: it conflicts with local {local}")).next(format!("Its Claude rebases it onto {local}; when it reports ready, kebbie puts it on {local} again. {local} is as it was.")).detail("task", &task).ok();
         }
     }
@@ -428,7 +430,7 @@ pub(super) fn stage_in(state: &Path, caller: &Caller, repo: &Path, slot: &Slot, 
     write(&file(state, repo), &entries)?;
     let head = git(&slot.path, &["rev-parse", "HEAD"]).ok();
     phase::record(state, &address, "stage", &Event::Staged { head: head.as_deref() });
-    tell_lead(&format!("{} put {address} on local {local} to try it, unpushed; it stays open until main is pushed.", capitalized(&pusher)));
+    tell_lead(&address, &format!("{} put {address} on local {local} to try it, unpushed; it stays open until main is pushed.", capitalized(&pusher)));
     let order: Vec<&str> = entries.iter().map(|entry| entry.task.as_str()).collect();
     let mut notice = Notice::new(Tone::Done, format!("On local {local}: {}", plural(add.len(), "commit"))).next(format!("Try it from the main checkout. Push {local} when it is right, and kebbie closes it once its commits are on origin; or take it off with kebbie try {task} --off."))
         .detail("task", &task).detail("staged", order.join(" · ")).detail("checkout", follow);
@@ -472,7 +474,7 @@ pub(super) fn unstage_in(state: &Path, caller: &Caller, repo: &Path, slot: &Slot
     write(&file(state, repo), &entries)?;
     let head = git(&slot.path, &["rev-parse", "HEAD"]).ok();
     phase::record(state, &address, "stage", &Event::Unstaged { head: head.as_deref() });
-    tell_lead(&format!("{address} was taken off local {local}; its commits stay on its branch, unpushed."));
+    tell_lead(&address, &format!("{address} was taken off local {local}; its commits stay on its branch, unpushed."));
     let mut notice = Notice::new(Tone::Done, format!("Taken off local {local}")).next("Its commits stay on its branch; it waits under Ready to push.").detail("task", &task);
     if !present {
         notice = notice.detail("main", format!("its commits were no longer on local {local}"));
@@ -507,14 +509,14 @@ pub(super) fn refuse_push(state: &Path, repo: &Path, address: &str, task: &str) 
 }
 
 // The lead's line shows on the board's messages too, so what it says reaches the user there.
-fn tell_user(text: &str) {
-    if let Err(error) = messages::to_lead(messages::ToLead::PushFailed, text) {
+fn tell_user(address: &str, text: &str) {
+    if let Err(error) = messages::to_lead_about(address, messages::ToLead::PushFailed, text) {
         eprintln!("Could not tell the lead: {error}");
     }
 }
 
-fn tell_lead(text: &str) {
-    if let Err(error) = messages::to_lead(messages::ToLead::Staged, text) {
+fn tell_lead(address: &str, text: &str) {
+    if let Err(error) = messages::to_lead_about(address, messages::ToLead::Staged, text) {
         eprintln!("Could not tell the lead: {error}");
     }
 }
@@ -665,7 +667,7 @@ mod tests {
             let slot = find_task(repo, Some(task), repo)?;
             super::super::finish::finish(repo, &slot, &upstream, &state, None)
         };
-        let notes = pass(&staging.state, &world, &mut close, &mut |_| {});
+        let notes = pass(&staging.state, &world, &mut close, &mut |_, _| {});
         assert!(!crate::repo::branch_exists(&staging.dir, "alpha") && !crate::repo::branch_exists(&staging.dir, "beta"), "both closed as landed: {notes:?}");
         assert!(load(&staging.state, &staging.dir).is_empty(), "closing forgets what was staged");
     }

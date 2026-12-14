@@ -556,12 +556,16 @@ pub(crate) fn tick_in(state: &Path, log: &[Message], now: u64, begin: Begin, tel
 }
 
 fn tell_for_real(told: Told) {
-    let (notice, text, live) = match told {
-        Told::Started { address, repo, text } => (crate::permit::away_since().map(|_| (crate::notify::Event::Summary, address, repo)), text, false),
-        Told::Blocked { address, repo, text } => (Some((crate::notify::Event::NeedsYou, address, repo)), text, true),
-        Told::Dropped { text } => (None, text, true),
+    let (about, notice, text, live) = match told {
+        Told::Started { address, repo, text } => (Some(address.clone()), crate::permit::away_since().map(|_| (crate::notify::Event::Summary, address, repo)), text, false),
+        Told::Blocked { address, repo, text } => (Some(address.clone()), Some((crate::notify::Event::NeedsYou, address, repo)), text, true),
+        Told::Dropped { text } => (None, None, text, true),
     };
-    let told = messages::to_lead(if live { messages::ToLead::ChainBlocked } else { messages::ToLead::TaskStarted }, &text);
+    let what = if live { messages::ToLead::ChainBlocked } else { messages::ToLead::TaskStarted };
+    let told = match &about {
+        Some(address) => messages::to_lead_about(address, what, &text),
+        None => messages::to_lead(what, &text),
+    };
     if let Err(error) = told {
         eprintln!("Could not tell the lead: {error}");
     }
@@ -1425,7 +1429,7 @@ mod tests {
         let source = include_str!("after.rs");
         let real = &source[source.find("\nfn tell_for_real(").unwrap()..];
         let real = &real[..real.find("\n}\n").unwrap()];
-        assert!(real.contains("Told::Started { address, repo, text } => (crate::permit::away_since().map(|_| (crate::notify::Event::Summary, address, repo)), text, false)") && real.contains("if live { messages::ToLead::ChainBlocked } else { messages::ToLead::TaskStarted }"), "a blocked or dropped chain asks the lead; a start is a notice for its digest, not a turn");
+        assert!(real.contains("Told::Started { address, repo, text } => (Some(address.clone()), crate::permit::away_since().map(|_| (crate::notify::Event::Summary, address, repo)), text, false)") && real.contains("if live { messages::ToLead::ChainBlocked } else { messages::ToLead::TaskStarted }"), "a blocked or dropped chain asks the lead; a start is a notice for its digest, not a turn");
         fs::remove_dir_all(state).unwrap();
     }
 
@@ -1713,7 +1717,7 @@ mod tests {
         assert_eq!((first.len(), second.len()), (1, 0));
         let source = include_str!("after.rs");
         let real = &source[source.find("\nfn tell_for_real(").unwrap()..];
-        assert!(real[..real.find("\n}\n").unwrap()].contains("Told::Blocked { address, repo, text } => (Some((crate::notify::Event::NeedsYou, address, repo)), text, true)"), "the user hears it as needs-you, and the lead live");
+        assert!(real[..real.find("\n}\n").unwrap()].contains("Told::Blocked { address, repo, text } => (Some(address.clone()), Some((crate::notify::Event::NeedsYou, address, repo)), text, true)"), "the user hears it as needs-you, and the lead live");
         fs::remove_dir_all(state).unwrap();
     }
 

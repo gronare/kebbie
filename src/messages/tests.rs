@@ -970,7 +970,7 @@ fn a_rules_check_the_inbox_took_but_the_transcript_never_shows_is_held_again() {
     let reader = listen(&dir, LEAD_LABEL);
     let check = "billing@web is ready at a1b2c3d: check it";
     let mut type_into = |pane: &str, text: &str, address: &str| crate::inbox::prompt_in(&dir, pane, text, address, &s1, &mut |_, _, _| panic!("the inbox takes it"));
-    ask_lead_in(&dir, check, std::slice::from_ref(&lead), &mut type_into, &|_, _| false).unwrap();
+    ask_lead_in(&dir, LEAD_LABEL, check, std::slice::from_ref(&lead), &mut type_into, &|_, _| false).unwrap();
     reader.join().unwrap();
     let file = fs::read_dir(dir.join("typed")).unwrap().flatten().map(|entry| entry.path()).find(|path| path.extension().is_some_and(|extension| extension == "json")).unwrap();
     let typed = crate::typing::Typed::from_json_text(&fs::read_to_string(&file).unwrap()).unwrap();
@@ -981,7 +981,7 @@ fn a_rules_check_the_inbox_took_but_the_transcript_never_shows_is_held_again() {
     assert_eq!(crate::typing::advance_inbox(&typed, Some(""), typed.at_ms + 60_000, false), crate::typing::Outcome::Waiting, "a long tool run is waited out");
     assert_eq!(crate::typing::advance_inbox(&typed, Some(""), typed.at_ms + 600_000, false), crate::typing::Outcome::NotDelivered);
     assert_eq!(crate::typing::advance_inbox(&typed, Some(""), typed.at_ms + 3_600_000, true), crate::typing::Outcome::Waiting, "a session still at its own prompt keeps the message for when it closes, so it is not sent again into the same queue");
-    let again = ask_lead_in(&dir, check, std::slice::from_ref(&lead), &mut |_, _, _| panic!("still watched, not asked twice"), &|_, _| false).unwrap();
+    let again = ask_lead_in(&dir, LEAD_LABEL, check, std::slice::from_ref(&lead), &mut |_, _, _| panic!("still watched, not asked twice"), &|_, _| false).unwrap();
     assert!(again.contains("already has this rules check"), "{again}");
     fs::remove_file(&file).unwrap();
     assert!(hold_again_in(&dir, LEAD_LABEL, &typed.text).unwrap(), "given up: the check is held again and goes once more");
@@ -1062,17 +1062,17 @@ fn the_lead_is_asked_to_check_a_task_at_a_sha_once_while_that_check_is_pending()
     let typed = std::cell::RefCell::new(Vec::new());
     let mut type_into = |_: &str, text: &str, _: &str| { typed.borrow_mut().push(text.to_string()); Ok(Via::Typed) };
     let check = |sha: &str| format!("billing@web is ready at {sha}: check its commits against `rules` (git -C /w log -p origin/main..HEAD).");
-    ask_lead_in(&dir, &check("a1b2c3d"), std::slice::from_ref(&lead), &mut type_into, &|_, _| true).unwrap();
-    let again = ask_lead_in(&dir, &check("a1b2c3d"), std::slice::from_ref(&lead), &mut type_into, &|_, _| true).unwrap();
+    ask_lead_in(&dir, LEAD_LABEL, &check("a1b2c3d"), std::slice::from_ref(&lead), &mut type_into, &|_, _| true).unwrap();
+    let again = ask_lead_in(&dir, LEAD_LABEL, &check("a1b2c3d"), std::slice::from_ref(&lead), &mut type_into, &|_, _| true).unwrap();
     assert!(again.contains("already has this rules check (billing@web is ready at a1b2c3d)"), "{again}");
-    ask_lead_in(&dir, &check("e4f5a6b"), std::slice::from_ref(&lead), &mut type_into, &|_, _| true).unwrap();
+    ask_lead_in(&dir, LEAD_LABEL, &check("e4f5a6b"), std::slice::from_ref(&lead), &mut type_into, &|_, _| true).unwrap();
     assert_eq!(typed.borrow().len(), 2, "{:?}", typed.borrow());
     assert!(typed.borrow()[1].contains("ready at e4f5a6b"), "a new sha is a new check");
-    ask_lead_in(&dir, &check("e4f5a6b"), std::slice::from_ref(&lead), &mut type_into, &|_, _| false).unwrap();
+    ask_lead_in(&dir, LEAD_LABEL, &check("e4f5a6b"), std::slice::from_ref(&lead), &mut type_into, &|_, _| false).unwrap();
     assert_eq!(typed.borrow().len(), 3, "a check delivered but never taken was lost, so it is asked again");
     let held = Session { address: LEAD_LABEL.to_string(), task: None, pane: Some("w0:p1".to_string()), status: Some("blocked".to_string()), agent: Some(crate::agent::Agent::Claude), asks: None };
-    ask_lead_in(&dir, &check("0a0b0c0"), std::slice::from_ref(&held), &mut type_into, &|_, _| false).unwrap();
-    ask_lead_in(&dir, &check("0a0b0c0"), std::slice::from_ref(&held), &mut type_into, &|_, _| false).unwrap();
+    ask_lead_in(&dir, LEAD_LABEL, &check("0a0b0c0"), std::slice::from_ref(&held), &mut type_into, &|_, _| false).unwrap();
+    ask_lead_in(&dir, LEAD_LABEL, &check("0a0b0c0"), std::slice::from_ref(&held), &mut type_into, &|_, _| false).unwrap();
     assert_eq!(load_in(&dir).iter().filter(|message| message.text.contains("0a0b0c0")).count(), 1, "a check still held is not queued twice");
     fs::remove_dir_all(&dir).unwrap();
 }
@@ -1253,4 +1253,36 @@ fn a_message_that_reaches_the_lead_mid_turn_ends_the_users_word() {
     flush_held_in(&dir, std::slice::from_ref(&lead), &mut type_into, &|_, _| false, &|_, _| true).unwrap();
     assert_eq!(load_in(&dir).iter().find(|message| message.id == "m2").map(|message| message.held), Some(false), "delivered through Claude's inbox, no prompt hook ran");
     assert_eq!(crate::word::live_in(&dir, now()), None, "so the delivery itself ends the word");
+}
+
+fn lead_session(address: &str, pane: &str) -> Session {
+    Session { address: address.to_string(), task: None, pane: Some(pane.to_string()), status: Some("idle".to_string()), agent: Some(crate::agent::Agent::Claude), asks: None }
+}
+
+fn shop_project(dir: &Path) {
+    crate::projects::start(dir, &crate::projects::Start { name: "shop", goal: Some("A shop"), from: None, repos: &["api"] }, 7, &|_| Ok(String::new()), &|_| None).unwrap();
+    crate::projects::join(dir, "cart@api", "shop").unwrap();
+}
+
+#[test]
+fn a_project_tasks_word_is_typed_into_its_project_lead_and_the_main_lead_keeps_one_line() {
+    let dir = state("project-lead-routing");
+    shop_project(&dir);
+    assert_eq!((lead_for_in(&dir, "cart@api").as_str(), lead_for_in(&dir, "pay@api").as_str()), ("shop.lead", LEAD_LABEL), "only a project's task answers to its project lead");
+    let sessions = [lead_session(LEAD_LABEL, "w0:p1"), lead_session("shop.lead", "w5:p2")];
+    let typed = std::cell::RefCell::new(Vec::new());
+    let mut type_into = |pane: &str, text: &str, _: &str| { typed.borrow_mut().push((pane.to_string(), text.to_string())); Ok(Via::Typed) };
+    to_project_lead_in(&dir, "shop.lead", ToLead::ReviewPassed, "cart@api's review passes.\nIts points are kept.", &sessions, &mut type_into).unwrap();
+    assert_eq!(typed.borrow().as_slice(), [("w5:p2".to_string(), "[from kebbie] cart@api's review passes.\n  Its points are kept.".to_string())], "an inform wakes the project lead in its own pane, where the main lead's would wait in its digest");
+    let messages = load_in(&dir);
+    let copy = messages.iter().find(|message| message.to == LEAD_LABEL).unwrap();
+    assert_eq!((copy.text.as_str(), copy.held), ("shop.lead has it: cart@api's review passes.", false), "the main lead keeps one line, untyped");
+    assert!(messages.iter().any(|message| message.to == "shop.lead" && !message.held));
+    to_project_lead_in(&dir, "shop.lead", ToLead::Findings, "cart@api's review found 2 points.", &sessions[..1], &mut |_, _, _| panic!("no project lead runs to type into")).unwrap();
+    assert!(load_in(&dir).iter().any(|message| message.to == "shop.lead" && message.held && message.text.contains("2 points")), "with no project lead running it waits for one, never for the main lead");
+    crate::projects::leave(&dir, "cart@api");
+    assert_eq!(lead_for_in(&dir, "cart@api"), "shop.lead", "what kebbie says once the task closed, as that it landed, still reaches its project lead");
+    crate::projects::close(&dir, "shop").unwrap();
+    assert_eq!(lead_for_in(&dir, "cart@api"), LEAD_LABEL, "a closed project's tasks answer to the main lead");
+    fs::remove_dir_all(&dir).unwrap();
 }

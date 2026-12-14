@@ -131,6 +131,49 @@ pub(super) fn to_lead_in(dir: &Path, what: ToLead, text: &str, ask: &mut dyn FnM
     }
 }
 
+// The lead a task answers to: its open project's lead, else the main lead.
+pub fn lead_for_in(dir: &Path, task: &str) -> String {
+    crate::projects::answers_to(dir, task).filter(|project| crate::projects::load(dir, project).is_some()).map_or_else(|| LEAD_LABEL.to_string(), |project| crate::projects::lead_address(&project))
+}
+
+// kebbie's word about a task: a project's task goes to its project lead, typed into its chat as any message is, and the main lead keeps one line of it in its digest.
+pub fn to_lead_about(task: &str, what: ToLead, text: &str) -> Result<()> {
+    if what == ToLead::RulesCheck {
+        return ask_lead(text).map(|_| ());
+    }
+    let dir = state_dir()?;
+    let lead = lead_for_in(&dir, task);
+    if lead == LEAD_LABEL {
+        return to_lead(what, text);
+    }
+    let text = crate::status::with_titles_in(&dir, text);
+    let sessions = peers::sessions().unwrap_or_default();
+    let _lock = Lock::take(true)?;
+    to_project_lead_in(&dir, &lead, what, &text, &sessions, &mut crate::inbox::prompt)
+}
+
+pub(super) fn to_project_lead_in(dir: &Path, lead: &str, what: ToLead, text: &str, sessions: &[Session], type_into: TypeInto) -> Result<()> {
+    reach_project_lead_in(dir, lead, text, what.kind(), sessions, type_into)?;
+    let copy = format!("{lead} has it: {}", text.lines().next().unwrap_or_default());
+    log_for_lead_in(dir, &copy, None)
+}
+
+// A project lead hears its tasks' word live, so no timer polls for it; with no session it waits until the lead runs.
+pub(super) fn reach_project_lead_in(dir: &Path, lead: &str, text: &str, kind: Option<&str>, sessions: &[Session], type_into: TypeInto) -> Result<()> {
+    match sessions.iter().find(|session| session.address == lead) {
+        Some(session) => send_locked_in(dir, "kebbie", &[session], text, sessions, None, kind, type_into).map(|_| ()),
+        None => append_in(dir, &json!({ "id": new_id("held"), "at": now(), "from": "kebbie", "to": lead, "text": text, "state": "held", "kind": kind }), ROTATE_BYTES),
+    }
+}
+
+// A project's task's report, typed into its project lead's chat; the main lead sees it on the board.
+pub fn to_project_lead(lead: &str, text: &str) -> Result<()> {
+    let dir = state_dir()?;
+    let sessions = peers::sessions().unwrap_or_default();
+    let _lock = Lock::take(true)?;
+    reach_project_lead_in(&dir, lead, text, None, &sessions, &mut crate::inbox::prompt)
+}
+
 // kebbie's own word to a task, typed in as any message is.
 pub fn tell_from_kebbie(recipients: &[&Session], text: &str, sessions: &[Session]) -> Result<()> {
     send("kebbie", recipients, text, sessions).map(|_| ())
@@ -224,21 +267,28 @@ pub fn announce(task: &str, repo: &str) -> Result<()> {
     send("kebbie", &halves, &format!("{me} has started: the same task, in {repo}. Keep it informed of changes it depends on."), &sessions).map(|_| ())
 }
 
-// From kebbie itself, held like any message the lead cannot take yet; the lead is asked once about a task at a sha.
+// From kebbie itself, to the task's lead, held like any message that lead cannot take yet; the lead is asked once about a task at a sha.
 pub fn ask_lead(text: &str) -> Result<String> {
+    let dir = state_dir()?;
+    let lead = crate::tasks::rules_check_task(text).map_or_else(|| LEAD_LABEL.to_string(), |task| lead_for_in(&dir, task));
     let sessions = peers::sessions()?;
     let _lock = Lock::take(true)?;
-    ask_lead_in(&state_dir()?, text, &sessions, &mut crate::inbox::prompt, &|message, lead| lead.pane.as_deref().is_some_and(|pane| crate::typing::taken_by(pane, &part(message), message.at * 1000)))
+    let asked = ask_lead_in(&dir, &lead, text, &sessions, &mut crate::inbox::prompt, &|message, lead| lead.pane.as_deref().is_some_and(|pane| crate::typing::taken_by(pane, &part(message), message.at * 1000)))?;
+    if lead != LEAD_LABEL && !asked.starts_with(&format!("{lead} already has")) {
+        log_for_lead_in(&dir, &format!("{lead} has it: {}", text.lines().next().unwrap_or_default()), None)?;
+    }
+    Ok(asked)
 }
 
 // A check the lead lost (dropped at its inbox, or typed and never taken) is no longer pending, so it is asked again.
-pub(super) fn ask_lead_in(dir: &Path, text: &str, sessions: &[Session], type_into: TypeInto, taken: &dyn Fn(&Message, &Session) -> bool) -> Result<String> {
-    let lead = sessions.iter().find(|session| session.address == LEAD_LABEL).ok_or("no lead session to check the rules")?;
+pub(super) fn ask_lead_in(dir: &Path, lead: &str, text: &str, sessions: &[Session], type_into: TypeInto, taken: &dyn Fn(&Message, &Session) -> bool) -> Result<String> {
+    let session = sessions.iter().find(|session| session.address == lead);
     let subject = crate::tasks::rules_check_subject(text);
-    let pending = |message: &Message| message.held || crate::typing::watching_part_in(dir, LEAD_LABEL, &part(message)) || taken(message, lead);
-    let asked = load_in(dir).into_iter().any(|message| message.to == LEAD_LABEL && message.kind.as_deref() == Some(RULES_KIND) && subject.is_some() && crate::tasks::rules_check_subject(&message.text) == subject && pending(&message));
+    let pending = |message: &Message| message.held || crate::typing::watching_part_in(dir, lead, &part(message)) || session.is_some_and(|session| taken(message, session));
+    let asked = load_in(dir).into_iter().any(|message| message.to == lead && message.kind.as_deref() == Some(RULES_KIND) && subject.is_some() && crate::tasks::rules_check_subject(&message.text) == subject && pending(&message));
     if asked {
-        return Ok(format!("The lead already has this rules check ({}).", subject.unwrap_or_default()));
+        return Ok(format!("{lead} already has this rules check ({}).", subject.unwrap_or_default()));
     }
-    Ok(send_locked_in(dir, "kebbie", &[lead], text, sessions, None, Some(RULES_KIND), type_into)?.join("\n"))
+    let session = session.ok_or_else(|| format!("no {lead} session to check the rules"))?;
+    Ok(send_locked_in(dir, "kebbie", &[session], text, sessions, None, Some(RULES_KIND), type_into)?.join("\n"))
 }

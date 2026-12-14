@@ -364,7 +364,7 @@ pub(crate) fn settle(state: &Path, address: &str, worktree: &Path, auto: ReviewA
     // The lead's push is refused while the assessor reads, so this notice is the only word that tells the lead a permitted no-review task is now its to push.
     let permitted = address.split_once('@').is_some_and(|(_, repo)| crate::permit::in_state(state, address, repo).is_some());
     let said = if matches!(word, Word::NoReview { .. }) && permitted { format!("{said} Its push permission covers it once a rules approval matches its commits.") } else { said };
-    if (permitted || !matches!(word, Word::NoReview { .. })) && let Err(error) = crate::messages::to_lead(crate::messages::ToLead::Notice, &said) {
+    if (permitted || !matches!(word, Word::NoReview { .. })) && let Err(error) = crate::messages::to_lead_about(address, crate::messages::ToLead::Notice, &said) {
         eprintln!("Could not tell the lead: {error}");
     }
     said

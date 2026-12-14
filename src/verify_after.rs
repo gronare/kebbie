@@ -98,7 +98,7 @@ pub fn hold(state: &Path, address: &str, pushed: Option<&str>) -> Option<String>
         eprintln!("kebbie could not keep that {address} waits on your verification: {error}");
     }
     crate::phase::record(state, address, "verify", &crate::phase::Event::VerifyAsked);
-    if let Err(error) = messages::to_lead(messages::ToLead::Notice, &format!("{address} is out and waits on the user's verification under Needs you: {}. Verified closes it.", held.what)) {
+    if let Err(error) = messages::to_lead_about(address, messages::ToLead::Notice, &format!("{address} is out and waits on the user's verification under Needs you: {}. Verified closes it.", held.what)) {
         eprintln!("Could not tell the lead: {error}");
     }
     Some(waits(&held.what))

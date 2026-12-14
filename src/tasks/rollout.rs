@@ -603,7 +603,7 @@ pub fn failed(state: &Path, address: &str, ids: &[String], note: &str, tell_task
             eprintln!("Could not tell {address} that a stage failed: {error}");
         }
     }
-    if let Err(error) = messages::to_lead(messages::ToLead::Notice, &format!("Stage {names} of {address} failed: {note}. The stages after it stay locked; the task fixes it, or raises it as an obstacle for the investigator.")) {
+    if let Err(error) = messages::to_lead_about(address, messages::ToLead::Notice, &format!("Stage {names} of {address} failed: {note}. The stages after it stay locked; the task fixes it, or raises it as an obstacle for the investigator.")) {
         eprintln!("Could not tell the lead: {error}");
     }
 }
@@ -679,7 +679,7 @@ fn unlocked(address: &str, met: &[String], stages: &[Stage]) {
     if let Err(error) = messages::notify(address, &text) {
         eprintln!("Could not tell {address}: {error}");
     }
-    if let Err(error) = messages::to_lead(messages::ToLead::Notice, &text) {
+    if let Err(error) = messages::to_lead_about(address, messages::ToLead::Notice, &text) {
         eprintln!("Could not tell the lead: {error}");
     }
 }
