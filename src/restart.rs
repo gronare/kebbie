@@ -480,7 +480,7 @@ impl Pane {
             label,
             name,
             session: agent["agent_session"]["value"].as_str().filter(|id| !id.is_empty()).map(str::to_string),
-            waiting: ["idle", "done"].contains(&agent["agent_status"].as_str().unwrap_or_default()) && agent["interactive_ready"] == true,
+            waiting: ["idle", "done"].contains(&agent["agent_status"].as_str().unwrap_or_default()) && herdr::ready(agent),
             focused: agent["focused"] == true,
             cwd: agent["cwd"].as_str().map(PathBuf::from),
             workspace: agent["workspace_id"].as_str().map(str::to_string),
@@ -712,7 +712,7 @@ fn same_folder(one: &Path, other: &Path) -> bool {
 
 fn wait_for_agent(pane: &str, name: &str) -> Result<()> {
     for _ in 0..120 {
-        if herdr::agents()?.iter().any(|agent| agent["pane_id"] == pane && Agent::of(agent).is_some() && agent["interactive_ready"] == true) {
+        if herdr::agents()?.iter().any(|agent| agent["pane_id"] == pane && Agent::of(agent).is_some() && herdr::ready(agent)) {
             return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -1804,6 +1804,16 @@ mod tests {
         let mut unready = agent.clone();
         unready["interactive_ready"] = json!(false);
         assert!(!Pane::from_agent(&unready).unwrap().waiting);
+        for status in ["idle", "done"] {
+            let mut current = agent.clone();
+            current.as_object_mut().unwrap().remove("interactive_ready");
+            current["agent_status"] = json!(status);
+            assert!(Pane::from_agent(&current).unwrap().waiting, "herdr 0.9.5 sends no interactive_ready: a {status} pane still waits, or no stale session is ever restarted");
+            current["interactive_ready"] = Value::Null;
+            assert!(Pane::from_agent(&current).unwrap().waiting);
+            current["agent_status"] = json!("working");
+            assert!(!Pane::from_agent(&current).unwrap().waiting);
+        }
         let mut anonymous = agent.clone();
         anonymous["agent_session"] = Value::Null;
         assert_eq!(Pane::from_agent(&anonymous).unwrap().session, None);

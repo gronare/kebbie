@@ -43,6 +43,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- L and the keeper restart a session that waits at its prompt on herdr 0.9.5 too, which no longer says whether an agent is ready, rather than taking it for one at work and never restarting it.
 - A lead whose settings lack hooks kebbie added since it started restarts onto them in the pane you are in, between turns with its input box empty, 30 minutes after kebbie first sees it so, rather than waiting for weeks until you leave its pane.
 - A lead started on settings from before kebbie recorded your word in its chat is told so at the push gate and the other gates your word opens, and that it needs a restart, rather than being refused as if you had said nothing.
 - A task whose change touches only files the repo's CI runs no tests for, such as docs its workflows skip with paths-ignore, can report ready after review findings without a test run.

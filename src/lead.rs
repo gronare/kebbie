@@ -493,7 +493,7 @@ fn restart_verdict(agent: Option<&Value>) -> Restart {
     let Some(agent) = agent.filter(|agent| agent["agent"] == Agent::Claude.kind()) else { return Restart::Nothing };
     match agent["agent_status"].as_str().unwrap_or_default() {
         "blocked" => Restart::Asking,
-        "idle" | "done" if agent["interactive_ready"] == true => Restart::Go,
+        "idle" | "done" if herdr::ready(agent) => Restart::Go,
         _ => Restart::Working,
     }
 }
@@ -800,7 +800,7 @@ pub fn revive_board() -> Result<String> {
 fn lead_claude_ready() -> Option<String> {
     let lead = lead_workspace(&herdr::workspaces().ok()?)?;
     let agents = herdr::agents().ok()?;
-    lead_agent(&agents, &lead).filter(|agent| agent["interactive_ready"] == true).and_then(|agent| agent["pane_id"].as_str()).map(str::to_string)
+    lead_agent(&agents, &lead).filter(|agent| herdr::ready(agent)).and_then(|agent| agent["pane_id"].as_str()).map(str::to_string)
 }
 
 // A build still writing the binary changes its mtime between looks; only the same mtime on two looks is a finished one.
@@ -1637,6 +1637,11 @@ mod tests {
         assert_eq!(restart_verdict(Some(&agent("working", true))), Restart::Working);
         assert_eq!(restart_verdict(Some(&agent("idle", false))), Restart::Working);
         assert_eq!(restart_verdict(Some(&agent("blocked", true))), Restart::Asking);
+        let current = |status: &str| json!({ "agent": "claude", "agent_status": status, "workspace_id": "w_lead", "pane_id": "p_9" });
+        assert_eq!(restart_verdict(Some(&current("idle"))), Restart::Go, "herdr 0.9.5 sends no interactive_ready, and L must restart an idle lead all the same");
+        assert_eq!(restart_verdict(Some(&current("done"))), Restart::Go);
+        assert_eq!(restart_verdict(Some(&current("working"))), Restart::Working);
+        assert_eq!(restart_verdict(Some(&json!({ "agent": "claude", "agent_status": "idle", "interactive_ready": null }))), Restart::Go);
         assert_eq!(restart_verdict(None), Restart::Nothing);
         assert_eq!(restart_verdict(Some(&json!({ "agent": "codex", "agent_status": "idle" }))), Restart::Nothing);
     }

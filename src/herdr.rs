@@ -309,7 +309,15 @@ pub fn read_pane(pane_id: &str) -> Result<String> {
 
 pub fn agent_ready(name: &str) -> Result<bool> {
     let agent = call(&["agent", "get", name])?["agent"].clone();
-    Ok(agent["interactive_ready"] == true && agent["agent_status"] != "blocked")
+    Ok(ready(&agent) && agent["agent_status"] != "blocked")
+}
+
+// herdr 0.9.5 leaves interactive_ready out of its agent list, so an agent it calls idle or done without that field waits at its prompt.
+pub fn ready(agent: &Value) -> bool {
+    match agent["interactive_ready"].as_bool() {
+        Some(ready) => ready,
+        None => matches!(agent["agent_status"].as_str(), Some("idle" | "done")),
+    }
 }
 
 #[cfg(test)]
