@@ -572,7 +572,7 @@ pub fn clear_draft(read: &mut dyn FnMut() -> Draft, press: &mut dyn FnMut() -> R
 
 const STOP_POLL: Duration = Duration::from_millis(250);
 const STOP_PRESS_AGAIN: u32 = 12;
-const STOP_POLLS: u32 = 32;
+const STOP_POLLS: u32 = 24;
 
 // Esc stops a Claude or Codex turn; it is pressed again only after three seconds, since two quick presses on an idle Claude open its rewind menu. The whole wait stays under the 10 seconds another sender waits for the message lock the steer holds.
 pub fn interrupt(working: &mut dyn FnMut() -> bool, press: &mut dyn FnMut() -> Result<()>, sleep: &mut dyn FnMut(Duration)) -> Result<()> {
@@ -846,23 +846,23 @@ mod tests {
     }
 
     #[test]
-    fn steering_presses_esc_waits_for_the_turn_to_stop_and_presses_again_only_after_five_seconds() {
+    fn steering_presses_esc_waits_for_the_turn_to_stop_and_presses_again_only_after_three_seconds() {
         let polls = std::cell::Cell::new(0);
         let presses = std::cell::Cell::new(0);
         let waited = std::cell::Cell::new(Duration::ZERO);
         let polls = &polls;
         let stops_after = |n: u32| move || { polls.set(polls.get() + 1); polls.get() < n };
-        assert!(STOP_POLL * STOP_POLLS < Duration::from_secs(10), "a plain tell waits 10 seconds for the lock the steer holds");
+        assert!(STOP_POLL * STOP_POLLS <= Duration::from_secs(6), "a plain tell waits 10 seconds for the lock the steer holds, and each poll costs a herdr call on top");
         assert!(interrupt(&mut stops_after(3), &mut || { presses.set(presses.get() + 1); Ok(()) }, &mut |wait| waited.set(waited.get() + wait)).is_ok());
         assert_eq!((presses.get(), polls.get()), (1, 3), "one Esc is enough when the turn stops");
         assert!(waited.get() < Duration::from_secs(1));
         polls.set(0);
         presses.set(0);
-        assert!(interrupt(&mut stops_after(30), &mut || { presses.set(presses.get() + 1); Ok(()) }, &mut |_| {}).is_ok());
+        assert!(interrupt(&mut stops_after(20), &mut || { presses.set(presses.get() + 1); Ok(()) }, &mut |_| {}).is_ok());
         assert_eq!(presses.get(), 2, "a second Esc after three seconds, never two in a row that would open Claude's rewind menu");
         presses.set(0);
         let stuck = interrupt(&mut || true, &mut || { presses.set(presses.get() + 1); Ok(()) }, &mut |_| {}).unwrap_err();
-        assert!(stuck.contains("still running 8 seconds after Esc") && presses.get() == 2, "{stuck}");
+        assert!(stuck.contains("still running 6 seconds after Esc") && presses.get() == 2, "{stuck}");
         assert!(interrupt(&mut || panic!("a failed press reads nothing"), &mut || Err("no pane".to_string()), &mut |_| {}).is_err());
     }
 

@@ -810,7 +810,7 @@ It is refused when the id is taken or config.toml does not parse.
 
 `kebbie tell --force` clears the draft from the receiver's input box, logged word for word (`ctrl+y` in its pane brings it back). Then it types what is held for that session and the new message, in order, as one prompt.
 
-`kebbie tell --steer` presses Esc in the receiver's pane while its turn runs and waits for the turn to stop, pressing Esc once more after 3 seconds; a turn still running after 8 seconds is left to run, and the message is held and goes to it as an ordinary message. Then it delivers as `tell --force` does. A session at rest gets the message at once. It is refused while the session shows a prompt of its own, such as a permission, where Esc would answer it, and for a task, which tells the lead instead.
+`kebbie tell --steer` presses Esc in the receiver's pane while its turn runs and waits for the turn to stop, pressing Esc once more after 3 seconds; a turn still running after 6 seconds is left to run, and the message is held and goes to it as an ordinary message. Then it delivers as `tell --force` does. A session at rest gets the message at once. It is refused while the session shows a prompt of its own, such as a permission, where Esc would answer it, and for a task, which tells the lead instead.
 
 ### `kebbie promise`
 

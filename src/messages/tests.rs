@@ -85,8 +85,8 @@ fn steering_stops_a_working_turn_first_then_delivers_what_is_held_and_the_messag
     let blocked = steer_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("blocked")), Some("x"), &mut |_| panic!("Esc would answer Claude's own prompt"), &mut |_, _, _| panic!()).unwrap_err();
     assert!(blocked.contains("where Esc would answer it; nothing was sent"), "{blocked}");
     assert!(steer_in(&dir, LEAD_LABEL, &session(None, None), Some("x"), &mut |_| panic!(), &mut |_, _, _| panic!()).unwrap_err().contains("no Claude running"));
-    let stuck = steer_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("working")), Some("keep this"), &mut |_| Err("billing@web: its turn was still running 8 seconds after Esc".to_string()), &mut |_, _, _| panic!("nothing is typed into a running turn")).unwrap();
-    assert!(stuck.contains("still running 8 seconds after Esc. Your message is held"), "{stuck}");
+    let stuck = steer_in(&dir, LEAD_LABEL, &session(Some("w1:p1"), Some("working")), Some("keep this"), &mut |_| Err("billing@web: its turn was still running 6 seconds after Esc".to_string()), &mut |_, _, _| panic!("nothing is typed into a running turn")).unwrap();
+    assert!(stuck.contains("still running 6 seconds after Esc. Your message is held"), "{stuck}");
     let kept = load_in(&dir).into_iter().last().unwrap();
     assert!((kept.text.as_str(), kept.held, kept.why.as_deref()) == ("keep this", true, Some(STILL_RUNNING)), "a turn that would not stop loses nothing");
     let lock_held = std::cell::Cell::new(false);

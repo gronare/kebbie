@@ -65,8 +65,7 @@ pub const STILL_RUNNING: &str = "its turn went on after Esc";
 
 fn stop_turn(session: &Session) -> Result<()> {
     let pane = session.pane.as_deref().unwrap_or_default();
-    let address = session.address.clone();
-    let mut working = || peers::sessions().map(|sessions| sessions.iter().any(|now| now.address == address && now.status.as_deref() == Some("working"))).unwrap_or(true);
+    let mut working = || crate::herdr::agents().map(|agents| agents.iter().any(|agent| agent["pane_id"] == pane && agent["agent_status"] == "working")).unwrap_or(true);
     let mut press = || crate::herdr::send_keys(pane, &["esc"]);
     crate::typing::interrupt(&mut working, &mut press, &mut |wait| std::thread::sleep(wait)).map_err(|error| format!("{}: {error}", session.address))
 }
