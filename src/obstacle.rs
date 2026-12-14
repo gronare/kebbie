@@ -934,22 +934,27 @@ pub fn answer_question(message: &Message, choice: Option<usize>, comment: &str, 
 
 // kebbie obstacles decide: the lead's or the user's word on a task's newest open obstacle, or the one --id names.
 pub fn decide(name: &str, id: Option<&str>, said: &str) -> Result<String> {
-    let by = match crate::permit::caller() {
-        Caller::Lead => By::Lead,
-        Caller::User => By::You,
-        caller => return Err(format!("deciding an obstacle is the lead's or the user's; {} cannot", crate::permit::describe(&caller))),
-    };
     let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
     if said.is_empty() {
         return Err("kebbie obstacles decide needs the decision: kebbie obstacles decide <task> [--id <id>] \"<decision>\"".to_string());
     }
     let state = crate::lead::state_dir()?;
     let (address, obstacle) = open_of(&state, name, id)?;
+    let by = deciding(&state, &crate::permit::caller(), &address)?;
     {
         let _lock = Lock::take(true)?;
         close_questions_locked(&address, Some(&obstacle.id))?;
     }
     decided_by(&state, &address, &obstacle, by, &said)
+}
+
+// The lead or the user decides an obstacle; a project's lead only on its own project's tasks.
+fn deciding(state: &Path, caller: &Caller, address: &str) -> Result<By> {
+    match crate::permit::for_tasks(state, caller, &[address.to_string()]) {
+        Caller::Lead => Ok(By::Lead),
+        Caller::User => Ok(By::You),
+        caller => Err(format!("deciding {address}'s obstacle is its lead's or the user's; {} cannot", crate::permit::describe(&caller))),
+    }
 }
 
 fn of_task(address: &str, name: &str) -> bool {
@@ -993,6 +998,17 @@ mod tests {
     use crate::trusted_spawn::{SPAWNED, digest};
 
     const BLOCK: &str = "I read src/index.py:88 and the vault note.\n\n```\ndecision: subtask\nreason: the index stores only titles (src/index.py:88), and the lint needs frontmatter\nplan: store frontmatter in the index before the lint step\nsubtask: Store each note's frontmatter in the index\nreplaced by: none\n```";
+
+    #[test]
+    fn a_project_lead_decides_obstacles_on_its_own_projects_tasks_only() {
+        let state = crate::sh::test_dir("obstacle-project-lead");
+        crate::projects::join(&state, "cart@api", "shop").unwrap();
+        let shop = Caller::ProjectLead("shop".to_string());
+        assert_eq!(deciding(&state, &shop, "cart@api").unwrap(), By::Lead);
+        assert!(deciding(&state, &shop, "pay@api").unwrap_err().contains("the project lead of shop cannot"));
+        assert_eq!(deciding(&state, &Caller::User, "pay@api").unwrap(), By::You);
+        assert!(deciding(&state, &Caller::Task("cart@api".to_string()), "cart@api").is_err());
+    }
 
     #[test]
     fn a_task_raising_an_obstacle_waits_for_a_decision_being_saved_so_neither_is_written_over() {

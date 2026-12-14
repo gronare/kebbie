@@ -8,7 +8,7 @@ use crate::herdr;
 use crate::projects::Project;
 use crate::sh::Result;
 
-const ALLOWED: [&str; 14] = ["peers", "tell", "messages", "status", "start", "ask", "project", "subtasks", "recipe", "decide", "approve", "after", "wait", "answered"];
+const ALLOWED: [&str; 15] = ["peers", "tell", "messages", "status", "start", "ask", "project", "subtasks", "recipe", "decide", "approve", "after", "wait", "answered", "obstacles"];
 
 // kebbie refuses each of these to the project lead on any task outside its project, so its settings let them through.
 const ON_OWN_TASKS: [&str; 5] = ["decide", "approve", "after", "wait", "answered"];
