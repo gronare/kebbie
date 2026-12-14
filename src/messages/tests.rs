@@ -1286,3 +1286,21 @@ fn a_project_tasks_word_is_typed_into_its_project_lead_and_the_main_lead_keeps_o
     assert_eq!(lead_for_in(&dir, "cart@api"), LEAD_LABEL, "a closed project's tasks answer to the main lead");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_leads_own_open_question_holds_nothing_delivered_to_it() {
+    let dir = state("lead-question");
+    let asked = |id: &str, from: &str| json!({ "id": id, "at": 1, "from": from, "to": USER_LABEL, "text": "Card or invoice?", "state": "asked", "question": { "options": [{ "label": "Card", "meaning": "a" }, { "label": "Invoice", "meaning": "b" }], "recommend": 1 } });
+    write_log(&dir, &[asked("q1", "shop.lead"), asked("q2", LEAD_LABEL), asked("q3", "billing@web"), told("m1", 2, "kebbie", "shop.lead", "held")]);
+    let sessions = [lead_session("shop.lead", "w5:p2"), lead_session(LEAD_LABEL, "w0:p1"), session(Some("w1:p1"), Some("idle"))];
+    let typed = std::cell::RefCell::new(Vec::new());
+    let mut type_into = |pane: &str, _: &str, _: &str| { typed.borrow_mut().push(pane.to_string()); Ok(Via::Typed) };
+    flush_held_in(&dir, &sessions, &mut type_into, &|_, _| false, &|_, _| true).unwrap();
+    assert!(!load_in(&dir).iter().find(|message| message.id == "m1").unwrap().held, "what was held for the project lead goes in");
+    send_locked_in(&dir, "kebbie", &[&sessions[0], &sessions[1], &sessions[2]], "cart@api reported ready", &sessions, None, None, &mut type_into).unwrap();
+    let messages = load_in(&dir);
+    let to = |address: &str| messages.iter().rev().find(|message| message.to == address && message.text == "cart@api reported ready").unwrap().held;
+    assert_eq!((to("shop.lead"), to(LEAD_LABEL), to("billing@web")), (false, false, true), "a lead's own question holds nothing, a task's still holds its messages");
+    assert_eq!(questions::open_now(&messages).len(), 3, "the board still shows every question open");
+    fs::remove_dir_all(&dir).unwrap();
+}

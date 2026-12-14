@@ -211,7 +211,11 @@ pub fn dropped_said(question: &Message) -> String {
 }
 
 // The open question that holds a task's messages; one the lead marked answered lets its relay through, and a mock holds nothing, so kebbie's threads from it reach the task while the user comments.
+// A lead's own question never holds what is delivered to it: the board shows it open, and the lead keeps hearing its tasks.
 pub fn holding<'a>(open: &[&'a Message], address: &str) -> Option<&'a str> {
+    if peers::is_lead_label(address) {
+        return None;
+    }
     open.iter().find(|question| question.from == address).filter(|question| question.question.as_ref().is_none_or(|asked| asked.relayed.is_none() && asked.mock.is_none())).map(|question| question.id.as_str())
 }
 
