@@ -71,6 +71,8 @@ kebbie backlog write Projects/fix-login.md
 
 The reference is the one `kebbie backlog` lists.
 
+With the vault as the backlog, a draft that another Claude files straight into the vault, such as Claude on claude.ai with the vault's `backlog_add`, goes to the writer as soon as kebbie sees it, as an idea from `n` does: its row shows `writing…` until it is written out. One machine does this, the ideas machine or else the first by name, so no note is written twice. Drafts that waited before kebbie first watched the vault on that machine still wait for **Write it out**.
+
 From the moment you ask, the item's row and card show `writing…` with how long ago you asked (`writing… 2 h`), also after a restart, until its text is complete. On the phone it shows as drafting. **Write it out** is offered only for an item to write that no one is writing yet; `kebbie backlog write` refuses one written out or being written. A request the lead has not completed in 24 hours may be sent again: the options show **Write it out again (asked 26 h ago)**, and `kebbie backlog write` accepts it.
 
 ## An idea merged into an older note

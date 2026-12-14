@@ -87,6 +87,7 @@ fn every_routine() -> Vec<Routine> {
         Routine::everyone("rules", crate::rules_check::EVERY, |ctx| { ctx.notes.extend(crate::rules_check::tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("review", crate::rules_check::EVERY, |ctx| { ctx.notes.extend(crate::review::tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("writer", crate::backlog_writer::EVERY, |ctx| { ctx.notes.extend(crate::backlog_writer::tick(&crate::lead::state_dir()?)); Ok(()) }),
+        Routine::everyone("drafts", crate::vault_drafts::EVERY, |ctx| { ctx.notes.extend(crate::vault_drafts::tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("start", crate::backlog_start::EVERY, |ctx| { ctx.notes.extend(crate::backlog_start::tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("obstacle", crate::obstacle::EVERY, |ctx| { ctx.notes.extend(crate::obstacle::tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("tests", crate::commit_tests::EVERY, |ctx| { ctx.notes.extend(crate::commit_tests::tick(&crate::lead::state_dir()?)); Ok(()) }),
