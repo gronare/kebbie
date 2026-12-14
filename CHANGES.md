@@ -92,6 +92,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A review that asked for test runs on the commits ending a part goes back to the reviewer once those runs pass, not only on a run at the branch's last commit.
 - kebbie writes the assessor's word, the recipe and obstacle decisions into a task's vault note itself, so no task is asked to record them.
 - A card's Also noticed line such as "Inget utanför tasken." files nothing under Found by tasks.
+- A lead restart kebbie refuses says the lead is working only when herdr reports it working; otherwise the refusal names the state herdr gave, such as idle but not ready for input.
 
 ## 0.44.0
 

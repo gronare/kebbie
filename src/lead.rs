@@ -522,6 +522,19 @@ fn refused(why: &str) -> String {
     format!("{REFUSED}{why}.")
 }
 
+// Only herdr's "working" is called working; any other state it reports, or a missing ready flag, is named as herdr gave it.
+fn busy(agent: Option<&Value>) -> String {
+    let status = agent.and_then(|agent| agent["agent_status"].as_str()).unwrap_or_default();
+    let ready = agent.map_or(&Value::Null, |agent| &agent["interactive_ready"]);
+    match (status, ready.as_bool()) {
+        ("working", _) => "the lead is working".to_string(),
+        ("", _) => "herdr reports no state for the lead".to_string(),
+        (status, Some(false)) => format!("herdr reports the lead {status} but not ready for input"),
+        (status, None) if matches!(status, "idle" | "done") => format!("herdr reports the lead {status} but does not say it is ready for input"),
+        (status, _) => format!("herdr reports the lead in a state kebbie does not know ({status})"),
+    }
+}
+
 fn background_of(agent: Option<&Value>) -> Vec<String> {
     let pane = agent.and_then(|agent| agent["pane_id"].as_str());
     let session = agent.and_then(|agent| agent["agent_session"]["value"].as_str()).filter(|id| !id.is_empty());
@@ -605,7 +618,7 @@ fn ready(anyway: bool) -> Result<Option<Ready>> {
     let agents = herdr::agents()?;
     let agent = lead_agent(&agents, &lead);
     let pane = match with_draft(restart_verdict(agent), || draft_of(agent)) {
-        Restart::Working => return Err(refused("the lead is working")),
+        Restart::Working => return Err(refused(&busy(agent))),
         Restart::Asking => return Err(refused("the lead is waiting on a question")),
         Restart::Drafted => return Err(refused("the lead's input box holds text you have not sent")),
         Restart::Go => agent.and_then(|agent| agent["pane_id"].as_str()).ok_or("The lead's Claude has no pane")?.to_string(),
@@ -1655,6 +1668,16 @@ mod tests {
         assert_eq!(verdict("idle", Draft::Unreadable), Restart::Go, "asked for, a box kebbie cannot read does not stop it");
         assert_eq!(with_draft(Restart::Working, || panic!("a working lead's box is not read")), Restart::Working);
         assert_eq!(refused("the lead is working"), "Not restarted: the lead is working.");
+    }
+
+    #[test]
+    fn a_refused_restart_calls_the_lead_working_only_when_herdr_does() {
+        let said = |agent: Value| busy(Some(&agent));
+        assert_eq!(said(json!({ "agent_status": "working", "interactive_ready": true })), "the lead is working");
+        assert_eq!(said(json!({ "agent_status": "idle", "interactive_ready": false })), "herdr reports the lead idle but not ready for input");
+        assert_eq!(said(json!({ "agent_status": "idle" })), "herdr reports the lead idle but does not say it is ready for input");
+        assert_eq!(said(json!({ "agent_status": "sleeping", "interactive_ready": true })), "herdr reports the lead in a state kebbie does not know (sleeping)");
+        assert_eq!(said(json!({})), "herdr reports no state for the lead");
     }
 
     #[test]
