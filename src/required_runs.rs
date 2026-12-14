@@ -233,6 +233,13 @@ fn suggested(settings: &Settings, tests: &[Run]) -> String {
     tests.last().map(|run| run.runner.clone()).or_else(|| settings.test_commands.value.first().cloned()).unwrap_or_default()
 }
 
+// Whether the change since the task's latest green test run, or with none since its branch left the default branch, touches only files the repo's CI starts no test run for, so no test could see what the findings changed.
+fn unseen_by_tests(worktree: &Path, tests: &[Run], upstream: Option<&str>) -> bool {
+    let green = tests.iter().rev().find(|run| run.result == Outcome::Passed).map(|run| run.code.clone());
+    let Some(from) = green.or_else(|| upstream.and_then(|upstream| git(worktree, &["merge-base", "HEAD", upstream]).ok())) else { return false };
+    crate::ci_skips::unseen_since(worktree, &from, "HEAD")
+}
+
 fn owed_in(state: &Path, worktree: &Path, address: &str, findings: bool, excused: Option<String>) -> crate::sh::Result<Owing> {
     let settings = crate::config::resolve(Some(worktree)).map(|loaded| loaded.settings).map_err(unreadable("the repo's config"))?;
     crate::evidence::settle(state, address, &crate::evidence::listed_for(&settings), crate::messages::now());
@@ -251,7 +258,7 @@ fn owed_in(state: &Path, worktree: &Path, address: &str, findings: bool, excused
     };
     let (tests, lints) = (crate::evidence::runs_in(state, address), crate::evidence::lint_runs_in(state, address));
     let mut required = required(&settings);
-    if findings && !required.iter().any(|required| required.kind == Kind::Full) && can_test(&settings, &tests, worktree) {
+    if findings && !required.iter().any(|required| required.kind == Kind::Full) && can_test(&settings, &tests, worktree) && !unseen_by_tests(worktree, &tests, upstream.as_deref()) {
         required.push(Required { kind: Kind::Tests(After::Findings), command: suggested(&settings, &tests) });
     }
     if required.is_empty() {
@@ -478,6 +485,41 @@ mod tests {
         assert!(owed(&slot.path, &address, None).unwrap().gap.is_some_and(|gap| gap.owed.iter().any(|owed| owed.required.kind == Kind::Tests(After::Findings))), "a runner's file in the tree can run tests, so the findings owe one");
         let _ = std::fs::remove_file(verdict);
         crate::tasks::test_support::cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn after_findings_a_change_only_to_files_ci_runs_no_test_for_owes_no_run() {
+        use crate::tasks::test_support::{cleanup, commit, task_with_a_commit, upstream_commit};
+        let (dir, origin, slot, upstream) = task_with_a_commit("docs");
+        let state = crate::lead::state_dir().unwrap();
+        let address = crate::peers::address("docs", &crate::repo::name_of(&dir));
+        std::fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        upstream_commit(&dir, "Cargo.toml", "[package]\n", "a crate");
+        upstream_commit(&dir, ".github/workflows/ci.yml", "on:\n  push:\n    paths-ignore: ['docs/**', '**.md', 'd']\n  pull_request:\n    paths-ignore: ['docs/**', '**.md', 'd']\njobs: {}\n", "CI skips docs");
+        git(&slot.path, &["rebase", "--quiet", &upstream]).unwrap();
+        std::fs::create_dir_all(slot.path.join("docs")).unwrap();
+        let head = commit(&slot.path, "docs/guide.md", "reword the guide");
+        let verdict = crate::review::verdict_file(&state, &address);
+        std::fs::create_dir_all(verdict.parent().unwrap()).unwrap();
+        std::fs::write(&verdict, format!("verdict: changes\nreviewed: {head}\n\n- docs/guide.md:1 the table header names the wrong column\n")).unwrap();
+        let owes = || owed(&slot.path, &address, None).unwrap().gap.is_some_and(|gap| gap.owed.iter().any(|owed| owed.required.kind == Kind::Tests(After::Findings)));
+        let fixed = commit(&slot.path, "README.md", "fix the header");
+        assert!(!owes(), "every file the branch changes is one CI starts no test run for, so the findings owe no run that could see them");
+        assert_eq!(crate::evidence::brief_for(&state, &address, &slot.path, &fixed, &[], Some(&upstream)), crate::evidence::CI_SKIPS, "nor does the reviewer ask for one");
+        std::fs::create_dir_all(slot.path.join("src")).unwrap();
+        let code = commit(&slot.path, "src/lib.rs", "pub fn f() {}");
+        assert!(owes(), "a file CI tests is in the change");
+        assert_ne!(crate::evidence::brief_for(&state, &address, &slot.path, &code, &[], Some(&upstream)), crate::evidence::CI_SKIPS);
+        crate::evidence::save(&state, &address, &Run { command: "cargo test".to_string(), runner: "cargo test".to_string(), result: Outcome::Passed, sha: code.clone(), code, ..Run::default() }).unwrap();
+        assert!(!owes(), "green on HEAD");
+        commit(&slot.path, "docs/more.md", "a docs-only fix after the green run");
+        assert!(!owes(), "the change since the latest green run is one CI starts no test run for");
+        std::fs::write(slot.path.join(".github/workflows/ci.yml"), "on:\n  push:\n    paths-ignore: ['**']\njobs: {}\n").unwrap();
+        git(&slot.path, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "-am", "skip everything"]).unwrap();
+        assert!(owes(), "a branch that changes the workflows cannot skip its own run");
+        let _ = std::fs::remove_file(verdict);
+        let _ = std::fs::remove_file(crate::evidence::file(&state, &address));
+        cleanup(dir, origin, &slot);
     }
 
     #[test]

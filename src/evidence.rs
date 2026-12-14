@@ -1313,6 +1313,8 @@ pub struct Reviewed {
 
 pub const NO_TESTS: &str = "This repo can run no test: it names no test command, holds no test runner's file such as Cargo.toml or package.json, and kebbie recorded no test run in this task. So no run is owed here: ask for none, and in the Tests step judge only whether the change needs a test the repo lacks.";
 
+pub const CI_SKIPS: &str = "Every file this branch changes is one the repo's CI starts no test run for, by the paths and paths-ignore filters of its workflows, so no test can see the change and no run is owed here: ask for none, and in the Tests step judge only whether the change needs a test the repo lacks.";
+
 // A run counts for the review when it ran on the reviewed commit's tree, so a reworded commit keeps it; uncommitted work since does not make it stale, as the reviewer reads commits. With the default branch, a run also counts for each commit before the last that holds its code rebased cleanly.
 pub fn brief_for(state: &Path, address: &str, worktree: &Path, sha: &str, commits: &[Reviewed], upstream: Option<&str>) -> String {
     let seen = seen_in(state, address);
@@ -1322,6 +1324,9 @@ pub fn brief_for(state: &Path, address: &str, worktree: &Path, sha: &str, commit
     let runs = runs_in(state, address);
     if unrecorded.is_empty() && crate::commit_tests::results(state, address).is_empty() && crate::config::resolve(Some(worktree)).is_ok_and(|loaded| !crate::required_runs::can_test(&loaded.settings, &runs, worktree)) {
         return NO_TESTS.to_string();
+    }
+    if unrecorded.is_empty() && upstream.and_then(|upstream| crate::repo::git(worktree, &["merge-base", sha, upstream]).ok()).is_some_and(|base| crate::ci_skips::unseen_since(worktree, &base, sha)) {
+        return CI_SKIPS.to_string();
     }
     let reviewed = tree_of(worktree, sha);
     let current = |code: &str| code == sha || (reviewed.is_some() && tree_of(worktree, code) == reviewed);

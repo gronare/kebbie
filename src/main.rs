@@ -20,6 +20,7 @@ mod card_images;
 mod changes;
 mod board;
 mod ci;
+mod ci_skips;
 mod clock;
 mod comments;
 mod commit_tests;
