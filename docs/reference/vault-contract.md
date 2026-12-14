@@ -40,7 +40,7 @@ kebbie asks this first, at each `kebbie doctor` run and whenever its kept answer
 | `read` | `read <note> --body` | A plan in a vault note shows only from the local index. |
 | `templates` | `template --json --kind task` | Local and vault items are drafted in kebbie's own sections. |
 | `styles` | `style write --kind backlog --file - --version <n>`, the style on stdin | The vault holds no backlog style, and kebbie's bundled default applies. |
-| `write` | `read --json -- <note>`, answering `{"text", "etag"}`, then `write --etag <etag> -- <note>` with the note on stdin, answering `{"path", "etag"}` | An edit from the phone to a vault backlog item is refused, and no task's card is written to `Kebbie/`. |
+| `write` | `read --json -- <note>`, answering `{"text", "etag"}`, then `write --etag <etag> -- <note>` with the note on stdin, answering `{"path", "etag"}` | An edit from the phone to a vault backlog item is refused, no task's card is written to `Kebbie/`, and a new task note gets neither its start prompt as its goal nor the session's title. |
 
 With `templates`, kebbie asks for the task template at most every six hours and keeps it in `item-template.json` in its state directory. An answer with no sections means the vault has no task template, and is kept as long; an ask that fails is tried again after ten minutes. kebbie drafts a short vault item in its sections, and the phone shows an item's sections in its order. An item is read in whatever shape it was written: its questions are the bullets under its questions heading, `Open questions` or `Öppna frågor`, and it is to write only while it is a draft.
 

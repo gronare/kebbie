@@ -51,7 +51,7 @@ The vault also makes Claude state the problem before it starts changing code. A 
 
 | Step | With the vault |
 | --- | --- |
-| Start | Every task opens a note under `Projects/`, or claims the vault backlog note it was started from. A task across several repos shares one note. The task's role names the note. |
+| Start | Every task opens a note under `Projects/`, or claims the vault backlog note it was started from. A task across several repos shares one note. A new note gets the start prompt as its goal and, later, the session's title. The task's role names the note. |
 | Push | After each push, kebbie writes the repo's log line itself: the commit subjects with their shas. |
 | Done | Closes the note. |
 | Reset and drop | Put the note back in the backlog. |
@@ -60,6 +60,8 @@ The vault also makes Claude state the problem before it starts changing code. A 
 | The board | The Backlog page lists ONGOING, the project notes in progress, where [`board.backlog.ongoing`](../reference/configuration.md#keys) puts them. The Areas page lists the vault's system notes with their repos. |
 
 ## The note is the task's memory
+
+kebbie writes what it already knows into a new note: the task's start prompt under the template's goal heading (Goal, or Mål in a Swedish vault) when the goal is still empty, and the title Claude gives the session in place of the task's name once it has one. A note started from a backlog item keeps the goal it was written with, and a title someone changed is kept. So the note says what the task is for from the start, whether or not the task ever writes in it.
 
 The note is the task's own memory: research, paths and decisions with their reasons, in whatever shape serves it. A short purpose line at its top, what you can do once the task is done, helps whoever reads it next. Nothing waits for the note: edits go through from the start, and done closes it whatever it holds.
 

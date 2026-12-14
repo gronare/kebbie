@@ -591,6 +591,7 @@ fn launch_new(repo: &Path, task: &str, slot: &Slot, address: &str, place: Launch
         (Some(cli), None) => match crate::task_note::open(cli, task, &slot.path, backlog) {
             Ok(note) => {
                 claim_opened(cli, &note, backlog, task, repo);
+                seed_goal(cli, &note, prompt);
                 (Some(note.clone()), note)
             }
             Err(error) => (None, format!("not opened ({error}); the task runs without one")),
@@ -643,6 +644,18 @@ fn claim_opened(cli: &crate::vault_cli::Cli, note: &str, backlog: Option<&str>, 
         && let Ok(state) = state_dir()
     {
         crate::vault_cli::warn_log(&state, &format!("{note}: not claimed ({error})"));
+    }
+}
+
+// A vault that does not take the goal leaves the note as opened and the start goes on.
+fn seed_goal(cli: &crate::vault_cli::Cli, note: &str, prompt: Option<&str>) {
+    if !cli.can(crate::vault_cli::WRITE) {
+        return;
+    }
+    if let Err(error) = crate::task_note::seed(cli, note, prompt, &crate::item_template::for_vault())
+        && let Ok(state) = state_dir()
+    {
+        crate::vault_cli::warn_log(&state, &format!("{note}: its goal was not written from the start prompt ({error})"));
     }
 }
 

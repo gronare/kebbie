@@ -293,10 +293,14 @@ fn archive_ended(store: &dyn Store, state: &Path, linked: impl Fn(&str) -> Optio
 pub fn sync_with(state: &Path, items: &[Item]) -> Vec<String> {
     let linked = |address: &str| crate::task_note::linked(state, address);
     let leftover = !ended(state).is_empty() || kept_addresses(state).iter().any(|address| linked(address).is_none());
-    if !leftover && !due(items, state) {
+    let titled: Vec<(String, String, String)> = items.iter().filter(|item| item.is_task() && item.routine.is_none())
+        .filter_map(|item| item.title.clone().map(|title| (crate::peers::address(&item.name, &item.place), item.name.clone(), title))).collect();
+    let unnamed = crate::task_note::unnamed(state, &titled);
+    if !leftover && unnamed.is_empty() && !due(items, state) {
         return Vec::new();
     }
     let Some(cli) = crate::vault_cli::detect().filter(writes) else { return Vec::new() };
+    crate::task_note::name_all(&cli, state, &unnamed);
     let mut lines = archive_ended(&cli, state, linked);
     lines.extend(sync_items(&cli, state, items, linked, |address| crate::report::card_in(state, address).map(|card| card.text)));
     for line in &lines {

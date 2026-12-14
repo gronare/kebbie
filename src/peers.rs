@@ -360,7 +360,7 @@ pub fn vault_section(note: Option<&str>, kebbie: &str) -> String {
     let Some(note) = note else { return String::new() };
     format!(
         "\n\n## Your note in the vault\n\n\
-         This task's note is `{note}` in the vault: kebbie opened it when the task started and keeps it tied to this task. It is your own memory for the task, read and written with the vault MCP tools, in whatever shape serves you.\n\n\
+         This task's note is `{note}` in the vault: kebbie opened it when the task started, wrote your start prompt under its goal heading and gives it your session's title once it has one, and keeps it tied to this task. It is your own memory for the task, read and written with the vault MCP tools, in whatever shape serves you.\n\n\
          1. A short purpose line at its top, what the user can do once the task is done, in your own clear words, helps whoever reads it next. Nothing waits for it.\n\
          2. Keep in it what you would want back after a restart: research, paths, decisions with their reasons. kebbie writes its own decisions on the task (its recipe, the assessor's word on its review, an obstacle's decision) into the note's Decisions section itself: leave those lines as they stand.\n\
          3. kebbie writes the repo's log line after each push from your commit subjects, so write subjects that read well on their own.\n\n\

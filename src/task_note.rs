@@ -2,10 +2,104 @@ use std::path::Path;
 
 use crate::sh::Result;
 use crate::vault::Claim;
-use crate::vault_cli::{self, Cli, Released};
+use crate::vault_card::Store;
+use crate::vault_cli::{self, Cli, Released, Wrote};
 
 pub fn open(cli: &Cli, task: &str, worktree: &Path, item: Option<&str>) -> Result<String> {
     cli.open(task, worktree, Some(task), item.filter(|item| vault_cli::is_note(item))).map(|opened| opened.path)
+}
+
+const STALE_TRIES: usize = 3;
+
+// The note's text with a change applied, written over the etag it was read at and read again when someone wrote between; Ok(false) when the change leaves it as it is.
+fn rewrite(store: &dyn Store, note: &str, change: impl Fn(&str) -> Option<String>) -> Result<bool> {
+    for _ in 0..STALE_TRIES {
+        let (text, etag) = store.read(note)?;
+        let Some(changed) = change(&text).filter(|changed| *changed != text) else { return Ok(false) };
+        if store.write(note, &etag, &changed)? == Wrote::Saved {
+            return Ok(true);
+        }
+    }
+    Err(format!("{note} changed under each of {STALE_TRIES} writes"))
+}
+
+fn split_front(text: &str) -> Option<(&str, &str)> {
+    let rest = text.strip_prefix("---\n")?;
+    let end = rest.find("\n---")?;
+    Some((&rest[..end], &rest[end..]))
+}
+
+fn front_value(text: &str, name: &str) -> Option<String> {
+    let (front, _) = split_front(text)?;
+    front.lines().find_map(|line| line.strip_prefix(&format!("{name}:"))).map(|value| value.trim().trim_matches(['"', '\'']).to_string())
+}
+
+fn with_front(text: &str, name: &str, value: &str) -> Option<String> {
+    let (front, rest) = split_front(text)?;
+    let prefix = format!("{name}:");
+    let quoted = serde_json::to_string(value).ok()?;
+    let mut found = false;
+    let lines: Vec<String> = front.lines().map(|line| if !found && line.starts_with(&prefix) {
+        found = true;
+        format!("{name}: {quoted}")
+    } else {
+        line.to_string()
+    }).collect();
+    found.then(|| format!("---\n{}{rest}", lines.join("\n")))
+}
+
+// The start prompt quoted under the template's goal heading, so a heading inside the prompt never splits the note; a goal already written is kept.
+pub fn with_goal(text: &str, prompt: &str, template: &crate::item_template::Template) -> Option<String> {
+    let quoted = prompt.trim().lines().map(|line| if line.trim().is_empty() { ">".to_string() } else { format!("> {line}") }).collect::<Vec<_>>().join("\n");
+    if quoted.is_empty() {
+        return None;
+    }
+    let key = template.goal_key()?;
+    let body_at = split_front(text).map_or(0, |(front, _)| 4 + front.len() + 4);
+    let (head, body) = text.split_at(body_at.min(text.len()));
+    if !template.text(body, key).is_empty() {
+        return None;
+    }
+    match template.replace(body, key, &quoted) {
+        Some(body) => Some(format!("{head}{body}")),
+        None => Some(format!("{}\n\n## {}\n\n{quoted}\n", text.trim_end(), template.heading(key)?)),
+    }
+}
+
+// A new note gets the task's start prompt as its goal, so it says what the task is for whether or not the task ever writes in it.
+pub fn seed(store: &dyn Store, note: &str, prompt: Option<&str>, template: &crate::item_template::Template) -> Result<bool> {
+    let Some(prompt) = prompt.filter(|prompt| !prompt.trim().is_empty()) else { return Ok(false) };
+    rewrite(store, note, |text| with_goal(text, prompt, template))
+}
+
+// The title the session gave itself replaces the placeholder, the task's name, that the note was opened with; a title someone wrote is kept.
+pub fn name(store: &dyn Store, note: &str, task: &str, title: &str) -> Result<bool> {
+    rewrite(store, note, |text| front_value(text, "title").filter(|stored| stored == task).and_then(|_| with_front(text, "title", title)))
+}
+
+fn named_file(state: &Path, address: &str) -> std::path::PathBuf {
+    state.join("note-titles").join(address)
+}
+
+// The (address, note, task, title) of each task whose session title has not yet been offered to its note.
+pub fn unnamed(state: &Path, tasks: &[(String, String, String)]) -> Vec<(String, String, String, String)> {
+    tasks.iter().filter_map(|(address, task, title)| {
+        let note = linked(state, address)?;
+        let offered = std::fs::read_to_string(named_file(state, address)).ok();
+        (offered.as_deref() != Some(title.as_str())).then(|| (address.clone(), note, task.clone(), title.clone()))
+    }).collect()
+}
+
+// Each title is offered once: a note whose title was already changed keeps it, and the offer is not repeated.
+pub fn name_all(store: &dyn Store, state: &Path, unnamed: &[(String, String, String, String)]) {
+    for (address, note, task, title) in unnamed {
+        match name(store, note, task, title) {
+            Ok(_) => {
+                let _ = crate::state::write(&named_file(state, address), title);
+            }
+            Err(error) => vault_cli::warn_log(state, &format!("{address}: {note} did not take its title ({error})")),
+        }
+    }
 }
 
 // A started/ entry holds one item per line: the task's vault note, and the backlog item it came from when that is not the note.
@@ -294,5 +388,90 @@ mod tests {
         assert_eq!(log_line("billing", &parsed), "billing: Add refunds; Show refunds; twice");
         assert_eq!(log_line("billing", &[]), "billing: ");
         assert_eq!(items("  \n Projects/x.md \n\n local:y \n"), ["Projects/x.md", "local:y"]);
+    }
+
+    struct Memory {
+        text: std::cell::RefCell<String>,
+        stale: std::cell::Cell<usize>,
+    }
+
+    impl Memory {
+        fn new(text: &str) -> Self {
+            Self { text: std::cell::RefCell::new(text.to_string()), stale: std::cell::Cell::new(0) }
+        }
+    }
+
+    impl Store for Memory {
+        fn read(&self, _key: &str) -> Result<(String, String)> {
+            Ok((self.text.borrow().clone(), "etag".to_string()))
+        }
+
+        fn write(&self, _key: &str, _etag: &str, text: &str) -> Result<Wrote> {
+            if self.stale.get() > 0 {
+                self.stale.set(self.stale.get() - 1);
+                self.text.borrow_mut().push_str("\nthe task's own line\n");
+                return Ok(Wrote::Stale);
+            }
+            *self.text.borrow_mut() = text.to_string();
+            Ok(Wrote::Saved)
+        }
+
+        fn close(&self, key: &str) -> Result<String> {
+            Ok(key.to_string())
+        }
+    }
+
+    const OPENED: &str = "---\ntitle: fault-cfff82\nstatus: active\nkind: task\n---\n\n## Bakgrund\n\n## Mål\n\n## Det vi vet\n\n## Källa\n";
+
+    fn swedish() -> crate::item_template::Template {
+        crate::item_template::Template::parse(r#"{"sections":[{"key":"background","heading":"Bakgrund","required":true},{"key":"goal","heading":"Mål","required":true},{"key":"known","heading":"Det vi vet","required":false},{"key":"source","heading":"Källa","required":true}]}"#).unwrap()
+    }
+
+    #[test]
+    fn a_new_note_says_what_the_task_is_for_from_its_start_prompt() {
+        let vault = Memory::new(OPENED);
+        vault.stale.set(1);
+        let prompt = "Show disk warnings on the board\n\n## Not a heading of the note\nkeep it short";
+        assert!(seed(&vault, "Projects/kebbie-fault-cfff82.md", Some(prompt), &swedish()).unwrap());
+        let text = vault.text.borrow().clone();
+        assert!(text.contains("## Mål\n\n> Show disk warnings on the board\n>\n> ## Not a heading of the note\n> keep it short\n\n## Det vi vet"), "{text}");
+        assert!(text.starts_with("---\ntitle: fault-cfff82\n"), "the frontmatter stays as opened: {text}");
+        assert!(text.contains("the task's own line"), "a write that lost to the task's own is read again, not over it: {text}");
+        assert!(!seed(&vault, "Projects/kebbie-fault-cfff82.md", Some("Another goal"), &swedish()).unwrap(), "a goal already written is kept");
+        assert!(!vault.text.borrow().contains("Another goal"));
+        assert!(!seed(&Memory::new(OPENED), "n.md", None, &swedish()).unwrap(), "a start without a prompt has no goal to write");
+    }
+
+    #[test]
+    fn a_note_without_the_goal_heading_gets_one() {
+        let vault = Memory::new("---\ntitle: billing\n---\n\n## Decisions\n");
+        assert!(seed(&vault, "n.md", Some("Bill monthly"), &crate::item_template::Template::builtin()).unwrap());
+        assert!(vault.text.borrow().ends_with("## Decisions\n\n## Goal\n\n> Bill monthly\n"), "{}", vault.text.borrow());
+    }
+
+    #[test]
+    fn the_sessions_title_replaces_the_placeholder_title_once() {
+        let state = std::env::temp_dir().join(format!("kebbie-note-titles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&state);
+        link(&state, "fault-cfff82@kebbie", "Projects/kebbie-fault-cfff82.md");
+        let tasks = [("fault-cfff82@kebbie".to_string(), "fault-cfff82".to_string(), "Fill new task notes".to_string()), ("other@kebbie".to_string(), "other".to_string(), "No note".to_string())];
+        let vault = Memory::new(OPENED);
+        let unnamed = unnamed(&state, &tasks);
+        assert_eq!(unnamed.len(), 1, "a task without a note has no title to write");
+        name_all(&vault, &state, &unnamed);
+        assert!(vault.text.borrow().starts_with("---\ntitle: \"Fill new task notes\"\nstatus: active\n"), "{}", vault.text.borrow());
+        assert!(super::unnamed(&state, &tasks).is_empty(), "a title is offered once");
+        let renamed = Memory::new("---\ntitle: Disk warnings on the board\n---\n");
+        assert!(!name(&renamed, "n.md", "fault-cfff82", "Fill new task notes").unwrap(), "a title someone wrote is kept");
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn a_task_start_writes_the_goal_into_the_note_it_opens() {
+        let launch = include_str!("tasks/launch.rs");
+        let start = &launch[launch.find("fn launch_new(").unwrap()..];
+        assert!(start[..start.find("\n}\n").unwrap()].contains("seed_goal(cli, &note, prompt)"), "launch_new seeds the note it opened");
+        let cards = include_str!("vault_card.rs");
+        assert!(cards.contains("crate::task_note::name_all(&cli, state, &unnamed)"), "the vault routine names notes");
     }
 }
