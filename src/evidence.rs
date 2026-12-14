@@ -824,7 +824,9 @@ pub fn snapshot(worktree: &Path) -> Result<(String, bool, String)> {
     }
     let real = PathBuf::from(git(worktree, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?);
     let index = real.with_file_name(format!("kebbie-evidence-{}.index", std::process::id()));
-    let made = fs::copy(&real, &index).map_err(|error| format!("{}: {error}", index.display()))
+    // The copy keeps the index's mtime, or git stops rechecking entries as racy and misses a same-size change.
+    let made = fs::copy(&real, &index).and_then(|_| fs::File::options().write(true).open(&index)?.set_modified(fs::metadata(&real)?.modified()?))
+        .map_err(|error| format!("{}: {error}", index.display()))
         .and_then(|_| git_with(worktree, &index, &["add", "-A"]))
         .and_then(|_| git_with(worktree, &index, &["write-tree"]))
         .and_then(|tree| git_with(worktree, &index, &["commit-tree", &tree, "-p", &head, "-m", "kebbie: the tree a test run ran on"]));
@@ -2186,6 +2188,22 @@ test result: ok. 3 passed; 0 failed; 0 ignored
         assert!(hook[..hook.find("\n}\n").unwrap()].contains("said.extend(ran_context(&run))"), "the hook tells the task about every run it records");
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn the_saved_tree_holds_a_same_size_change_git_can_tell_only_by_reading_the_file() {
+        let dir = repo();
+        git(&dir, &["config", "core.checkStat", "minimal"]).unwrap();
+        let index = PathBuf::from(git(&dir, &["rev-parse", "--path-format=absolute", "--git-path", "index"]).unwrap());
+        let when = fs::metadata(dir.join("a")).unwrap().modified().unwrap();
+        fs::write(dir.join("a"), "two\n").unwrap();
+        fs::File::options().write(true).open(dir.join("a")).unwrap().set_modified(when).unwrap();
+        fs::File::options().write(true).open(&index).unwrap().set_modified(when).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let (_, dirty, code) = snapshot(&dir).unwrap();
+        assert!(dirty, "git reads the racy entry and sees the change");
+        assert_eq!(git(&dir, &["show", &format!("{code}:a")]).unwrap(), "two", "the saved tree is the code that ran, not the index's stale stat");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
