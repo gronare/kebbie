@@ -2,7 +2,7 @@
 
 ## Work that must wait for another task
 
-Queue it with `kebbie start <name> "<prompt>" --repo <repo> --after <task[@repo]> --why "<what it builds on>"`, so kebbie holds the order and never you; `--at "<time>"` starts it at a time. Queue on your own initiative when you see the dependency, and say so in one line. One whose dependency was dropped or reset waits: `kebbie after <task> --now` or `--drop` settles it. A task already running that needs another's work first waits with `kebbie -C <repo> wait <task> --on <task[@repo]> "<what it does once they land>"`; a task's own `report --state blocked --after` records the same wait. A parked task (`parked_until`) stays out of your replies until it is back; `kebbie park` and `unpark` move it.
+Queue it with `kebbie start <name> "<prompt>" --repo <repo> --after <task[@repo]> --why "<what it builds on>"`, so kebbie holds the order and never you; `--at "<time>"` starts it at a time. Queue on your own initiative when you see the dependency, and say so in one line. One whose dependency was dropped or reset waits: `kebbie after <task> --now` or `--drop` settles it. A task already running that needs another's work first waits with `kebbie -C <repo> wait <task> --on <task[@repo]> "<what it does once they land>"`; a task's own `report --state blocked --after` records the same wait. `[from kebbie] <task> reported blocked naming no task it waits for` asks you to find what it waits on: a task gets that `kebbie wait`, a question of yours or the user's gets its answer. A parked task (`parked_until`) stays out of your replies until it is back; `kebbie park` and `unpark` move it.
 
 ## Holding tasks to the rules
 

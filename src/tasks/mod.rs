@@ -72,7 +72,9 @@ pub(crate) use push::{DevicePush, after_ci, for_by as push_for, given as push_gi
 pub(crate) use stage::{WAIT_CEILING as STAGE_WAIT, stage, staged, tick as stage_tick, unstage};
 pub(crate) use started::{link, started_items, started_links};
 pub(crate) use promise::{EVERY as PROMISES_EVERY, command as promise, first_prompt_line as promises_first_line, FIRST_LINE_KEEPS as PROMISES_KEEP, list as promises, overdue_line as promises_overdue_line, overdue_now as promises_overdue, tick as promises_tick};
-pub(crate) use waiting::{WaitsOn, command as wait, mark as mark_waits, own as own_wait, tick as waiting_tick};
+#[cfg(test)]
+pub(crate) use waiting::save_for_test as waiting_save_for_test;
+pub(crate) use waiting::{WaitsOn, command as wait, mark as mark_waits, own as own_wait, recorded as wait_recorded, tick as waiting_tick};
 
 use std::path::Path;
 

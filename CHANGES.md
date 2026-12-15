@@ -48,7 +48,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 - The lead and a project's lead no longer run a test suite or a build in their own session, where it held every task's message and your word for minutes: kebbie refuses it and points them to the runs it recorded for the task, kebbie evidence, or to the task or an agent of theirs to run it.
 - A push that lands tells only the blocked tasks that wait for it to go on: a task names what it waits for with kebbie report --state blocked --after <task[@repo]>, in any repo, and a landing it did not name no longer costs it a turn.
-- A blocked report that names a task with --after records the wait, as kebbie wait does: once that task is done and its check after the push held, kebbie rebases the waiting task, tells it to go on and tells the lead.
+- A blocked report that names a task with --after records the wait, as kebbie wait does: once that task is done and its check after the push held, kebbie rebases the waiting task, tells it to go on and tells the lead. A blocked report that names nothing tells the lead once.
 - A check after the push that did not hold is asked for again when another half of the same task, in another repo, lands.
 - L and the keeper restart a session that waits at its prompt on herdr 0.9.5 too, which no longer says whether an agent is ready, rather than taking it for one at work and never restarting it.
 - A lead whose settings lack hooks kebbie added since it started restarts onto them in the pane you are in, between turns with its input box empty, 30 minutes after kebbie first sees it so, rather than waiting for weeks until you leave its pane.

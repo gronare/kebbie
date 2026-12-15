@@ -95,6 +95,15 @@ pub(crate) fn all(state: &Path) -> Vec<Waiting> {
     found
 }
 
+pub(crate) fn recorded(state: &Path, address: &str) -> bool {
+    load(state, address).is_some()
+}
+
+#[cfg(test)]
+pub(crate) fn save_for_test(state: &Path, address: &str, on: &str) {
+    save(state, &Waiting { address: address.to_string(), repo: PathBuf::from("/repos/web"), on: vec![Dep { address: on.to_string(), repo: PathBuf::from("/repos/other") }], then: None, by: TASK.to_string(), at: 1, gone_since: None, unlisted_since: None, unlisted_told: false }).unwrap();
+}
+
 pub(super) fn waited_on(state: &Path, address: &str) -> bool {
     all(state).iter().any(|wait| wait.on.iter().any(|dep| dep.address == address))
 }
