@@ -53,6 +53,7 @@ mod issue_recheck;
 mod issues;
 mod item_template;
 mod jobs;
+mod journey;
 mod kebbie_questions;
 mod keeper;
 mod keys;

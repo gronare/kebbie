@@ -94,7 +94,9 @@ fn claimed_file(state: &Path, address: &str) -> PathBuf {
 }
 
 pub(crate) fn save(state: &Path, wait: &Wait) -> Result<()> {
-    crate::state::write(&file(state, &wait.address()), serde_json::to_string_pretty(&wait.to_json()).unwrap_or_default())
+    crate::state::write(&file(state, &wait.address()), serde_json::to_string_pretty(&wait.to_json()).unwrap_or_default())?;
+    crate::journey::note(state, &wait.address(), wait.at, "queued", None);
+    Ok(())
 }
 
 pub(crate) fn load(state: &Path, address: &str) -> Option<Wait> {

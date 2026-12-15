@@ -276,8 +276,10 @@ pub fn log_end(task: &str, repo: &str, how: &str, landed: Option<&str>, kind: Op
 }
 
 pub fn log_end_in(dir: &Path, task: &str, repo: &str, how: &str, landed: Option<&str>, kind: Option<&str>) -> Result<()> {
-    let id = new_id("end");
-    append_in(dir, &json!({ "id": id, "at": now(), "from": "kebbie", "to": peers::address(task, repo), "text": format!("{task} ended ({how})"), "state": "ended", "landed": landed, "kind": kind }), ROTATE_BYTES)
+    let (id, at, address) = (new_id("end"), now(), peers::address(task, repo));
+    append_in(dir, &json!({ "id": id, "at": at, "from": "kebbie", "to": address, "text": format!("{task} ended ({how})"), "state": "ended", "landed": landed, "kind": kind }), ROTATE_BYTES)?;
+    crate::journey::note(dir, &address, at, "ended", Some(how));
+    Ok(())
 }
 
 pub fn ended_how(message: &Message) -> Option<&str> {

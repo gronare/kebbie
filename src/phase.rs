@@ -103,6 +103,13 @@ impl Record {
     }
 }
 
+fn why_of(phase: &Phase) -> Option<&'static str> {
+    match phase {
+        Phase::NeedsYou(why) => Some(why.key()),
+        _ => None,
+    }
+}
+
 fn phase_json(phase: &Phase) -> Value {
     let (why, head, sha) = match phase {
         Phase::NeedsYou(why) => (Some(why.key()), None, None),
@@ -338,7 +345,9 @@ fn update_record(state: &Path, address: &str, by: &str, change: impl FnOnce(Opti
             (Phase::Pushing { .. }, current) => current.as_ref().map(|record| record.phase.clone()),
             _ => None,
         };
-        save(state, address, &Record { phase: moved.clone(), since: messages::now(), by: by.to_string(), from });
+        let since = messages::now();
+        save(state, address, &Record { phase: moved.clone(), since, by: by.to_string(), from });
+        crate::journey::note(state, address, since, moved.key(), why_of(&moved));
     }
     Some(moved)
 }
@@ -364,6 +373,7 @@ pub fn put_back(state: &Path, address: &str, written: &Phase, before: Option<Rec
 
 // The phase of a task whose worktree is gone goes with it, so a later task by that name starts from its own; one written since `began` is a start the caller did not see yet.
 pub fn sweep(state: &Path, live: &[String], began: u64) {
+    crate::journey::prune(state, std::time::SystemTime::now());
     let Ok(entries) = fs::read_dir(dir(state)) else { return };
     let Some(_lock) = Lock::take(state) else { return };
     for entry in entries.flatten() {
