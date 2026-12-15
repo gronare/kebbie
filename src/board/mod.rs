@@ -669,6 +669,15 @@ impl App {
         matches!(self.mode, Mode::Normal | Mode::Help(_) | Mode::Message(_)) && self.jobs.is_empty() && self.outcomes.is_empty() && self.update.is_none() && self.agent_offer.is_none() && self.areas.is_idle() && self.routines.is_idle() && self.settings.is_normal()
     }
 
+    fn open_journeys(&mut self) {
+        let served = crate::lead::state_dir().and_then(|state| crate::journey_page::serve_in_background(&state));
+        let shown = served.map(|link| {
+            let copied = crate::hub::console::copy_here(&link).is_ok();
+            Notice::new(Tone::Done, "Task journeys are served while this board runs").you(if copied { "Open the link in your browser; it is copied." } else { "Open the link in your browser." }).detail("link", &link).ok()
+        });
+        self.show_as(shown.and_then(|result| result), true);
+    }
+
     fn show(&mut self, result: Result<String>) {
         self.show_as(result, false);
     }
@@ -961,6 +970,7 @@ impl App {
         match act {
             Act::Messages => self.press_m(),
             Act::Hub => self.open_hub(),
+            Act::Journeys => self.open_journeys(),
             Act::Next => self.open_next(),
             Act::Move => {
                 let (down, before) = (!matches!(key.code, KeyCode::Up | KeyCode::Char('k')), self.work_selected);

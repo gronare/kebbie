@@ -54,6 +54,7 @@ mod issues;
 mod item_template;
 mod jobs;
 mod journey;
+mod journey_page;
 mod kebbie_questions;
 mod keeper;
 mod keys;
@@ -475,6 +476,10 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
                                   task, reviewer and ops (ssh, scp and rsync outside the sandbox), then each file in
                                   ~/.config/kebbie/profiles, with what each is for; the board's Settings page (,) sets
                                   a profile's model, effort and role, and adds and deletes profiles
+  kebbie journeys [--host <ip>] [--port <port>]
+                                  serve the task journeys page until stopped: every task's phases over time, from
+                                  kebbie's journal, at this machine's address (the end of your ssh connection) on port
+                                  7460 or the next free one, behind a secret link it prints; the board's T serves it too
   kebbie config [--repo <path>]   the config layers found (the repo config ~/.config/kebbie/repos/<repo>.toml,
                                   config.toml, defaults; a symlink with its target) and every key with its value in
                                   effect, the layer it comes from and what it does (--get <key> prints one
@@ -631,7 +636,7 @@ impl Arguments {
                 arguments.positionals.extend(input.by_ref());
                 break;
             }
-            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--mock", "--open-question", "--image", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--test-url", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note", "--project"].contains(&argument.as_str()) {
+            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--mock", "--open-question", "--image", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--test-url", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note", "--project", "--host", "--port"].contains(&argument.as_str()) {
                 arguments.values.push((argument, input.next().unwrap_or_default()));
             } else if argument.starts_with('-') {
                 arguments.flags.push(argument);
@@ -991,6 +996,7 @@ fn run(arguments: &Arguments) -> Result<String> {
         Some("job") if name == Some("suggest") => jobs::suggest(&cwd, arguments.flag("--all")),
         Some("job") => Err("kebbie job run <name> runs the repo's job of that name on another machine of your hub account; kebbie job run lists the repo's jobs; kebbie job suggest [--all] lists the commands kebbie run --on ran more than once".to_string()),
         Some("profiles") => profiles::print(arguments.flag("--json")),
+        Some("journeys") => arguments.only("journeys", &["--host", "--port"]).and_then(|()| journey_page::cli(arguments.value("--host"), arguments.value("--port"))),
         Some("hub") => hub::cli(name, arguments.rest(2), arguments.value("--name")),
         Some("config") if name == Some("edit") => settings_page::edit(&cwd, arguments.value("--repo")),
         Some("config") => match arguments.value("--get") {

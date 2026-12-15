@@ -31,6 +31,7 @@ pub enum Act {
     HideChat,
     Messages,
     Hub,
+    Journeys,
     Help,
     Inbox,
     Next,
@@ -103,8 +104,8 @@ const ALL: &[Ctx] = &[Work, Backlog, Areas, Routines];
 const PAGES: &[Ctx] = &[Work, Backlog, Areas, Routines, Settings];
 
 impl Act {
-    pub const EVERY: [Act; 55] = [
-        Act::Options, Act::ItemOptions, Act::Move, Act::Switch, Act::Subtasks, Act::StepSubtask, Act::WorkPage, Act::BacklogPage, Act::AreasPage, Act::RoutinesPage, Act::SettingsPage, Act::Lead, Act::HideChat, Act::Messages, Act::Hub, Act::Help, Act::Inbox, Act::Next, Act::New, Act::Go, Act::Chat,
+    pub const EVERY: [Act; 56] = [
+        Act::Options, Act::ItemOptions, Act::Move, Act::Switch, Act::Subtasks, Act::StepSubtask, Act::WorkPage, Act::BacklogPage, Act::AreasPage, Act::RoutinesPage, Act::SettingsPage, Act::Lead, Act::HideChat, Act::Messages, Act::Hub, Act::Journeys, Act::Help, Act::Inbox, Act::Next, Act::New, Act::Go, Act::Chat,
         Act::Review, Act::Card, Act::Note, Act::Server, Act::Worker, Act::SendReview, Act::Permit, Act::Rebase, Act::Follow, Act::Tidy, Act::Push, Act::Stage, Act::Done, Act::DismissCi, Act::RerunCi, Act::Park, Act::Reset, Act::Drop, Act::StartAt, Act::Refresh, Act::Away,
         Act::Update, Act::RestartLead, Act::Filter, Act::AreaRefresh, Act::Log, Act::Edit, Act::Pause, Act::Delete, Act::Fullscreen, Act::OpenImage, Act::Back, Act::Close, Act::Quit,
     ];
@@ -126,6 +127,7 @@ impl Act {
             Act::HideChat => "hide_chat",
             Act::Messages => "messages",
             Act::Hub => "hub",
+            Act::Journeys => "journeys",
             Act::Help => "help",
             Act::Inbox => "inbox",
             Act::Next => "next",
@@ -189,6 +191,7 @@ impl Act {
             Act::HideChat => Default::Char('h'),
             Act::Messages => Default::Char('m'),
             Act::Hub => Default::Char('H'),
+            Act::Journeys => Default::Char('T'),
             Act::Help => Default::Char('?'),
             Act::Inbox => Default::Char('i'),
             Act::Next => Default::Char('N'),
@@ -258,6 +261,7 @@ pub const TABLE: &[Binding] = &[
     Binding { act: Act::Next, on: BOARD, help: "next: what needs you, in the order to do it: what is stopped on you, what to push in which order, what to read; ⏎ opens or does the selected one, P pushes the push group in that order after a window that shows it, stopping at the first that fails", hint: Hint::No },
     Binding { act: Act::Messages, on: BOARD, help: "messages at the bottom: one line, then open with ↑ ↓ moving through them and ⏎ reading one (esc back to the tasks), then hidden", hint: Hint::Full },
     Binding { act: Act::Hub, on: BOARD, help: "the kebbie hub, to see this board on your phone: not connected, choose the kebbie hub or your own and connect through the browser (a link, a code to check and a QR code); connected, this machine on its hub, when the board last went out and where to sign in to see it, n to rename it, l to leave", hint: Hint::No },
+    Binding { act: Act::Journeys, on: BOARD, help: "task journeys: serves a page of every task's phases over time (queue, setup, agent working, waiting on you, waiting for push, CI) at this machine's address and copies its link; open it in your browser", hint: Hint::No },
     Binding { act: Act::Filter, on: BOARD, help: "filter the selected column: type part of a name, ⏎ keeps it, esc clears it", hint: Hint::No },
     Binding { act: Act::New, on: &[Work], help: "new task", hint: Hint::No },
     Binding { act: Act::New, on: &[Backlog], help: "on the Backlog page: a new item, one line the lead writes out (a new task when no backlog takes new items)", hint: Hint::No },

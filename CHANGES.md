@@ -11,6 +11,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A lead's own open question no longer holds back what its tasks and kebbie send it; the board still shows the question open.
 - A project lead closes its own question you answered in its chat by writing your answer down with kebbie answered, and that answer counts as yours.
 - A rules check the reviewer could not give, after a usage limit or a failed run, waits for the task's lead when none runs, rather than being lost and leaving the task stuck before its push.
+- T on the board, or kebbie journeys, serves a page in your browser that shows where each task's time went: queue, setup, the agent working, waiting on you or on something else, the push and CI, one row per task, from a journal kebbie now keeps of every task's phases.
 - A message you send a working task with c on the board waits for its turn to end, and its row shows it queued, rather than landing mid-turn.
 - In the c window, tab steers instead: it stops the task's turn and sends at once; ↑ picks a queued message to change, drop or steer with.
 - Claude on claude.ai, Desktop and the phone asks the lead or a task beside its turn through the kebbie connector, with side, side_answers and side_bring.

@@ -14,6 +14,12 @@ pub struct Step {
     pub why: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Journal {
+    pub address: String,
+    pub steps: Vec<Step>,
+}
+
 fn dir(state: &Path) -> PathBuf {
     state.join("journeys")
 }
@@ -43,6 +49,17 @@ pub fn note(state: &Path, address: &str, at: u64, phase: &str, why: Option<&str>
     if let Ok(mut out) = crate::state::append_to(&path) {
         let _ = writeln!(out, "{}", json!({ "at": at, "phase": phase, "why": why }));
     }
+}
+
+pub fn all(state: &Path) -> Vec<Journal> {
+    let Ok(entries) = fs::read_dir(dir(state)) else { return Vec::new() };
+    let mut journals: Vec<Journal> = entries.flatten().filter_map(|entry| {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let address = name.strip_suffix(".jsonl").filter(|_| !name.starts_with('.'))?.to_string();
+        Some(Journal { steps: read(&entry.path()), address })
+    }).filter(|journal| !journal.steps.is_empty()).collect();
+    journals.sort_by(|a, b| a.address.cmp(&b.address));
+    journals
 }
 
 // A journal untouched for longer than KEPT goes; one still written to stays whole.

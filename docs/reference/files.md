@@ -43,6 +43,8 @@ The folder is `0700` and its files `0600`. Each file is replaced whole on write.
 | `evidence/<task>@<repo>.jsonl` | The task's last 20 recorded test runs and last 20 lint runs, one JSON object per line. See [`kebbie evidence`](commands.md#kebbie-evidence-name---json). |
 | `evidence/<task>@<repo>.hook.json` | When the hook that records test runs last ran in the task, and the last 3 commands that looked like test runs but are not in `task.test_commands`. |
 | `after/` | One file per queued task, `<task>@<repo>.json`. |
+| `journeys/` | One journal per task address, `<task>@<repo>.jsonl`: a line `{"at", "phase", "why"}` each time the task is queued, changes phase or ends. It outlives the task, and a journal untouched for 60 days is pruned. The journeys page (`kebbie journeys`, the board's `T`) reads it. |
+| `journeys-token` | The secret in the journeys page's link, so the link stays the same across restarts. |
 | `recover/` | One file per task an API error stopped, `<task>@<repo>.json`. |
 | `started/` | Per task half, the vault note it was started from or opened. |
 | `recipes/` | Per task, `<task>@<repo>.json`: its [recipe](commands.md#kebbie-recipe-task-recipe-why), its why and who chose it. |
