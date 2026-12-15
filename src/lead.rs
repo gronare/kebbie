@@ -163,7 +163,7 @@ fn settings(kebbie: &str) -> String {
 }
 
 pub(crate) fn settings_for(kebbie: &str, dev: bool) -> String {
-    let allow: Vec<String> = ["peers", "tell", "release", "answered", "messages", "status", "next", "areas", "approve", "review", "land", "push", "try", "stage", "unstage", "decide", "defer", "notify", "issues", "issue", "fault", "faults", "handover", "promise", "promises", "project"].into_iter().filter(|command| crate::dev::shows_command(command, dev)).map(|command| format!("Bash({kebbie} {command}:*)")).collect();
+    let allow: Vec<String> = ["peers", "tell", "release", "answered", "messages", "status", "next", "areas", "evidence", "approve", "review", "land", "push", "try", "stage", "unstage", "decide", "defer", "notify", "issues", "issue", "fault", "faults", "handover", "promise", "promises", "project"].into_iter().filter(|command| crate::dev::shows_command(command, dev)).map(|command| format!("Bash({kebbie} {command}:*)")).collect();
     let settings = json!({
         "hooks": {
             "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": format!("{} messages --unread", crate::sh::quote(kebbie)) }, { "type": "command", "command": format!("{}{}", crate::sh::quote(kebbie), crate::word::WORD_HOOK) }] }],
@@ -193,17 +193,20 @@ fn shell_changes(command: &str, cwd: &Path) -> Vec<(PathBuf, crate::shell_write:
     crate::shell_write::changes(&command, cwd)
 }
 
-// The lead's PreToolUse and SessionStart hook: its memory stays closed, and a hand repair waits for the cause; running leads already route Bash here, so it needs no restart.
+// The lead's PreToolUse and SessionStart hook: its memory stays closed, a test run or a build goes to a task or an agent, and a hand repair waits for the cause; running leads already route Bash here, so it needs no restart.
 pub fn tool_hook(input: &str) -> String {
     tool_answer_on(crate::agent::claude::home().as_deref(), &crate::permit::caller(), state_location().ok().as_deref(), input, crate::messages::now(), crate::dev::on())
 }
 
 pub fn tool_answer_on(home: Option<&Path>, caller: &crate::permit::Caller, state: Option<&Path>, input: &str, now: u64, watcher: bool) -> String {
     let answer = memory_answer_on(home, input, &|| state.map_or(Ok(false), |state| crate::word::covers_in(state, "a rule in the lead's memory", now)));
-    match state {
-        Some(state) if answer.is_empty() && *caller == crate::permit::Caller::Lead => crate::hooks::Answer::deny_if(crate::lead_hands::answer_in(state, &crate::hooks::Payload::parse(input), now, watcher)).render(),
-        _ => answer,
+    if !answer.is_empty() || *caller != crate::permit::Caller::Lead {
+        return answer;
     }
+    let payload = crate::hooks::Payload::parse(input);
+    let kebbie = crate::peers::kebbie_command().unwrap_or_else(|_| "kebbie".to_string());
+    let denied = crate::lead_runs::answer(&payload, &kebbie).or_else(|| state.and_then(|state| crate::lead_hands::answer_in(state, &payload, now, watcher)));
+    crate::hooks::Answer::deny_if(denied).render()
 }
 
 const MEMORY_REFUSED: &str = "The lead keeps no memory of its own, so kebbie refuses a new or changed rule there: a lesson about how kebbie or a lead works belongs in kebbie, so every lead after you has it. Save it as a kebbie issue with kebbie issue add by the skill kebbie:propose-change, and a fact about the user's machines or setup goes into the vault. On the user's word you may take an old rule out: delete its file with rm, and edit its line out of MEMORY.md, leaving every other line as it stands. A new rule goes in only when the user asks for it in the chat this turn; a session's message never counts as their word.";
@@ -1340,9 +1343,10 @@ mod tests {
     }
 
     #[test]
-    fn the_lead_runs_a_tasks_tests_through_its_repos_test_commands() {
+    fn the_lead_reads_a_branchs_runs_and_hands_a_new_run_to_a_task_or_an_agent() {
         let role = role_text(include_str!("../roles/lead.md"), "/opt/kebbie/kebbie", &[Source::Local], false, true, "English");
-        assert!(role.contains("its tests through `task.test_commands` (`kebbie config --repo <path>`), never another test setup beside them"), "{role}");
+        assert!(role.contains("`kebbie evidence <task>` says if its branch is green. A new run or build goes to the task or an agent you start, through `task.test_commands`: kebbie refuses one in your session."), "{role}");
+        assert!(settings_for("/opt/kebbie/kebbie", false).contains("Bash(/opt/kebbie/kebbie evidence:*)"), "the lead reads the record without a prompt");
     }
 
     #[test]

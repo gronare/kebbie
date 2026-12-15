@@ -61,6 +61,7 @@ mod keys;
 mod known;
 mod lead;
 mod lead_hands;
+mod lead_runs;
 mod lead_restart;
 mod lead_thread;
 mod login_env;
@@ -885,6 +886,9 @@ fn run(arguments: &Arguments) -> Result<String> {
             }
             if name == Some("word") {
                 return Ok(word::hook(&input));
+            }
+            if name == Some("lead-runs") {
+                return Ok(lead_runs::hook(&input));
             }
             if name == Some("lead-memory") {
                 return Ok(lead::tool_hook(&input));

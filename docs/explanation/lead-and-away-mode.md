@@ -43,6 +43,10 @@ What asks the lead to act goes to it the moment it is sent, whether the lead is 
 
 Without an inbox, kebbie types the message into the lead's pane, and only when its input box is empty and no prompt of Claude's own is open. While your text sits there, the message is held, and goes once the box is empty. Several messages that waited go as one, grouped by task, a prompt on a task's screen first, so the lead handles them in one turn. The message log shows each held one with the reason.
 
+## It hands long work to a task or an agent
+
+A message reaches the lead between its tool calls, so a test suite or a build in its own session holds every task's message and your word until it ends. kebbie's hook on the lead's Bash refuses such a command, in the foreground and as a background job alike: the repo's test commands (the built-in list, `task.test_commands`, `tests.full_command` and `tests.lint_command` of the repo it runs in) and builds such as `cargo build`, `cargo clippy`, `npm run build` or `make`. The refusal points the lead to `kebbie evidence <task>`, the runs kebbie recorded for the task and whether they cover its commit, and has a new run go to the task or to an agent the lead starts, whose commands kebbie lets through. A project's lead gets the same hook (`kebbie hook lead-runs`), from its next start.
+
 ## It writes at the end of a turn
 
 The lead works without narrating its steps: Claude Code folds its tool calls, and ctrl+o shows all of it. It writes once, when the turn ends, in 1 to 3 lines:

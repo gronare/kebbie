@@ -8,7 +8,7 @@ use crate::herdr;
 use crate::projects::Project;
 use crate::sh::Result;
 
-const ALLOWED: [&str; 15] = ["peers", "tell", "messages", "status", "start", "ask", "project", "subtasks", "recipe", "decide", "approve", "after", "wait", "answered", "obstacles"];
+const ALLOWED: [&str; 16] = ["peers", "tell", "messages", "status", "evidence", "start", "ask", "project", "subtasks", "recipe", "decide", "approve", "after", "wait", "answered", "obstacles"];
 
 // kebbie refuses each of these to the project lead on any task outside its project, so its settings let them through.
 const ON_OWN_TASKS: [&str; 5] = ["decide", "approve", "after", "wait", "answered"];
@@ -28,7 +28,8 @@ pub fn role_text(template: &str, project: &Project, kebbie: &str, language: &str
 pub fn settings(kebbie: &str, address: &str) -> String {
     let allow: Vec<String> = ALLOWED.iter().map(|command| format!("Bash({kebbie} {command}:*)")).collect();
     let deny: Vec<String> = crate::permit::USER_ONLY.iter().filter(|command| !ON_OWN_TASKS.contains(command)).map(|command| format!("Bash({kebbie} {command}:*)")).collect();
-    let settings = json!({ "permissions": { "allow": allow, "deny": deny }, "autoCompactEnabled": false });
+    let pre = json!([{ "matcher": "Bash", "hooks": [{ "type": "command", "command": format!("{} hook lead-runs", crate::sh::quote(kebbie)) }] }]);
+    let settings = json!({ "hooks": { "PreToolUse": pre }, "permissions": { "allow": allow, "deny": deny }, "autoCompactEnabled": false });
     crate::inbox::with_inbox(&settings.to_string(), kebbie, address)
 }
 

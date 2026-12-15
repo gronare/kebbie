@@ -1366,6 +1366,7 @@ These run from hooks, the herdr plugin and kebbie's own processes. You do not ru
 | `kebbie backlog save` | The lead, after refreshing the backlog. Reads a JSON array on stdin. |
 | `kebbie backlog filed <kept:id> [<note>]` | The lead, once it has filed in the vault an item kebbie kept a row for, naming the note: the row gives way to it. When the note was filed before the row (the lead merged the item into an older note), the row stays 7 days as `<your words> · merged into <note>`. |
 | `kebbie messages --unread` | The lead's prompt hook. |
+| `kebbie hook lead-runs` | A project lead's `PreToolUse` hook on Bash: refuses a test run or a build in its own session. The lead gets the same check through `kebbie hook lead-memory`. |
 | `kebbie review --run` | The reviewer process `kebbie review` starts. |
 | `kebbie review --run --rules` | The read-only rules check the keeper starts for a task that asked for one before this version. |
 | `kebbie issue recheck --run <id>` | The checker the keeper starts after an update to recheck one kebbie issue. |
