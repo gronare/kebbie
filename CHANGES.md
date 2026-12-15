@@ -9,6 +9,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - kebbie notices when Codex has a newer model than the one your Codex profiles name, from Codex's model list and the model switches Codex offered you, and the board asks whether to move them: one ⏎ writes the new model in each profile.
 - A pushed task that waits only on your check sits under To check, last on the board, instead of Needs you: the header counts it apart, its row shows why only you can make it, and it sends no notice.
 - A check that waits on you shows the last commands its task ran while it tried it, and how each ended.
+- The phone shows the same To check group last, and a check's card with why it is yours, what the task ran and what landed.
 
 ### Fixed
 

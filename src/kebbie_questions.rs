@@ -246,7 +246,7 @@ pub fn wire(asked: &Asked, stages: &[Stage]) -> Option<KebbieQuestion> {
         Kind::Close => KebbieQuestionKind::Close,
         Kind::Server => return None,
     };
-    Some(KebbieQuestion { id: asked.id.clone(), kind, text: asked.text.clone(), options, stage, at: asked.at })
+    Some(KebbieQuestion { id: asked.id.clone(), kind, text: asked.text.clone(), options, stage, at: asked.at, check: None })
 }
 
 // The questions as the board's inbox reads them, beside the tasks' own.

@@ -4,6 +4,7 @@ use std::sync::Mutex;
 
 use kebbie_hub_protocol::{Link, LinkKind, MAX_LINKS, MAX_QUESTION_BODY_CHARS, MAX_QUESTION_TITLE_CHARS, is_link_url};
 use kebbie_hub_protocol::{Agent, AgentStatus, Board, Checkout, Ci, CiState, Counts, Git, Group, Item, Later, LaterState, MAX_RULE_NAMES, NextPart, NextRow, OverrideBy, Prompt, PromptOption, PushPermission, Question, QuestionOption, Recover, Report, RoutineSummary, Rules, RulesOverride, RulesState, SecondOpinion, Verdict, VerdictOutcome};
+use kebbie_hub_protocol::{CheckShown, MAX_CHECK_LINE_CHARS, MAX_CHECK_RAN, MAX_RAN_COMMAND_CHARS, Ran};
 use kebbie_hub_protocol::{Added, Assessment, AssessmentWord, Judgement, MAX_ASSESSMENT_REASON_CHARS, DecidedBy, DecisionKind, KebbieQuestion, MAX_ADDED_REASON_CHARS, MAX_OBSTACLE_CHARS, Obstacle, ObstacleDecision, ObstacleState, OrderRow, Pushable, Stage, Subtask, SubtaskState};
 
 use super::blobs::{Attachment, PLAN_LIMIT};
@@ -32,7 +33,8 @@ pub struct Seen {
 
 fn group(group: status::Group) -> Option<Group> {
     Some(match group {
-        status::Group::NeedsYou | status::Group::ToCheck => Group::NeedsYou,
+        status::Group::NeedsYou => Group::NeedsYou,
+        status::Group::ToCheck => Group::ToCheck,
         status::Group::Working | status::Group::GoingOut => Group::Working,
         status::Group::InReview => Group::ToReview,
         status::Group::ReadyToPush => Group::ReadyToPush,
@@ -412,9 +414,19 @@ fn plan(item: &status::Item, seen: &Seen) -> Plan {
 }
 
 // kebbie's own questions on the task, at most the protocol's four, a stage named only while it waits on the user.
-fn kebbie_questions(address: &str, stages: Option<&[Stage]>, seen: &Seen) -> Option<Vec<KebbieQuestion>> {
-    let wired: Vec<KebbieQuestion> = seen.kebbie.get(address)?.iter().filter_map(|asked| crate::kebbie_questions::wire(asked, stages.unwrap_or_default())).collect();
+fn kebbie_questions(address: &str, stages: Option<&[Stage]>, check: Option<&crate::verify_after::Held>, seen: &Seen) -> Option<Vec<KebbieQuestion>> {
+    let wired: Vec<KebbieQuestion> = seen.kebbie.get(address)?.iter().filter_map(|asked| {
+        let wired = crate::kebbie_questions::wire(asked, stages.unwrap_or_default())?;
+        Some(KebbieQuestion { check: check.filter(|_| asked.kind == crate::kebbie_questions::Kind::Solved).and_then(check_shown), ..wired })
+    }).collect();
     (!wired.is_empty()).then(|| wired[wired.len().saturating_sub(kebbie_hub_protocol::MAX_KEBBIE_QUESTIONS)..].to_vec())
+}
+
+// The check after the push as the phone's card shows it, each line cut to what the protocol takes.
+fn check_shown(held: &crate::verify_after::Held) -> Option<CheckShown> {
+    let line = |text: &str| Some(text.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|line| !line.is_empty()).map(|line| crate::board::widgets::cut(&line, MAX_CHECK_LINE_CHARS));
+    let ran = held.ran.iter().rev().take(MAX_CHECK_RAN).rev().filter_map(|ran| Some(Ran { command: crate::board::widgets::cut(&line(&ran.command)?, MAX_RAN_COMMAND_CHARS), exit: ran.exit })).collect();
+    Some(CheckShown { what: line(&held.what)?, why: held.why.as_deref().and_then(line), ran, landed: held.landed.as_deref().and_then(|landed| landed.lines().last()).and_then(line) })
 }
 
 // A task's latest obstacle as the phone shows it, with the decision on it; one decided in the lead's or the user's own words, which name no kind, stays off.
@@ -472,7 +484,7 @@ pub fn item(item: &status::Item, seen: &Seen) -> Option<Item> {
     let group = group(item.group())?;
     let address = crate::peers::address(&item.name, &item.place);
     let (subtasks, order, pushable, require_accept, stages) = plan(item, seen);
-    let kebbie_questions = kebbie_questions(&address, stages.as_deref(), seen);
+    let kebbie_questions = kebbie_questions(&address, stages.as_deref(), item.check.as_ref(), seen);
     Some(Item {
         group,
         urgency: item.urgency(),
@@ -924,6 +936,27 @@ pub(crate) mod tests {
     pub(crate) fn listed(id: &str, number: usize, title: &str, state: crate::tasks::SubtaskState, shas: &[&str], accepted: bool) -> crate::tasks::Subtask {
         let commits = shas.iter().map(|sha| crate::tasks::SubtaskCommit { sha: sha.repeat(40 / sha.len().max(1)), subject: format!("Subject of {sha}"), accepted }).collect();
         crate::tasks::Subtask { id: id.to_string(), number, title: title.to_string(), state, commits, pushed: Vec::new(), extra: false, added: None, contiguous: true, waits_for: None }
+    }
+
+    #[test]
+    fn a_pushed_tasks_check_reaches_the_phone_under_to_check_with_why_what_ran_and_what_landed() {
+        let mut item = task(Some("idle"), Some("ready"), 0);
+        crate::status::tests::in_phase(&mut item, crate::phase::Phase::NeedsYou(crate::phase::Why::Verify));
+        let ran = (0..7).map(|at| crate::verify_after::Ran { command: format!("curl -s\n https://app.example/{at}"), exit: Some(at) }).collect();
+        item.check = Some(crate::verify_after::Held { what: "the refunds page shows totals on your phone".to_string(), why: Some("only your iPhone renders them".to_string()), landed: Some("abc1234 Add refunds\ndef5678 Show totals".to_string()), ran, ..Default::default() });
+        let address = crate::peers::address(&item.name, &item.place);
+        let asked = |id: &str, kind| crate::kebbie_questions::Asked { id: id.to_string(), address: address.clone(), kind, text: "billing is out. Check: the refunds page shows totals on your phone.".to_string(), stage: None, at: 9 };
+        let seen = Seen { kebbie: BTreeMap::from([(address.clone(), vec![asked("kq-1", crate::kebbie_questions::Kind::Solved), asked("kq-2", crate::kebbie_questions::Kind::Close)])]), ..Seen::default() };
+        let board = build(std::slice::from_ref(&item), &[], Vec::new(), None, &seen);
+        board.check().unwrap();
+        let sent = &board.items[0];
+        assert_eq!((sent.group, sent.next_for_you.as_deref()), (Group::ToCheck, None), "no push asked of the user");
+        let questions = sent.kebbie_questions.as_ref().unwrap();
+        let check = questions[0].check.as_ref().expect("the check rides on its question");
+        assert_eq!((check.what.as_str(), check.why.as_deref(), check.landed.as_deref()), ("the refunds page shows totals on your phone", Some("only your iPhone renders them"), Some("def5678 Show totals")));
+        assert_eq!(check.ran.iter().map(|ran| (ran.command.as_str(), ran.exit)).collect::<Vec<_>>().first(), Some(&("curl -s https://app.example/2", Some(2))), "the last five, each on one line");
+        assert_eq!(check.ran.len(), kebbie_hub_protocol::MAX_CHECK_RAN);
+        assert!(questions[1].check.is_none(), "only the check after the push carries it");
     }
 
     #[test]
