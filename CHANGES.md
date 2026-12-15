@@ -6,6 +6,12 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### What's new
 
+### Fixed
+
+## 0.45.0
+
+### What's new
+
 - kebbie review --show prints a task's review findings, which a sandboxed task can now read.
 - A task can ask you for a key with kebbie ask --secret: you paste it on the board behind a mask, or on your phone in a password field sealed to the machine alone, the task's commands get it as an environment variable until the task ends, and it stays out of the task's conversation, kebbie's logs, its card and the vault.
 - A project's lead hears what kebbie has on its tasks as it happens, typed into its chat: reports, review verdicts, a rules check the reviewer could not give, the investigator's decisions, push and CI results; the main lead keeps one line of each.
