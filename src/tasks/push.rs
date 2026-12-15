@@ -881,6 +881,8 @@ pub(super) fn deliver(repo: &Path, slot: &Slot, upstream: &str, through: Through
         crate::ci::arm(state, &address, log.as_ref().map(|log| matches!(log, Ok(Some(_)))));
     } else {
         super::unblocked::tell_waiting(state, &address, &super::unblocked::landed(&address, &sha, &target, super::unblocked::Ci::Unwatched));
+        let log = messages::load();
+        crate::ci::recheck_halves(state, &address, &format!("{address} landed on {target} ({short})"), messages::now(), &|half| crate::ci::task_open(half, &log));
         crate::push_then::after(state, repo, &task, &sha);
     }
     let ci = match &watch {

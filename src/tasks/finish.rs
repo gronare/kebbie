@@ -403,6 +403,7 @@ fn discard(cwd: &Path, name: Option<&str>, force: bool, how: &str, kind: Option<
     crate::evidence::forget(task, &repo);
     if let Ok(state) = state_dir() {
         crate::ci::forget(&state, &peers::address(task, &name_of(&repo)));
+        crate::ci::forget_failed_check(&state, &peers::address(task, &name_of(&repo)));
         crate::recover::forget(&state, &peers::address(task, &name_of(&repo)));
     }
     forget_held_prompt(&peers::address(task, &name_of(&repo)));

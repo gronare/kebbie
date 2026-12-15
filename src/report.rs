@@ -200,6 +200,9 @@ fn check_reported(state: &Path, me: &str, watch: &crate::ci::Watch, report: &Rep
         }
         "needs-you" => {
             crate::ci::forget(state, me);
+            if !staged {
+                crate::ci::keep_failed_check(state, watch);
+            }
             if staged {
                 crate::tasks::rollout::check_open(state, me, &watch.pushed.stages, &format!("the check did not hold: {}", report.next));
                 crate::evidence::hold_for_check(state, me, Some(messages::now()));

@@ -510,6 +510,42 @@ pub fn forget(state: &Path, address: &str) {
     orphaned(state, address);
 }
 
+fn failed_check_dir(state: &Path) -> PathBuf {
+    state.join("ci-check-failed")
+}
+
+// A check that did not hold keeps its watch aside: the landing of another half of the task may be what it lacked.
+pub fn keep_failed_check(state: &Path, watch: &Watch) {
+    if let Err(error) = crate::state::write(&failed_check_dir(state).join(format!("{}.json", watch.address)), serde_json::to_string_pretty(&watch.to_json()).unwrap_or_default()) {
+        eprintln!("kebbie could not keep the check of {} to ask again: {error}", watch.address);
+    }
+}
+
+pub fn forget_failed_check(state: &Path, address: &str) {
+    let _ = fs::remove_file(failed_check_dir(state).join(format!("{address}.json")));
+}
+
+// Another half of the task landed, so each of its halves whose check did not hold runs it again, and closes once it holds.
+pub fn recheck_halves(state: &Path, landed: &str, what: &str, now: u64, open: &dyn Fn(&Watch) -> bool) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(failed_check_dir(state)) else { return Vec::new() };
+    let mut asked = Vec::new();
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let Some(watch) = fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str(&text).ok()).and_then(|value| Watch::from_json(&value)) else { continue };
+        if watch.address == landed || watch.task() != crate::peers::task_part(landed) {
+            continue;
+        }
+        let _ = fs::remove_file(&path);
+        let Some(check) = watch.pushed.check.clone().filter(|_| load(state, &watch.address).is_none() && open(&watch)) else { continue };
+        let landed_too = format!("{what}: {landed} is another half of this task, and your check after the push did not hold before it landed");
+        match hand_check(state, &watch, &Check { passed: false, ..check }, &landed_too, now) {
+            Ok(_) => asked.push(watch.address.clone()),
+            Err(error) => eprintln!("kebbie could not ask {} to run its check again: {error}", watch.address),
+        }
+    }
+    asked.sort();
+    asked
+}
+
 fn orphan_file(state: &Path, address: &str) -> PathBuf {
     dir(state).join(format!(".{address}.orphan"))
 }
@@ -650,6 +686,8 @@ fn tell_landed(state: &Path, green: &Watch, ended: &[Watch], ci: crate::tasks::u
     let target = if green.pushed.target.is_empty() { "the default branch" } else { &green.pushed.target };
     let mut told = crate::tasks::unblocked::tell_waiting(state, &green.address, &crate::tasks::unblocked::landed(&green.address, &green.sha, target, ci));
     told.extend(tell_green(state, green, ended, &told));
+    let log = messages::load();
+    recheck_halves(state, &green.address, &format!("{} landed on {target} ({})", green.address, green.short()), messages::now(), &|half| task_open(half, &log));
     told.sort();
     told
 }
@@ -2149,6 +2187,27 @@ esac
         tick_with(&state, "false", messages::now());
         assert!(load(&state, "billing@app").unwrap().checked_at.is_some(), "once armed, the rounds poll it");
         fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn a_check_that_did_not_hold_is_asked_again_once_another_half_of_its_task_lands() {
+        let (dir, origin, slot, _) = crate::tasks::test_support::task_with_a_commit("billing");
+        let state = crate::tasks::test_support::state_of(&dir);
+        let at = |task: &str| crate::peers::address(task, &crate::repo::name_of(&dir));
+        let hub = "billing@hub".to_string();
+        let check = Check { what: "the hub serves the new image".to_string(), asked: Some(10), passed: false, build: None };
+        let failed = Watch { address: hub.clone(), repo: dir.clone(), slug: "acme/hub".to_string(), sha: "1234567".to_string(), started_at: 1, checked_at: None, close: true, runs: Vec::new(), state: State::Running, error: None, erring_since: None, following: None, pushed: Pushed { check: Some(check.clone()), ..Pushed::default() } };
+        keep_failed_check(&state, &failed);
+        let told = || messages::load().into_iter().filter(|message| message.to == hub).map(|message| message.text).collect::<Vec<_>>();
+        let green = Watch { address: at("billing"), repo: dir.clone(), slug: "acme/gitops".to_string(), sha: "abcdef0123".to_string(), started_at: 2, checked_at: None, close: true, runs: Vec::new(), state: State::Running, error: None, erring_since: None, following: None, pushed: Pushed { target: "main".to_string(), ..Pushed::default() } };
+        tell_landed(&state, &Watch { address: at("receipts"), ..green.clone() }, &[], crate::tasks::unblocked::Ci::Green);
+        assert!(load(&state, &hub).is_none() && told().is_empty(), "another task's landing asks nothing of it");
+        tell_landed(&state, &green, &[], crate::tasks::unblocked::Ci::Green);
+        assert_eq!(load(&state, &hub).and_then(|watch| watch.checking().map(|check| (check.what.clone(), check.passed))), Some((check.what.clone(), false)), "the hub half runs its check again, and a report of it is its outcome");
+        assert!(told().len() == 1 && told()[0].starts_with(&format!("{} landed on main (abcdef0)", at("billing"))) && told()[0].contains("Run the check you named for after the push now: the hub serves the new image"), "{:?}", told());
+        tell_landed(&state, &green, &[], crate::tasks::unblocked::Ci::Green);
+        assert_eq!(told().len(), 1, "asked once");
+        crate::tasks::test_support::cleanup(dir, origin, &slot);
     }
 
     #[test]
