@@ -312,9 +312,13 @@ pub fn read_pane(pane_id: &str) -> Result<String> {
     run(&herdr(), &["pane", "read", pane_id], None)
 }
 
-pub fn agent_ready(name: &str) -> Result<bool> {
-    let agent = call(&["agent", "get", name])?["agent"].clone();
-    Ok(ready(&agent) && agent["agent_status"] != "blocked")
+pub fn agent_started(name: &str) -> Result<bool> {
+    Ok(started(&call(&["agent", "get", name])?["agent"]))
+}
+
+// An agent started with a first prompt is working from its first moment and never idle, so working counts as started; a blocked one waits on a dialog its screen names.
+pub fn started(agent: &Value) -> bool {
+    agent["agent_status"] == "working" || (ready(agent) && agent["agent_status"] != "blocked")
 }
 
 // herdr 0.9.5 leaves interactive_ready out of its agent list, so an agent it calls idle or done without that field waits at its prompt.
@@ -328,6 +332,17 @@ pub fn ready(agent: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_working_on_the_first_prompt_it_was_started_with_has_started() {
+        assert!(started(&json!({ "agent_status": "working", "interactive_ready": false })), "a new lead given its handover as first prompt is working from its first moment and never idle");
+        assert!(started(&json!({ "agent_status": "working" })), "herdr 0.9.5 lists no interactive_ready");
+        assert!(started(&json!({ "agent_status": "idle", "interactive_ready": true })));
+        assert!(started(&json!({ "agent_status": "done" })));
+        assert!(!started(&json!({ "agent_status": "blocked", "interactive_ready": true })), "a blocked agent waits on a dialog the screen names");
+        assert!(!started(&json!({ "agent_status": "idle", "interactive_ready": false })), "an agent still drawing its first screen takes no prompt yet");
+        assert!(!started(&json!({})), "an agent herdr does not know has not started");
+    }
 
     #[test]
     fn the_foreground_is_the_groups_leader_wherever_herdr_lists_it() {

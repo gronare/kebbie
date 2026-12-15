@@ -192,7 +192,7 @@ kebbie starts the lead's Claude with Claude Code's `autoCompactEnabled` off, as 
 When the lead's context passes `restart.lead_context`, 75% of its model's window by default, the keeper starts it on a new conversation that carries on where the old one stopped:
 
 1. Once the lead is idle and you are out of its pane, the same holds as for a restart after an update, kebbie asks it for a handover: where each task stands, the decisions since its last vault note and what waits on you. The lead saves it with `kebbie handover`, which its settings allow.
-2. Once the handover is saved and the lead is idle again a minute later, kebbie runs `kebbie lead --restart --handover`. The new conversation's first prompt reads the handover.
+2. Once the handover is saved and the lead is idle again a minute later, kebbie runs `kebbie lead --restart --handover`. The new conversation's first prompt reads the handover. The restart is done once the new Claude has taken that prompt: a lead herdr shows working on it, however long its first turn runs, has started.
 3. The board says `Restarted the lead on a new conversation that reads its handover first, as its context was N% full.` Nothing else is shown on the way.
 
 Going into the lead's pane after kebbie asked makes it ask for a new handover later, so what you said there is in it. With `restart.auto = false` nothing starts the lead fresh on its own.

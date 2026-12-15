@@ -284,7 +284,7 @@ fn end_with(mut send: impl FnMut(&str) -> Result<()>, mut at_shell: impl FnMut()
 fn wait_until_ready(screens: &Screens, name: &str, pane: &str, trusted: bool) -> Result<Launched> {
     let look = || Ok((herdr::foreground(pane)?.is_none(), herdr::read_pane(pane)?));
     let press = |key: &str| herdr::send_keys(pane, &[key]);
-    ready_with(screens, look, || herdr::agent_ready(name).unwrap_or(false), press, || std::thread::sleep(Duration::from_millis(500)), trusted, 120)?
+    ready_with(screens, look, || herdr::agent_started(name).unwrap_or(false), press, || std::thread::sleep(Duration::from_millis(500)), trusted, 120)?
         .ok_or_else(|| format!("{} in pane {pane} never became ready; see what it waits for there", screens.name))
 }
 
@@ -846,6 +846,8 @@ mod tests {
         let source = include_str!("claude.rs");
         let typed = &source[source.find("fn type_agent(").unwrap()..];
         assert!(typed[..typed.find("\n}\n").unwrap()].contains("Ok(()) => return settle("), "herdr's ready alone never declares the start");
+        let waited = &source[source.find("fn wait_until_ready(").unwrap()..];
+        assert!(waited[..waited.find("\n}\n").unwrap()].contains("herdr::agent_started(name)"), "a Claude working on its first prompt has started, though herdr never calls it idle");
     }
 
     #[test]
