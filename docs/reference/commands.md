@@ -694,13 +694,16 @@ $ kebbie next
 4  ↑ fix-grid           push · bump-pins waits on it ready 20 min
 5  ↑ copy-typo          push                         ready 3 h
 6  ◆ herdr-app-research read the result              2 h
+To check, when you have a moment:
+  Refunds page · out 2 d
+    the refunds page shows totals on your phone
 Open, nothing needed from you:
   Pricing page · working · pricing table and the copy done; the checkout link next
   Hero image · queued · waits for Pricing page
   Invoice export · parked until 09:00 · nothing until it comes back
 ```
 
-With nothing waiting, it prints `Nothing needs you.` and the open tasks under it.
+A pushed task that waits only on your check is listed under To check, unnumbered, never as a push. With nothing waiting, it prints `Nothing needs you.` and the checks and open tasks under it.
 
 `kebbie list --json` adds `port` and `url`, the worktree's `dev_url` filled in, each `null` when there is none.
 

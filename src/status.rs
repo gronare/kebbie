@@ -651,7 +651,7 @@ impl Item {
         if self.unsent_start {
             return Some("send its start prompt: it is typed into its input box but not sent");
         }
-        if self.turn_under_way() || self.recovering().is_some() || matches!(self.phase(), Some(Phase::Pushing { .. } | Phase::CiRunning { .. } | Phase::CiRed { .. } | Phase::OnBranch { .. } | Phase::NeedsYou(Why::Cancelled | Why::Unreadable) | Phase::Closing)) {
+        if self.turn_under_way() || self.recovering().is_some() || matches!(self.phase(), Some(Phase::Pushing { .. } | Phase::CiRunning { .. } | Phase::CiRed { .. } | Phase::OnBranch { .. } | Phase::NeedsYou(Why::Cancelled | Why::Unreadable | Why::Verify) | Phase::Closing)) {
             return None;
         }
         if let Some(held) = &self.held_by_draft {

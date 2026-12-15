@@ -81,12 +81,21 @@ pub struct Open {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Next {
     pub rows: Vec<Row>,
+    pub checks: Vec<Check>,
     pub open: Vec<Open>,
     pub working: usize,
     pub queued: usize,
     pub parked: usize,
     pub coming: Option<String>,
     pub parked_until: Option<u64>,
+}
+
+// A pushed task that waits only on the user's check: listed apart from what needs them now, unnumbered.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Check {
+    pub name: String,
+    pub what: String,
+    pub since: Option<u64>,
 }
 
 pub fn waited(seconds: u64) -> String {
@@ -314,6 +323,10 @@ pub fn of(items: &[Item]) -> Next {
     let mut open_ones: Vec<(usize, Open)> = Vec::new();
     for item in items.iter().filter(|item| item.is_task()) {
         let group = item.group();
+        if group == Group::ToCheck {
+            next.checks.push(Check { name: item.titled(), what: item.check.as_ref().map_or_else(|| item.summary_on(crate::status::Surface::User), |held| held.what.clone()), since: item.phase.as_ref().map(|record| record.since) });
+            continue;
+        }
         if part(item).is_none() {
             open_ones.push((Group::ALL.iter().position(|shown| *shown == group).unwrap_or(Group::ALL.len()), open(items, item)));
         }
@@ -321,10 +334,11 @@ pub fn of(items: &[Item]) -> Next {
             (Some(part), _) => parts.push((row(items, item, part), item)),
             (None, Group::Queued) => next.queued += 1,
             (None, Group::Parked) => next.parked += 1,
-            (None, Group::Idle | Group::WaitingOn | Group::ToCheck) => {}
+            (None, Group::Idle | Group::WaitingOn) => {}
             (None, _) => next.working += 1,
         }
     }
+    next.checks.sort_by_key(|check| check.since);
     open_ones.sort_by(|(one, first), (other, second)| one.cmp(other).then_with(|| first.name.cmp(&second.name)));
     next.open = open_ones.into_iter().map(|(_, open)| open).collect();
     parts.sort_by(|(one, _), (other, _)| {
@@ -456,6 +470,19 @@ impl Next {
         lines
     }
 
+    pub fn check_lines(&self, now: u64) -> Vec<String> {
+        if self.checks.is_empty() {
+            return Vec::new();
+        }
+        let mut lines = vec!["To check, when you have a moment:".to_string()];
+        for check in &self.checks {
+            let out = check.since.map(|since| format!(" · out {}", waited(now.saturating_sub(since)))).unwrap_or_default();
+            lines.push(format!("  {}{out}", check.name));
+            lines.push(format!("    {}", cut(&check.what, 100)));
+        }
+        lines
+    }
+
     pub fn open_lines(&self, now: u64, offset: &dyn Fn(i64) -> i64) -> Vec<String> {
         if self.open.is_empty() {
             return Vec::new();
@@ -471,6 +498,7 @@ impl Next {
     pub fn text(&self, now: u64, offset: &dyn Fn(i64) -> i64) -> String {
         if self.rows.is_empty() {
             let mut lines = vec!["Nothing needs you.".to_string()];
+            lines.extend(self.check_lines(now));
             lines.extend(self.open_lines(now, offset));
             return lines.join("\n");
         }
@@ -485,6 +513,7 @@ impl Next {
         let mut lines: Vec<String> = self.rows.iter().enumerate().map(|(index, row)| {
             format!("{:<number$}  {} {} {} {}", index + 1, row.icon, pad(&row.name, name), pad(&row.said, said), row.when(now)).trim_end().to_string()
         }).collect();
+        lines.extend(self.check_lines(now));
         lines.extend(self.open_lines(now, offset));
         lines.join("\n")
     }
@@ -615,6 +644,21 @@ pub(crate) mod tests {
         assert_eq!(next.rows.iter().map(|row| (row.part, row.name.as_str())).collect::<Vec<_>>(), [(Part::Ask, "newer"), (Part::Ask, "older")], "only the items you asked to start, newest first");
         assert!(next.text(now(), &|_| 0).contains("newer"), "kebbie next prints them");
         assert!(include_str!("next.rs").contains("Ok(list(&crate::status::gather()?, &crate::backlog::load(), &devices, &questions, now)") && include_str!("board/next_window.rs").contains("next::of_all(&self.tasks, &self.backlog,"), "kebbie next and N build the list the same way");
+    }
+
+    #[test]
+    fn a_pushed_task_waiting_on_your_check_is_listed_to_check_and_never_as_a_push() {
+        let mut out = named(task(Some("idle"), Some("ready"), 0), "billing", "web");
+        out.report.as_mut().unwrap().report.as_mut().unwrap().next = "push".to_string();
+        in_phase(&mut out, Phase::NeedsYou(Why::Verify));
+        let mut out = since(out, 2 * 24 * 60);
+        out.check = Some(crate::verify_after::Held { what: "the refunds page shows totals on your phone".to_string(), ..Default::default() });
+        assert_eq!((out.next_for_you(), out.wanted("enter")), (None, None), "nothing asks the user to push it");
+        let next = of(std::slice::from_ref(&out));
+        assert!(next.rows.is_empty() && next.open.is_empty() && next.working == 0, "{next:?}");
+        assert_eq!(next.text(now(), &|_| 0), "Nothing needs you.\nTo check, when you have a moment:\n  billing · out 2 d\n    the refunds page shows totals on your phone");
+        let text = of(&[asking("billing-vat", "web", 1), out]).text(now(), &|_| 0);
+        assert!(text.starts_with("1  ? billing-vat") && text.contains("\nTo check, when you have a moment:\n  billing · out 2 d") && !text.contains("push"), "{text}");
     }
 
     #[test]
