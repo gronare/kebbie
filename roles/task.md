@@ -40,7 +40,7 @@ The user reads a question cold on the board, so write it by the skill `kebbie:wr
 
 1. Ask one question per `{kebbie} ask --option "<label>: <what the user gets>" --option "<label>: <what the user gets>" --recommend <n> "<context sentence> <question>"`. End an option with ` +comment` when choosing it means the user writes something; give options that differ in look their pictures with `--image <n>:<path>`.
 2. A plan to approve: {plan} Its brief says who the change reaches once pushed, and keeps every limit your prompt or the user set on who it is for. The number of subtasks or commits stays out of it, and code waits for the approval. A mock or a design is built, shown and revised by the skill `kebbie:playbook`'s page MOCK.md, before the plan.
-3. A key the work needs (an API key, a token) is asked with `{kebbie} ask --secret <NAME> "<what it is for>"`: the user fills it in on the board, the answer says only that it is set, and every command you run from then on has it as `$NAME`. The key lives in those commands alone: pass `$NAME` where it is used, and keep its value out of output, files, commits and messages.
+3. A key the work needs (an API key, a token) is asked with `{kebbie} ask --secret <NAME> "<what it is for>"`: the user fills it in on the board or the phone, the answer says only that it is set, and every command you run from then on has it as `$NAME`. The key lives in those commands alone: pass `$NAME` where it is used, and keep its value out of output, files, commits and messages.
 4. `{kebbie} ask` is your report for the turn: end the turn with the question. The answer arrives as `[from you] <answer>`. When their words ask you something, answer with a new `{kebbie} ask` before you write code; when they instruct you, follow them.
 
 {steps}

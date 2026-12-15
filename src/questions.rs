@@ -335,6 +335,35 @@ pub fn answer_as(caller: &crate::permit::Caller, id: &str, choice: Option<usize>
     Ok(said)
 }
 
+fn through(caller: &crate::permit::Caller) -> crate::secrets::Through {
+    if matches!(caller, crate::permit::Caller::User) { crate::secrets::Through::Board } else { crate::secrets::Through::Answer }
+}
+
+// A key a phone sealed to this machine alone, for an open or just-closed question that asks for it; it never passes through answer_text, the transcript or the fault watcher.
+pub fn fill_in_sealed(id: &str, value: &str) -> std::result::Result<String, Unanswered> {
+    let sessions = peers::sessions().unwrap_or_default();
+    let _lock = Lock::take(true)?;
+    let messages = messages::load();
+    let open = open_now(&messages);
+    let (message, late) = match open.iter().copied().find(|question| question.id == id) {
+        Some(message) => (message, false),
+        None => {
+            let message = closed_unanswered(&messages, id).ok_or_else(|| Unanswered::Settled("That question no longer waits for an answer".to_string()))?;
+            if closed_by(&messages, message, report::prompted) == Closed::Ended {
+                messages::append(&json!({ "id": id, "at": messages::now(), "state": "answered" }))?;
+                return Err(Unanswered::Settled(crate::notice::Notice::new(crate::notice::Tone::NotNow, "Not set: its task ended before you filled it in").detail("task", &message.from).to_string()));
+            }
+            (message, true)
+        }
+    };
+    if message.kind.as_deref() != Some(crate::secrets::KIND) {
+        return Err(Unanswered::Invalid("That question asks for no key".to_string()));
+    }
+    let said = crate::secrets::answer(message, Some(crate::secrets::FILL_IN), value, &sessions, crate::secrets::Through::Sealed, late)?;
+    crate::phase::record(&state_dir()?, &message.from, "answer", &crate::phase::Event::Answered);
+    Ok(said)
+}
+
 // Each answer names the question the fault watcher hears it on, so no branch can leave the watcher out by returning early.
 fn answer_heard(caller: &crate::permit::Caller, id: &str, choice: Option<usize>, comment: &str) -> std::result::Result<(String, Option<Message>), Unanswered> {
     use crate::permit::Caller;
@@ -380,7 +409,7 @@ fn answer_heard(caller: &crate::permit::Caller, id: &str, choice: Option<usize>,
         return Err(Unanswered::NotAllowed("The fault watcher's questions go to the lead, which asks them in its chat; this one moves there within minutes".to_string()));
     }
     if message.kind.as_deref() == Some(crate::secrets::KIND) {
-        let said = crate::secrets::answer(message, choice, comment, &sessions, caller, false)?;
+        let said = crate::secrets::answer(message, choice, comment, &sessions, through(caller), false)?;
         crate::phase::record(&state_dir()?, &message.from, "answer", &crate::phase::Event::Answered);
         return Ok((said, None));
     }
@@ -476,7 +505,7 @@ fn answer_late(messages: &[Message], id: &str, choice: Option<usize>, comment: &
         return Err(Unanswered::Settled(crate::notice::Notice::new(crate::notice::Tone::NotNow, "Not sent: its task ended before you answered").detail("task", &message.from).to_string()));
     }
     if message.kind.as_deref() == Some(crate::secrets::KIND) {
-        return crate::secrets::answer(message, choice, comment, sessions, caller, true).map(|said| (said, None));
+        return crate::secrets::answer(message, choice, comment, sessions, through(caller), true).map(|said| (said, None));
     }
     let text = format!("{} {}", answer_text(message, choice, comment).map_err(Unanswered::Invalid)?, closed_before(&closed));
     let told = match sessions.iter().find(|session| session.address == message.from) {

@@ -603,6 +603,7 @@ fn inbox_round(dir: &Path) -> Vec<String> {
         found: &|_, _| unreachable!(),
         review_send: &|_, _| unreachable!(),
         mcp: &|_, _, _| unreachable!(),
+        secret: &|_| unreachable!(),
         lead: &|_, _, _| unreachable!(),
         relay: &|| {},
         notify: &|_| {},

@@ -20,7 +20,7 @@ pub const OPTIONS: [(&str, &str); 2] = [
     ("Decline", "the task goes on without it"),
 ];
 
-pub const ON_THE_BOARD: &str = "Fill in the key on the board at the machine; the phone and the connector send only a decline.";
+pub const NOT_IN_AN_ANSWER: &str = "A key goes in through Fill in's own field, sealed to the machine alone, or on the board at the machine; an answer is no place for it.";
 
 // The file every command of the task sources, in the task's own temp folder, which kebbie deletes with the task.
 pub fn file_in(tmp: &Path) -> PathBuf {
@@ -105,15 +105,22 @@ pub fn told(name: &str) -> String {
     format!("{name} is set in your environment: every command you run from now on has ${name}. Never print it, echo it, write it to a file, or put it in a commit, message or note.")
 }
 
+// Where a key may come from: the board at the machine, or a phone's command sealed to the machine alone; any other answer may only decline.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Through {
+    Board,
+    Sealed,
+    Answer,
+}
+
 // The key goes into the task's file and nowhere else: the task, the lead and the log learn only that it is set; a decline carries its comment like any answer.
-pub fn answer(message: &Message, choice: Option<usize>, value: &str, sessions: &[peers::Session], caller: &crate::permit::Caller, late: bool) -> std::result::Result<String, Unanswered> {
+pub fn answer(message: &Message, choice: Option<usize>, value: &str, sessions: &[peers::Session], through: Through, late: bool) -> std::result::Result<String, Unanswered> {
     let (name, file) = target(message)?;
-    let hub = matches!(caller, crate::permit::Caller::Hub { .. });
     let (text, copy) = match choice {
-        Some(FILL_IN) if hub => return Err(Unanswered::NotAllowed(ON_THE_BOARD.to_string())),
+        Some(FILL_IN) if through == Through::Answer => return Err(Unanswered::NotAllowed(NOT_IN_AN_ANSWER.to_string())),
         Some(FILL_IN) => {
             store(&file, &name, check_value(value).map_err(Unanswered::Invalid)?).map_err(Unanswered::Failed)?;
-            (told(&name), format!("{} asked for {name}; the user filled it in on the board, and it is in the task's environment", message.from))
+            (told(&name), format!("{} asked for {name}; the user filled it in {}, and it is in the task's environment", message.from, if through == Through::Sealed { "on the phone" } else { "on the board" }))
         }
         Some(_) => {
             let text = crate::questions::answer_text(message, choice, value).map_err(Unanswered::Invalid)?;

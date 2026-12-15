@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use kebbie_hub_api::{HubInfo, Inbox, ResultStored, ResultUpload};
-use kebbie_hub_protocol::{AcceptSubtask, ReviewSend, AccountKey, Answer, AppliedCommands, BLOB_OVERHEAD, BlobRef, CommandResult, DeviceDecision, DeviceKind, Dropped, Envelope, Header, Id, Idea, ItemEdit, ItemWrite, Kind, MAX_BLOB_BYTES, Machine, McpRequest, Outcome, Payload, PromptAnswer, PublicKeys, PushApproval, REVIEW_MEDIA_TYPE, Reason, Refusal, ReviewComments, ReviewOpen, ReviewRead, StartItem, StartTask, Trust, VerifiedDevice, authorize, seal};
+use kebbie_hub_protocol::{AcceptSubtask, ReviewSend, AccountKey, Answer, AppliedCommands, BLOB_OVERHEAD, BlobRef, CommandResult, DeviceDecision, DeviceKind, Dropped, Envelope, Header, Id, Idea, ItemEdit, ItemWrite, Kind, MAX_BLOB_BYTES, Machine, McpRequest, Outcome, Payload, PromptAnswer, PublicKeys, PushApproval, REVIEW_MEDIA_TYPE, Reason, Refusal, ReviewComments, ReviewOpen, ReviewRead, Secret, StartItem, StartTask, Trust, VerifiedDevice, authorize, seal};
 use serde::{Deserialize, Serialize};
 
 use super::devices::{self, Asked, Decision, Locked, Policy};
@@ -108,6 +108,7 @@ pub struct Hands<'a> {
     pub found: &'a dyn Fn(&Caller, &Payload) -> Done,
     pub review_send: &'a dyn Fn(&Caller, &ReviewSend) -> Done,
     pub mcp: &'a dyn Fn(&Caller, &McpRequest, crate::mcp::Refused) -> Done,
+    pub secret: &'a dyn Fn(&Secret) -> Done,
     pub lead: &'a dyn Fn(&Caller, &ToLead, &Payload) -> Taken,
     pub relay: &'a dyn Fn(),
     pub notify: &'a dyn Fn(&str),
@@ -161,7 +162,7 @@ pub fn save_bridge(dir: &Path, bridge: &Bridge) -> Result<()> {
 // What hub.commands lets this machine take, as the board's accepts and authorize's gate.
 pub fn accepts(policy: HubCommands) -> Vec<Kind> {
     policy.taken().into_iter().flat_map(|command| match command {
-        HubCommand::Answer => vec![Kind::Answer, Kind::ItemAnswer, Kind::ItemAnswers],
+        HubCommand::Answer => vec![Kind::Answer, Kind::ItemAnswer, Kind::ItemAnswers, Kind::Secret],
         HubCommand::Push => vec![Kind::Push],
         HubCommand::Prompt => vec![Kind::PromptAnswer],
         HubCommand::Idea => vec![Kind::Idea],
@@ -215,7 +216,7 @@ fn not_taken(kind: Kind, machine: &str, accepts: &[Kind]) -> String {
     let (refused, act, allow) = match kind {
         Kind::Push => ("Not pushed", "Push", "pushes"),
         Kind::PromptAnswer => ("Not chosen", "Choose", "prompt choices"),
-        Kind::Answer | Kind::ItemAnswer | Kind::ItemAnswers => ("Not answered", "Answer", "answers"),
+        Kind::Answer | Kind::ItemAnswer | Kind::ItemAnswers | Kind::Secret => ("Not answered", "Answer", "answers"),
         Kind::Idea => ("Not added", "Add it", "ideas"),
         Kind::Start | Kind::StartItem | Kind::FoundStart | Kind::FoundAdd | Kind::FoundKeep => ("Not started", "Start it", "starts"),
         Kind::ItemEdit | Kind::FoundDismiss => ("Not saved", "Edit it", "edits"),
@@ -338,6 +339,7 @@ pub fn handle(dir: &Path, identity: &Identity, account: &AccountKey, accepts: &[
                     Payload::FoundStart(_) | Payload::FoundAdd(_) | Payload::FoundDismiss(_) | Payload::FoundKeep(_) => (hands.found)(&caller, &verified.payload),
                     Payload::ReviewSend(send) => (hands.review_send)(&caller, send),
                     Payload::Mcp(request) => (hands.mcp)(&caller, request, &|kind| (!accepts.contains(&kind)).then(|| not_taken(kind, &identity.name, accepts))),
+                    Payload::Secret(secret) => (hands.secret)(secret),
                     Payload::DeviceDecision(decision) => device_decision(dir, &identity.name, policy, decision, now),
                     _ => (Outcome::Refused { reason: Reason::NotAllowed }, not_taken(header.kind, &identity.name, accepts)),
                 }),
@@ -537,6 +539,24 @@ pub(super) fn answered_with(caller: &Caller, answer: &Answer, close: crate::kebb
     }
 }
 
+// A key a phone sealed to this machine alone, for the task question that asks for it.
+pub fn secret_filled(secret: &Secret) -> Done {
+    use crate::questions::Unanswered;
+    let refused = |reason, text: &str| (Outcome::Refused { reason }, plain(text));
+    match crate::questions::shown_under(&secret.question) {
+        None => return refused(Reason::AlreadySettled, "That question no longer waits for an answer"),
+        Some(from) if from != crate::projects::from_phone(&secret.address) => return refused(Reason::BadRequest, &format!("That question is {from}'s, not {}'s", secret.address)),
+        Some(_) => {}
+    }
+    match crate::questions::fill_in_sealed(&secret.question, &secret.value) {
+        Ok(text) => (Outcome::Done, plain(&text)),
+        Err(Unanswered::NotAllowed(text)) => refused(Reason::NotAllowed, &text),
+        Err(Unanswered::Settled(text)) => refused(Reason::AlreadySettled, &text),
+        Err(Unanswered::Invalid(text)) => refused(Reason::BadRequest, &text),
+        Err(Unanswered::Failed(text)) => (Outcome::Failed, plain(&text)),
+    }
+}
+
 pub fn chose(outcome: std::result::Result<String, crate::menu::Unchosen>) -> Done {
     use crate::menu::Unchosen;
     match outcome {
@@ -605,6 +625,7 @@ fn keeper_hands<T>(state: &Path, run: impl FnOnce(&Hands) -> T) -> T {
         found: &super::backlog::found,
         review_send: &super::review::send,
         mcp: &|caller, request, refused| (Outcome::Done, crate::mcp::respond_here(caller, &request.request, refused).unwrap_or_default()),
+        secret: &secret_filled,
         lead: &super::lead::take,
         relay: &relay,
         notify: &notify,
@@ -847,7 +868,7 @@ mod tests {
         };
         let relay = || seen.relays.set(seen.relays.get() + 1);
         let notify = |text: &str| seen.told.borrow_mut().push(text.to_string());
-        run(&Hands { answer, push: &push, prompt: &prompt, idea: &idea, item_answers: &item_answers, start_item: &start_item, start: &start, item_edit: &item_edit, item_write: &item_write, review_open: &review_open, review_comments: &review_comments, review_read: &review_read, accept_subtask: &accept_subtask, found: &found, review_send: &review_send, mcp: &mcp, lead, relay: &relay, notify: &notify })
+        run(&Hands { answer, push: &push, prompt: &prompt, idea: &idea, item_answers: &item_answers, start_item: &start_item, start: &start, item_edit: &item_edit, item_write: &item_write, review_open: &review_open, review_comments: &review_comments, review_read: &review_read, accept_subtask: &accept_subtask, found: &found, review_send: &review_send, mcp: &mcp, secret: &secret_filled, lead, relay: &relay, notify: &notify })
     }
 
     fn review_of(address: &str) -> kebbie_hub_protocol::Review {
@@ -938,6 +959,54 @@ mod tests {
         let result = account.result(&sent);
         assert_eq!(result.outcome, Outcome::Done, "{}", result.text);
         assert!(crate::messages::load().iter().any(|message| message.to == lead && message.from == crate::messages::USER_LABEL && message.text.contains("Approve")), "the lead hears the user's answer");
+    }
+
+    #[test]
+    fn a_key_the_phone_seals_to_the_machine_reaches_only_the_tasks_file_and_an_answer_never_carries_one() {
+        let mut account = Account::connected();
+        let seen = Seen::new();
+        let tmp = crate::tasks::task_tmp_root().join(format!("keys-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let (address, file) = (format!("keys-{}@shop", std::process::id()), crate::secrets::file_in(&tmp));
+        let id = crate::messages::new_id("question");
+        crate::messages::append(&serde_json::json!({ "id": id, "at": now(), "from": address, "to": "you", "text": "Fill in PHONE_KEY: for the refund test", "state": "asked", "kind": crate::secrets::KIND, "question": { "options": [{ "label": "Fill in", "meaning": "put the key in", "comment": true }, { "label": "Decline", "meaning": "go on without" }], "recommend": 1, "secret": { "name": "PHONE_KEY", "file": file.display().to_string() } } })).unwrap();
+        let asked = crate::questions::open_now(&crate::messages::load()).into_iter().find(|message| message.id == id).cloned().unwrap();
+        let state = account.dir.parent().unwrap().to_path_buf();
+        let mut item = crate::hub::board::tests::asking("keys", "shop");
+        (item.name, item.place) = asked.from.split_once('@').map(|(name, place)| (name.to_string(), place.to_string())).unwrap();
+        item.question = Some(asked.clone());
+        let (board, _) = crate::hub::board::gathered(&[item], &[], &state, now());
+        let shown = board.items.iter().find(|item| item.question.as_ref().is_some_and(|question| question.id == asked.id)).expect("the key question is on the phone's board");
+        let (phone, question) = (shown.address.clone(), shown.question.as_ref().unwrap());
+        assert_eq!(question.secret.as_deref(), Some("PHONE_KEY"), "the phone knows which key it asks for");
+        assert!(!question.options[crate::secrets::FILL_IN].comment, "Fill in takes no note, so no key travels as an answer's comment");
+        assert!(board.accepts.as_deref().is_some_and(|kinds| kinds.contains(&Kind::Secret)), "a machine that takes answers takes keys");
+
+        let mut sent = |payload: &Payload| {
+            let envelope = account.send(payload);
+            with_answering(&seen, &answered, |hands| round(&account.dir, 0, &accepts(word("answer-and-push")), ACCOUNT, hands, &now)).unwrap();
+            account.result(&envelope)
+        };
+        let answered = sent(&Payload::Answer(Answer { address: phone.clone(), question: asked.id.clone(), choice: Some(0), comment: "sk_test_SENTINEL".to_string() }));
+        assert_eq!(answered.outcome, Outcome::Refused { reason: Reason::NotAllowed }, "an answer is sealed to the whole account and never fills in a key: {}", answered.text);
+        let set = sent(&Payload::Secret(Secret { address: phone.clone(), question: asked.id.clone(), value: "sk_test_SENTINEL".to_string() }));
+        assert_eq!(set.outcome, Outcome::Done, "{}", set.text);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "export PHONE_KEY='sk_test_SENTINEL'\n");
+        for root in [crate::lead::state_dir().unwrap(), state.clone()] {
+            let leaks: Vec<String> = walk(&root).into_iter().filter(|path| std::fs::read(path).is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains("SENTINEL"))).map(|path| path.display().to_string()).collect();
+            assert!(leaks.is_empty(), "the key is in no file of kebbie's state: {leaks:?}");
+        }
+        assert!(crate::messages::load().iter().any(|message| message.about.as_deref() == Some(asked.id.as_str()) && message.text.contains("PHONE_KEY is set")), "the task hears only that it is set");
+        let again = sent(&Payload::Secret(Secret { address: phone.clone(), question: asked.id.clone(), value: "sk_test_OTHER".to_string() }));
+        assert_eq!(again.outcome, Outcome::Refused { reason: Reason::AlreadySettled }, "a settled question takes no second key: {}", again.text);
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    fn walk(dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir).into_iter().flatten().flatten().flat_map(|entry| {
+            let path = entry.path();
+            if path.is_dir() { walk(&path) } else { vec![path] }
+        }).collect()
     }
 
     #[test]
@@ -1262,7 +1331,7 @@ mod tests {
             let review_send = |_: &Caller, _: &ReviewSend| unreachable!();
             let start = |_: &Caller, _: &StartTask| unreachable!();
             let lead = |_: &Caller, _: &ToLead, _: &Payload| unreachable!();
-            round(&account.dir, 0, &accepts(word("answer-and-push")), ACCOUNT, &Hands { answer: &answer, push: &push, prompt: &prompt, idea: &idea, item_answers: &item_answers, start_item: &start_item, start: &start, item_edit: &item_edit, item_write: &item_write, review_open: &review_open, review_comments: &review_comments, review_read: &review_read, accept_subtask: &accept_subtask, found: &found, review_send: &review_send, mcp: &|_, _, _| unreachable!(), lead: &lead, relay: &relay, notify: &notify }, &now)
+            round(&account.dir, 0, &accepts(word("answer-and-push")), ACCOUNT, &Hands { answer: &answer, push: &push, prompt: &prompt, idea: &idea, item_answers: &item_answers, start_item: &start_item, start: &start, item_edit: &item_edit, item_write: &item_write, review_open: &review_open, review_comments: &review_comments, review_read: &review_read, accept_subtask: &accept_subtask, found: &found, review_send: &review_send, mcp: &|_, _, _| unreachable!(), secret: &|_| unreachable!(), lead: &lead, relay: &relay, notify: &notify }, &now)
         }));
         assert!(crashed.is_err());
         assert_eq!(seen.answers.borrow().len(), 1, "applied once, then cut off before it was recorded");
@@ -1621,13 +1690,13 @@ mod tests {
 
     #[test]
     fn hub_commands_drives_what_the_machine_takes_and_names_what_it_refuses() {
-        assert_eq!(accepts(HubCommands::default()), [Kind::Answer, Kind::ItemAnswer, Kind::ItemAnswers, Kind::Push, Kind::PromptAnswer, Kind::Idea, Kind::StartItem, Kind::FoundStart, Kind::FoundAdd, Kind::FoundKeep, Kind::Start, Kind::ItemEdit, Kind::FoundDismiss, Kind::ItemWrite, Kind::ReviewOpen, Kind::ReviewComments, Kind::ReviewRead, Kind::AcceptStep, Kind::AcceptSubtask, Kind::ReviewSend, Kind::LeadMessage, Kind::Away, Kind::Mcp], "every kind unless set");
+        assert_eq!(accepts(HubCommands::default()), [Kind::Answer, Kind::ItemAnswer, Kind::ItemAnswers, Kind::Secret, Kind::Push, Kind::PromptAnswer, Kind::Idea, Kind::StartItem, Kind::FoundStart, Kind::FoundAdd, Kind::FoundKeep, Kind::Start, Kind::ItemEdit, Kind::FoundDismiss, Kind::ItemWrite, Kind::ReviewOpen, Kind::ReviewComments, Kind::ReviewRead, Kind::AcceptStep, Kind::AcceptSubtask, Kind::ReviewSend, Kind::LeadMessage, Kind::Away, Kind::Mcp], "every kind unless set");
         assert_eq!(accepts(HubCommands::of(&[HubCommand::Edit])), [Kind::ItemEdit, Kind::FoundDismiss, Kind::ItemWrite]);
         assert_eq!(accepts(HubCommands::of(&[HubCommand::Lead])), [Kind::LeadMessage, Kind::Away], "the lead takes your messages and the away switch together");
         assert_eq!(not_taken(Kind::AcceptStep, "devbox", &accepts(word("answer"))), "Not done: devbox takes no reviews from the hub. Review it at the machine, or allow reviews in its kebbie settings.");
         assert_eq!(not_taken(Kind::ItemEdit, "devbox", &accepts(word("answer"))), "Not saved: devbox takes no edits from the hub. Edit it at the machine, or allow edits in its kebbie settings.");
-        assert_eq!(accepts(word("answer-and-push")), [Kind::Answer, Kind::ItemAnswer, Kind::ItemAnswers, Kind::Push, Kind::PromptAnswer]);
-        assert_eq!(accepts(word("answer")), [Kind::Answer, Kind::ItemAnswer, Kind::ItemAnswers, Kind::PromptAnswer], "a machine says it takes a send of all an item's answers, so the phone falls back to one at a time for one that does not");
+        assert_eq!(accepts(word("answer-and-push")), [Kind::Answer, Kind::ItemAnswer, Kind::ItemAnswers, Kind::Secret, Kind::Push, Kind::PromptAnswer]);
+        assert_eq!(accepts(word("answer")), [Kind::Answer, Kind::ItemAnswer, Kind::ItemAnswers, Kind::Secret, Kind::PromptAnswer], "a machine says it takes a send of all an item's answers, so the phone falls back to one at a time for one that does not");
         assert_eq!(accepts(HubCommands::of(&[HubCommand::Idea, HubCommand::Start])), [Kind::Idea, Kind::StartItem, Kind::FoundStart, Kind::FoundAdd, Kind::FoundKeep, Kind::Start]);
         assert!(accepts(HubCommands::OFF).is_empty());
         let off = accepts(HubCommands::OFF);

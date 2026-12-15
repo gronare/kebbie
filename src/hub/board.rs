@@ -225,12 +225,10 @@ fn question(item: &status::Item) -> Option<Question> {
     question_of(message, next, item.mock.as_ref())
 }
 
-// A key's Fill in takes no text on the phone: the key is typed only on the board at the machine.
+// A key's Fill in takes no note: the phone sends the key in a Secret command of its own, never as an answer's comment.
 fn phone_option(asked: &crate::messages::Question, index: usize, label: &str, meaning: &str) -> QuestionOption {
-    match asked.secret {
-        Some(_) if index == crate::secrets::FILL_IN => QuestionOption { label: label.to_string(), meaning: "only on the board at the machine".to_string(), comment: false },
-        _ => QuestionOption { label: label.to_string(), meaning: meaning.to_string(), comment: asked.comment.contains(&index) },
-    }
+    let comment = asked.comment.contains(&index) && !(asked.secret.is_some() && index == crate::secrets::FILL_IN);
+    QuestionOption { label: label.to_string(), meaning: meaning.to_string(), comment }
 }
 
 fn question_of(message: &crate::messages::Message, next: Option<&str>, mock: Option<&crate::mock::Read>) -> Option<Question> {
@@ -248,9 +246,10 @@ fn question_of(message: &crate::messages::Message, next: Option<&str>, mock: Opt
         links,
         plan_note: None,
         id: message.id.clone(),
-        text: if asked.secret.is_some() { format!("{} {}", message.text, crate::secrets::ON_THE_BOARD) } else { message.text.clone() },
+        text: message.text.clone(),
         options: asked.options.iter().enumerate().map(|(index, (label, meaning))| phone_option(asked, index, label, meaning)).collect(),
         recommend: u8::try_from(asked.recommend).ok().filter(|recommend| *recommend > 0),
+        secret: asked.secret.as_ref().map(|secret| secret.name.clone()),
         kept_for_user: asked.waits,
         plan: None,
         plan_at: None,
