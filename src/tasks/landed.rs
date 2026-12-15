@@ -395,6 +395,7 @@ pub(super) fn pass(state: &Path, world: &World, close: Close, tell: &mut dyn FnM
     let mut notes = Vec::new();
     for repo in world.repos {
         let Ok(pool) = slots(repo) else { continue };
+        crate::kebbie_questions::forget_gone(state, &name_of(repo), &pool.iter().filter_map(|slot| slot.task.clone()).collect::<Vec<_>>());
         if !pool.iter().any(|slot| slot.task.is_some()) || (stale(repo) && super::fetch(repo).is_err()) {
             continue;
         }
@@ -1002,6 +1003,26 @@ mod tests {
         let told = told.into_inner();
         assert_eq!(told.len(), 1, "the lead hears it once for the same head, though the task turns and prompts between rounds: {told:?}");
         assert!(told[0].0 == address && told[0].1.contains("still waits on a question of its own") && told[0].1.contains("kebbie done billing"), "{told:?}");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn kebbies_cards_about_a_task_gone_from_its_repos_worktrees_leave_the_inbox_by_themselves() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let repo = name_of(&dir);
+        let (open, gone, elsewhere) = (peers::address("billing", &repo), peers::address("refunds", &repo), peers::address("refunds", "another-repo"));
+        for address in [&open, &gone, &elsewhere] {
+            crate::kebbie_questions::ask_close(&state, address, &format!("{address} says it is done. Close it?")).unwrap();
+        }
+        let repos = [dir.clone()];
+        let seen = herdr(&slot, "working");
+        pass(&state, &world(&repos, &seen, &[], "false"), &mut |_, _| panic!("nothing landed"), &mut |_, _, _| {});
+        let left: Vec<String> = crate::kebbie_questions::load(&state).into_iter().map(|asked| asked.address).collect();
+        assert_eq!(left, [open.clone(), elsewhere], "the gone task's card goes; the open task's and another repo's stay");
+        on_main(&dir, &slot, &upstream);
+        finish(&dir, &slot, &upstream, &state, None).unwrap();
+        assert!(crate::kebbie_questions::load(&state).iter().all(|asked| asked.address != open), "closing the task takes its cards with it");
         cleanup(dir, origin, &slot);
     }
 

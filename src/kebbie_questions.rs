@@ -192,8 +192,21 @@ pub fn settle_stages(state: &Path, address: &str, stages: &[String]) {
 // Once its task is closed or dropped, nothing kebbie asked about it waits.
 pub fn forget(address: &str) {
     if let Ok(state) = state_dir() {
-        crate::verify_weigh::forget(&state, address);
-        let _ = changed(&state, |all| all.retain(|one| one.address != address));
+        forget_in(&state, address);
+    }
+}
+
+pub fn forget_in(state: &Path, address: &str) {
+    crate::verify_weigh::forget(state, address);
+    let _ = changed(state, |all| all.retain(|one| one.address != address));
+}
+
+// A task that left its repo's worktrees by any path takes kebbie's questions about it along; open is every task the repo's pool holds.
+pub fn forget_gone(state: &Path, repo: &str, open: &[String]) {
+    let gone = |address: &str| address.split_once('@').is_some_and(|(task, of)| of == repo && !open.iter().any(|open| open == task));
+    let addresses: Vec<String> = load(state).into_iter().map(|one| one.address).filter(|address| gone(address)).collect();
+    for address in addresses {
+        forget_in(state, &address);
     }
 }
 
