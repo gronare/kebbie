@@ -130,6 +130,9 @@ fn put(state: &Path, address: &str, kind: Kind, text: &str, stage: Option<&str>)
         }
         all.push(asked.clone());
     })?;
+    if !rings(kind) {
+        return Ok(asked);
+    }
     let repo = crate::repo::pooled_checkouts().into_iter().find(|repo| crate::repo::name_of(repo) == asked.address.split_once('@').map_or("", |(_, place)| place));
     if let Some(repo) = repo {
         crate::notify::send(&repo, &crate::notify::Notice::from(crate::notify::Event::Question, &asked.address, format!("{}: {}", asked.address, asked.text)));
@@ -138,6 +141,11 @@ fn put(state: &Path, address: &str, kind: Kind, text: &str, stage: Option<&str>)
         crate::hub::notices::send(&crate::hub::notices::About::Question { address: asked.address.clone(), text: asked.text.clone(), recommended: None }, None);
     }
     Ok(asked)
+}
+
+// A pushed task's check waits quietly under To check, so asking it sends no notice.
+fn rings(kind: Kind) -> bool {
+    kind != Kind::Solved
 }
 
 pub fn ask_verify(state: &Path, address: &str, text: &str, stage: Option<&str>) -> Result<Asked> {
@@ -396,6 +404,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kebbie-kq-{}-{}", std::process::id(), messages::new_id("t")));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn only_a_check_after_the_push_asks_without_a_notice() {
+        assert!(!rings(Kind::Solved));
+        assert!([Kind::Verify, Kind::Close, Kind::Server].into_iter().all(rings));
     }
 
     #[test]

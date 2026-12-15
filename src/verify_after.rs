@@ -140,7 +140,7 @@ pub fn hold(state: &Path, address: &str, pushed: Option<&str>) -> Option<String>
         eprintln!("kebbie could not keep that {address} waits on your verification: {error}");
     }
     crate::phase::record(state, address, "verify", &crate::phase::Event::VerifyAsked);
-    if let Err(error) = messages::to_lead_about(address, messages::ToLead::Notice, &format!("{address} is out and waits on the user's verification under Needs you: {}, asked because {why}. Verified closes it.", held.what)) {
+    if let Err(error) = messages::to_lead_about(address, messages::ToLead::Notice, &format!("{address} is out and waits on the user's verification under To check: {}, asked because {why}. Verified closes it.", held.what)) {
         eprintln!("Could not tell the lead: {error}");
     }
     Some(waits(&held.what))
@@ -151,7 +151,7 @@ fn tries(what: &str) -> String {
 }
 
 fn waits(what: &str) -> String {
-    format!("It waits on your verification under Needs you ({what}); Verified closes it.")
+    format!("It waits on your verification under To check ({what}); Verified closes it.")
 }
 
 // The user saw something wrong: the task fixes it, and only the push of the fix asks again.

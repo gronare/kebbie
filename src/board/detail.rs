@@ -153,7 +153,21 @@ fn wrapped_field(label: &str, text: &str, color: Color, width: usize, max_lines:
         .map(|(index, part)| field(if index == 0 { label } else { "" }, vec![Span::styled(part, style(color))])).collect()
 }
 
-// The page the task named to test, whole, whether or not its dev server runs now.
+// The check a pushed task waits on the user for: what to check, why only they can, and what landed.
+pub(super) fn check_lines(item: &Item, width: usize) -> Vec<Line<'static>> {
+    let Some(held) = item.check.as_ref().filter(|_| item.group() == crate::status::Group::ToCheck) else { return Vec::new() };
+    let mut lines = wrapped_field("check", &held.what, TEXT, width, 3);
+    if let Some(why) = &held.why {
+        lines.extend(wrapped_field("why you", why, SUBTEXT, width, 3));
+    }
+    if let Some(landed) = held.landed.as_deref().and_then(|landed| landed.lines().last()) {
+        lines.extend(wrapped_field("landed", landed, MUTED, width, 1));
+    }
+    lines.push(field("answer", vec![Span::styled(keys::key(Act::Card).to_string(), style(MAUVE)), Span::styled(" Verified closes it · Not yet · Something is wrong", style(SUBTEXT))]));
+    lines
+}
+
+// The page the task named to test, whether or not its dev server runs now.
 pub(super) fn test_line(item: &Item, width: usize) -> Vec<Line<'static>> {
     item.test_url.as_deref().map(|url| url_lines("test", Vec::new(), url, width)).unwrap_or_default()
 }
@@ -334,7 +348,7 @@ pub(super) fn named_urls(item: &Item, card: Option<&report::Card>) -> Vec<String
 // The row already says what the task wants and how far it got; unfolded it adds only where it lives, its links and its note.
 pub(super) fn unfolded_lines(app: &mut App, item: &Item, width: usize) -> Vec<Line<'static>> {
     let detail = app.detail(item).unwrap_or_default();
-    let mut lines = Vec::new();
+    let mut lines = check_lines(item, width);
     let branch = if detail.branch.is_empty() { item.name.clone() } else { detail.branch.clone() };
     let place = item.path.as_deref().map(|path| format!(" · {}", name_of(path))).unwrap_or_default();
     let made = item.queued.as_ref().map_or(String::new(), |queued| format!(", made from {} when it starts", queued.base));

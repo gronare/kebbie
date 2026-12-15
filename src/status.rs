@@ -31,11 +31,12 @@ pub enum Group {
     Idle,
     WaitingOn,
     Queued,
+    ToCheck,
     Parked,
 }
 
 impl Group {
-    pub const ALL: [Group; 10] = [Group::NeedsYou, Group::Working, Group::InReview, Group::ReadyToPush, Group::GoingOut, Group::CiRunning, Group::OnBranch, Group::Idle, Group::WaitingOn, Group::Queued];
+    pub const ALL: [Group; 11] = [Group::NeedsYou, Group::Working, Group::InReview, Group::ReadyToPush, Group::GoingOut, Group::CiRunning, Group::OnBranch, Group::Idle, Group::WaitingOn, Group::Queued, Group::ToCheck];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -49,6 +50,7 @@ impl Group {
             Group::Idle => "waiting-for-work",
             Group::WaitingOn => "waiting-on",
             Group::Queued => "queued",
+            Group::ToCheck => "to-check",
             Group::Parked => "parked",
         }
     }
@@ -65,6 +67,7 @@ impl Group {
             Group::Idle => "WAITING FOR WORK",
             Group::WaitingOn => "WAITING ON",
             Group::Queued => "QUEUED",
+            Group::ToCheck => "TO CHECK",
             Group::Parked => "PARKED",
         }
     }
@@ -209,6 +212,7 @@ pub struct Item {
     pub phase: Option<crate::phase::Record>,
     pub landed: Option<tasks::LandedUnsure>,
     pub ci_outside: Option<String>,
+    pub check: Option<crate::verify_after::Held>,
     pub ci_dismissed: Vec<Value>,
     pub unrecorded: Option<String>,
     pub push_left: Option<String>,
@@ -269,7 +273,7 @@ impl Item {
             name: wait.task.clone(), title, place: name_of(&wait.repo), repo: Some(wait.repo.clone()), path: None, workspace: None, agent: None, git: None,
             report: None, question: None, unanswered: false, asked: String::new(), ci: None, recover: None, routine: None, push_waits: None,
             queued: Some(Queued { after, blocked: wait.blocked.clone(), waiting, names, base, at, backlog: wait.backlog.is_some(), notes: wait.notes.clone() }),
-            held_by_draft: None, held_messages: 0, queued_from_you: Vec::new(), side_answers: Vec::new(), unsent_start: false, phase: None, landed: None, ci_outside: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(), mock: None,
+            held_by_draft: None, held_messages: 0, queued_from_you: Vec::new(), side_answers: Vec::new(), unsent_start: false, phase: None, landed: None, ci_outside: None, check: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(), mock: None,
         }
     }
 
@@ -446,10 +450,7 @@ impl Item {
             Phase::NeedsYou(Why::Failed) => Some("kebbie could not finish its push or close it; the lead has why".to_string()),
             Phase::NeedsYou(Why::LeftLine) => Some(self.left_note()),
             Phase::NeedsYou(Why::Unseen) => self.ci.as_ref().map(crate::ci::Watch::note),
-            Phase::NeedsYou(Why::Verify) => crate::lead::state_dir().ok().and_then(|state| {
-                let address = crate::peers::address(&self.name, &self.place);
-                crate::verify_after::waiting(&state, &address).then(|| crate::verify_after::load(&state, &address)).flatten()
-            }).map(|held| format!("check: {} · answer Verified to close it", held.what)),
+            Phase::NeedsYou(Why::Verify) => self.check.as_ref().map(|held| format!("check: {} · answer Verified to close it", held.what)),
             Phase::NeedsYou(Why::NotStaged) => Some(format!("kebbie could not put it on local main again within {} minutes; stage it once the main checkout is clear", tasks::STAGE_WAIT / 60)),
             _ => None,
         }
@@ -565,6 +566,7 @@ impl Item {
             Phase::Idle => Group::Idle,
             Phase::NeedsYou(Why::LeftLine) if self.lead_pushes() && self.left_times <= tasks::REPUSHES => Group::GoingOut,
             Phase::NeedsYou(Why::Failed) if self.lead_pushes() && self.git.as_ref().is_some_and(|git| git.ahead > 0) => Group::GoingOut,
+            Phase::NeedsYou(Why::Verify) => Group::ToCheck,
             Phase::NeedsYou(_) | Phase::CiRed { .. } => Group::NeedsYou,
             Phase::Ready { .. } if self.review_stopped() => Group::NeedsYou,
             Phase::Ready { .. } | Phase::Staged { .. } if self.reviewer_reading() => Group::InReview,
@@ -630,6 +632,12 @@ impl Item {
             Some(Phase::NeedsYou(Why::Unreported)) | None => 3,
             Some(_) => 1,
         }
+    }
+
+    // How long a pushed task's check has waited on the user, as its row says it.
+    pub fn out_for(&self, now: u64) -> Option<String> {
+        let since = self.phase.as_ref().filter(|_| self.group() == Group::ToCheck)?.since;
+        Some(format!("out {}", crate::next::waited(now.saturating_sub(since))))
     }
 
     // A turn under way has most likely taken up what the last report asked.
@@ -1330,6 +1338,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 unsent_start: state.as_deref().is_some_and(|state| crate::typing::unsent_in(state, &address).is_some()),
                 landed: state.as_deref().and_then(|state| tasks::landed_mark(state, &address, &slot.path)),
                 ci_outside: state.as_deref().and_then(|state| tasks::ci_outside_reason(state, &address)),
+                check: state.as_deref().filter(|state| crate::verify_after::waiting(state, &address)).and_then(|state| crate::verify_after::load(state, &address)),
                 ci_dismissed: state.as_deref().map(|state| tasks::ci_dismissed(state, &address)).unwrap_or_default(),
                 unrecorded: state.as_deref().and_then(|state| crate::evidence::unrecorded_for(state, &address, repo)),
                 push_left: state.as_deref().and_then(|state| tasks::push_left(state, &address)),
@@ -1420,6 +1429,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
             phase: None,
             landed: None,
             ci_outside: None,
+            check: None,
             ci_dismissed: Vec::new(),
             unrecorded: None,
             push_left: None,
@@ -1540,6 +1550,7 @@ pub(crate) mod tests {
             phase: None,
             landed: None,
             ci_outside: None,
+            check: None,
             ci_dismissed: Vec::new(),
             unrecorded: None,
             push_left: None,

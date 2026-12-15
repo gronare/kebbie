@@ -26,6 +26,7 @@ pub(super) fn group_color(group: Group) -> Color {
         Group::WaitingOn => MAUVE,
         Group::Queued => MAUVE,
         Group::Parked => MUTED,
+        Group::ToCheck => SUBTEXT,
     }
 }
 
@@ -78,6 +79,7 @@ pub(super) fn row_facts(item: &Item, pushing: Option<String>) -> String {
     }
     let Some(git) = &item.git else { return String::new() };
     let mut parts: Vec<String> = absence(item).map(str::to_string).into_iter().collect();
+    parts.extend(item.out_for(crate::messages::now()));
     parts.extend(item.git_error().map(|_| crate::status::GIT_UNREAD.to_string()));
     parts.extend(item.back_to_work());
     parts.extend(item.ci_note());
@@ -177,7 +179,7 @@ fn wrapped_row(icon: Span<'static>, name: &str, facts: &str, width: usize) -> Ve
 // The row's own line names one question at most, so a row holding more, or only kebbie's, says how many wait.
 fn questions_line(app: &App, item: &Item) -> Option<String> {
     let waiting = app.questions_on(item).len();
-    let named = usize::from(item.question.is_some());
+    let named = usize::from(item.question.is_some()) + usize::from(item.group() == Group::ToCheck);
     (waiting > named).then(|| if waiting == 1 { "1 question waits on you".to_string() } else { format!("{waiting} questions wait on you") })
 }
 
@@ -406,7 +408,9 @@ pub(super) fn work_lines(app: &mut App, width: usize, unfold: bool, height: usiz
         }
         let reads = if item.lead_pushes() { Vec::new() } else { app.subtask_reads(item) };
         lines.extend(step_lines(item, selected && open && unfold, width, cursor, &reads));
-        if let Some(wanted) = item.wanted(&keys::key(Act::Go).to_string()).or_else(|| accept_wanted(item)) {
+        if let Some(held) = item.check.as_ref().filter(|_| item.group() == Group::ToCheck) {
+            lines.push(under_row(&format!("check: {}", held.what), SUBTEXT, selected && open && unfold, width));
+        } else if let Some(wanted) = item.wanted(&keys::key(Act::Go).to_string()).or_else(|| accept_wanted(item)) {
             lines.push(under_row(&wanted, PEACH, selected && open && unfold, width));
         } else if let Some(waiting) = item.waiting() {
             lines.push(under_row(waiting, MUTED, selected && open && unfold, width));
@@ -776,6 +780,27 @@ mod tests {
                     assert!(!work.contains(lead), "{lead} is the lead's: {work}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_pushed_tasks_check_waits_under_to_check_and_out_of_needs_you_and_the_questions() {
+        let mut out = crate::status::tests::task(Some("idle"), Some("ready"), 0);
+        out.phase = Some(crate::phase::Record { phase: crate::phase::Phase::NeedsYou(crate::phase::Why::Verify), since: crate::messages::now() - 2 * 86_400, by: "verify".to_string(), from: None });
+        out.check = Some(crate::verify_after::Held { what: "send the lead a message from the phone".to_string(), why: Some("only your paired phone reaches the hub".to_string()), landed: Some("3f2a91c Let a phone message wait".to_string()), asked: Some("k1".to_string()), ..Default::default() });
+        let verify = format!(r#"{{"id":"k1","at":30,"from":"billing@web","to":"you","kind":"{}","text":"billing is out. Check: send the lead a message from the phone.","state":"asked","question":{{"options":[{{"label":"Verified","meaning":"closes it"}},{{"label":"Not yet","meaning":"later"}}],"recommend":0}}}}"#, crate::kebbie_questions::VERIFY_KIND);
+        assert_eq!((out.group(), out.wanted("enter")), (Group::ToCheck, None), "nothing is wanted of the user now");
+        for selected in [9, 0] {
+            let mut app = test_app(vec![out.clone()]);
+            app.questions = crate::messages::fold(&verify);
+            app.work_selected = selected;
+            let (rows, _) = render(&mut app, 120, 30);
+            let screen = rows.join("\n");
+            assert!(screen.contains("TO CHECK") && !screen.contains("NEEDS YOU"), "{screen}");
+            assert_eq!(app.s_question(&out), Some(0), "s on the row opens the check to answer it");
+            assert!(screen.contains("check: send the lead a message from the phone") && screen.contains("out 2 d"), "{screen}");
+            assert!(screen.contains("◌ 1 to check") && screen.contains("● 0 need you") && !screen.contains("? 1 question") && !screen.contains("question waits on you"), "the header counts the check apart from what needs an answer now: {screen}");
+            assert_eq!(screen.contains("why you") && screen.contains("only your paired phone reaches the hub") && screen.contains("3f2a91c Let a phone message wait") && screen.contains("Verified closes it · Not yet · Something is wrong"), selected == 0, "the selected row says why only the user can make it, what landed and how to answer: {screen}");
         }
     }
 

@@ -6,18 +6,24 @@ use crate::fetch;
 use crate::keys::{self, Act};
 use crate::status::Group;
 use super::{App, Page};
-use super::widgets::{BLUE, FAINT, GREEN, MANTLE, MAUVE, MUTED, PEACH, SURFACE, TEAL, YELLOW, bold, plural, style};
+use super::widgets::{BLUE, FAINT, GREEN, MANTLE, MAUVE, MUTED, PEACH, SUBTEXT, SURFACE, TEAL, YELLOW, bold, plural, style};
 
 fn pill(text: String, color: Color, lit: bool) -> Vec<Span<'static>> {
     let color = if lit { color } else { FAINT };
     vec![Span::styled(format!(" {text} "), Style::new().fg(color).bg(MANTLE)), Span::raw(" ")]
 }
 
+// A pushed task's check waits under To check, which counts it; the questions pill counts what needs an answer now.
+fn is_check(app: &App, question: &crate::messages::Message) -> bool {
+    app.tasks.iter().any(|item| item.group() == Group::ToCheck && item.check.as_ref().and_then(|held| held.asked.as_deref()) == Some(question.id.as_str()))
+}
+
 fn pills(app: &App, compact: bool) -> Vec<Span<'static>> {
     let count = |group: Group| app.tasks.iter().filter(|item| item.group() == group).count();
     let (needs, working, review, ready) = (count(Group::NeedsYou) + app.devices.len() + app.work_asks().len() + app.questions_without_row(), count(Group::Working), count(Group::InReview), count(Group::ReadyToPush));
     let ci = count(Group::CiRunning);
-    let questions = app.questions.len();
+    let checks = count(Group::ToCheck);
+    let questions = app.questions.iter().filter(|question| !is_check(app, question)).count();
     let accept: usize = app.tasks.iter().map(super::steps::accept_count).sum();
     let title = app.project.as_ref().map_or_else(|| "kebbie".to_string(), |project| format!("kebbie · {project}"));
     let mut spans = vec![Span::styled(title, bold(MAUVE)), Span::raw(if compact { "  " } else { "   " })];
@@ -26,7 +32,7 @@ fn pills(app: &App, compact: bool) -> Vec<Span<'static>> {
         if let Some(pill_text) = app.update_pill() {
             spans.extend(pill(pill_text.split(' ').next().unwrap_or_default().to_string(), MAUVE, true));
         }
-        for (shown, color, lit) in [(format!("● {needs}"), PEACH, needs > 0), (format!("◐ {working}"), BLUE, working > 0), (format!("◇ {review}"), TEAL, review > 0), (format!("✓ {ready}"), GREEN, ready > 0), (format!("◆ {accept}"), YELLOW, accept > 0), (format!("⧗ {ci}"), YELLOW, ci > 0), (format!("? {questions}"), YELLOW, questions > 0), (offers.clone().unwrap_or_default(), YELLOW, offers.is_some()), (format!("↻ {}", app.stale.len()), MAUVE, !app.stale.is_empty()), ("☾".to_string(), MAUVE, app.away)] {
+        for (shown, color, lit) in [(format!("● {needs}"), PEACH, needs > 0), (format!("◐ {working}"), BLUE, working > 0), (format!("◇ {review}"), TEAL, review > 0), (format!("✓ {ready}"), GREEN, ready > 0), (format!("◌ {checks}"), SUBTEXT, checks > 0), (format!("◆ {accept}"), YELLOW, accept > 0), (format!("⧗ {ci}"), YELLOW, ci > 0), (format!("? {questions}"), YELLOW, questions > 0), (offers.clone().unwrap_or_default(), YELLOW, offers.is_some()), (format!("↻ {}", app.stale.len()), MAUVE, !app.stale.is_empty()), ("☾".to_string(), MAUVE, app.away)] {
             if lit {
                 spans.extend(pill(shown, color, true));
             }
@@ -39,6 +45,9 @@ fn pills(app: &App, compact: bool) -> Vec<Span<'static>> {
         spans.extend(pill(format!("◇ {review} in review"), TEAL, true));
     }
     spans.extend(pill(format!("✓ {ready} ready to push"), GREEN, ready > 0));
+    if checks > 0 {
+        spans.extend(pill(format!("◌ {checks} to check"), SUBTEXT, true));
+    }
     if accept > 0 {
         spans.extend(pill(format!("◆ {accept} to accept"), YELLOW, true));
     }

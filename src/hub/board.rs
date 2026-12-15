@@ -32,7 +32,7 @@ pub struct Seen {
 
 fn group(group: status::Group) -> Option<Group> {
     Some(match group {
-        status::Group::NeedsYou => Group::NeedsYou,
+        status::Group::NeedsYou | status::Group::ToCheck => Group::NeedsYou,
         status::Group::Working | status::Group::GoingOut => Group::Working,
         status::Group::InReview => Group::ToReview,
         status::Group::ReadyToPush => Group::ReadyToPush,
