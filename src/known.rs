@@ -195,14 +195,7 @@ fn save_in(dir: &Path, address: &str, record: &Record) -> Result<()> {
     crate::state::write(&file_in(dir, address), record.to_json().to_string())
 }
 
-// kebbie started or resumed a session with this role; a resumed one is told, once it is free, what its new role brings.
-pub fn began(address: &str, role: &str, resumed: bool) {
-    if let Some(notice) = began_untold(address, role, resumed) {
-        tell_resumed(address, &notice);
-    }
-}
-
-// As began, but the resumed session's notice is returned for the caller to hold once its own prompt is in, as a notice delivered first makes Claude busy and loses the prompt pasted after it.
+// kebbie started or resumed a session with this role; a resumed one's notice of what its new role brings is returned for the caller to deliver, as a notice typed in first makes Claude busy and loses the prompt pasted after it, and the lead's goes to its SessionStart hook.
 pub fn began_untold(address: &str, role: &str, resumed: bool) -> Option<String> {
     let mut notice = None;
     let done = crate::lead::roles_dir().and_then(|dir| began_in(&dir, address, &snapshot(role), resumed, &mut |text| {

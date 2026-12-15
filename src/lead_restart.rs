@@ -254,9 +254,11 @@ pub fn handover_said(used: f64) -> String {
     format!("Restarted the lead on a new conversation that reads its handover first, as its context was {used:.0}% full.")
 }
 
+const HANDOVER_WHY: &str = "its context was nearly full, so it starts a new conversation from its handover";
+
 // Through kebbie_command, so the start records the version that runs it; a refusal comes back as an error, on which the keeper's round keeps its request and tries the restart again.
 pub fn restart_with_handover() -> Result<String> {
-    match crate::sh::attempt(&crate::peers::kebbie_command()?, &["lead", "--restart", "--anyway", "--handover"], None)? {
+    match crate::sh::attempt(&crate::peers::kebbie_command()?, &["lead", "--restart", "--anyway", "--handover", "--why", HANDOVER_WHY], None)? {
         Ok(said) => Ok(said),
         Err(error) if error.is_empty() => Err("kebbie lead --restart --handover failed".to_string()),
         Err(error) => Err(error),
@@ -274,11 +276,11 @@ pub fn outcome(ran: std::result::Result<String, String>) -> Result<String> {
 
 // Through kebbie_command, so the start records the version that runs it.
 pub fn restart_now() -> Result<String> {
-    outcome(crate::sh::attempt(&crate::peers::kebbie_command()?, &["lead", "--restart"], None)?)
+    outcome(crate::sh::attempt(&crate::peers::kebbie_command()?, &["lead", "--restart", "--why", "L on the board resumed it"], None)?)
 }
 
 pub fn fresh_now() -> Result<String> {
-    outcome(crate::sh::attempt(&crate::peers::kebbie_command()?, &["lead", "--restart", "--fresh"], None)?)
+    outcome(crate::sh::attempt(&crate::peers::kebbie_command()?, &["lead", "--restart", "--fresh", "--why", "L on the board started it on a new conversation"], None)?)
 }
 
 #[cfg(test)]

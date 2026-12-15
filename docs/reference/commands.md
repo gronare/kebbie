@@ -771,7 +771,7 @@ It is refused when the id is taken or config.toml does not parse.
 | Command | What it does |
 | --- | --- |
 | `kebbie lead` | Go to the lead Space, or back to the Space you came from when you are in it. |
-| `kebbie lead --restart [--anyway]` | Restart an idle lead's Claude on its current role and settings, resuming its conversation. |
+| `kebbie lead --restart [--anyway] [--why <reason>]` | Restart an idle lead's Claude on its current role and settings, resuming its conversation. |
 | `kebbie lead --restart --fresh` | Start the lead's Claude on a new conversation, with its role, settings and skills, in its folder. |
 | `kebbie lead --restart --handover` | Start the lead's Claude on a new conversation whose first prompt reads the handover it saved. |
 | `kebbie handover` | The lead saves its handover from stdin before kebbie starts it fresh. |
@@ -805,6 +805,7 @@ It is refused when the id is taken or config.toml does not parse.
 - It refuses with `Not restarted: <reason>` while the lead works, waits on a question, holds text you have not sent, has background work running (unless `--anyway`) or another kebbie restarts it.
 - It ends and starts only the Claude in the lead Space's chat pane, right of the board, and never sends keys to a pane where kebbie runs. It refuses when herdr lists the lead's Claude in another pane, or when the conversation it would resume runs in a Claude in another pane. After the start it checks that the chat pane runs the lead, that no other pane holds its conversation and that a board that ran still runs, and fails with what it found when one does not hold.
 - After `kebbie update` the keeper runs it by itself once the lead is free, unless `restart.auto` is off.
+- The lead's pane says why in one line as its Claude starts, `kebbie restarted the lead: <reason>`, whoever ran it: `--why` names the reason, as the keeper, the board's `L` and setup do, and without it the line says `kebbie lead --restart was run`. The lead gets the same line, and what its new role brings, in its context from its SessionStart hook, so nothing is typed into its prompt and no turn starts.
 - `--handover` starts it fresh as `--fresh` does, its first prompt telling it to read the handover `kebbie handover` saved in `lead-handover.md` in kebbie's state folder. Without one it refuses. The keeper runs it when the lead's context passes `restart.lead_context`; see [The lead never compacts](../explanation/lead-and-away-mode.md#the-lead-never-compacts).
 - `--fresh` refuses as `--restart` does. The old conversation stays on disk, and kebbie keeps the new one as the lead's. It is yours to run, never the lead's; `L` on the board does the same with `New conversation`. See [Starting the lead fresh](../explanation/lead-and-away-mode.md#starting-the-lead-fresh).
 

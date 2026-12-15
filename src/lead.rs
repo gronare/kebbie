@@ -104,7 +104,7 @@ pub fn show() -> Result<String> {
         Some(lead) => {
             herdr::focus_workspace(&lead)?;
             repair(&lead)?;
-            let chat = match restart(false, false, false) {
+            let chat = match restart(false, false, false, "setup ended and put it on the new kebbie") {
                 Ok(said) => said,
                 Err(why) => why.strip_prefix(REFUSED).map_or(why.clone(), |why| format!("The lead keeps running for now: {}.", why.trim_end_matches('.'))),
             };
@@ -199,11 +199,14 @@ pub fn tool_hook(input: &str) -> String {
 }
 
 pub fn tool_answer_on(home: Option<&Path>, caller: &crate::permit::Caller, state: Option<&Path>, input: &str, now: u64, watcher: bool) -> String {
+    let payload = crate::hooks::Payload::parse(input);
+    if payload.event() == Some("SessionStart") {
+        return started_answer(state.and_then(|state| take_restarted(state, Some(payload.session_id().unwrap_or_default()))).as_ref(), home.and_then(|home| old_memory(home, &payload)));
+    }
     let answer = memory_answer_on(home, input, &|| state.map_or(Ok(false), |state| crate::word::covers_in(state, "a rule in the lead's memory", now)));
     if !answer.is_empty() || *caller != crate::permit::Caller::Lead {
         return answer;
     }
-    let payload = crate::hooks::Payload::parse(input);
     let kebbie = crate::peers::kebbie_command().unwrap_or_else(|_| "kebbie".to_string());
     let denied = crate::lead_runs::answer(&payload, &kebbie).or_else(|| state.and_then(|state| crate::lead_hands::answer_in(state, &payload, now, watcher)));
     crate::hooks::Answer::deny_if(denied).render()
@@ -409,29 +412,105 @@ fn cd_line(dir: &Path) -> String {
 }
 
 // herdr's agent start has no cwd and runs Claude where the pane's shell is, and herdr's restore uses the pane's last cwd, so the shell goes to the lead's folder first.
-fn start_chat(pane: &str, session: Session, first: Option<&str>) -> Result<()> {
+fn start_chat(pane: &str, session: Session, first: Option<&str>, why: Option<&str>) -> Result<()> {
     let (role, text) = role_file()?;
-    crate::known::began(LEAD_LABEL, &text, matches!(session, Session::Resume(_)));
+    let state = state_dir()?;
+    let notice = crate::known::began_untold(LEAD_LABEL, &text, matches!(session, Session::Resume(_)));
+    match why {
+        Some(why) => hold_restarted(&state, &Restarted { session: session_id(&session).to_string(), why: why.to_string(), notice })?,
+        None => notice.iter().for_each(|notice| crate::known::tell_resumed(LEAD_LABEL, notice)),
+    }
+    let started = launch_chat(pane, &session, &role, first, &state);
+    // A failed start drops what it held, so no later start shows a restart that did not happen.
+    let untaken = take_restarted(&state, None);
+    if started.is_ok() && let Some(untaken) = untaken {
+        crate::known::tell_resumed(LEAD_LABEL, &untaken.context());
+    }
+    started
+}
+
+fn launch_chat(pane: &str, session: &Session, role: &Path, first: Option<&str>, state: &Path) -> Result<()> {
     let profile = profile_in(&crate::profiles::dir(), config::lead_profile()?.as_deref()).unwrap_or_else(|error| {
         eprintln!("kebbie: {error}; the lead starts on Claude Code's own model (kebbie doctor)");
         None
     });
     let settings = write_settings(&roles_dir()?, LEAD_LABEL, &with_advisor(&settings(&peers::kebbie_command()?), profile.as_ref(), &crate::advisor::chosen))?;
-    let args = chat_args(&role, &settings, &session, profile.as_ref(), first);
+    let args = chat_args(role, &settings, session, profile.as_ref(), first);
     if let Some(first) = first {
         crate::word::note_typed(first);
     }
     tasks::wait_for_prompt(pane)?;
-    herdr::run_in_pane(pane, &cd_line(&lead_dir()?))?;
+    let dir = lead_dir()?;
+    if !shell_in(pane, &dir) {
+        herdr::run_in_pane(pane, &cd_line(&dir))?;
+    }
     if matches!(session, Session::New(_)) {
-        crate::usage::forget_lead_context(&state_dir()?);
+        crate::usage::forget_lead_context(state);
     }
     Agent::Claude.start("lead", pane, &args.iter().map(String::as_str).collect::<Vec<_>>(), true)?;
-    crate::state::write(&session_file()?, session_id(&session))
+    crate::state::write(&session_file()?, session_id(session))
+}
+
+// Each cd typed into the chat pane is one more line drawn there, so a shell already in the lead's folder gets none.
+fn shell_in(pane: &str, dir: &Path) -> bool {
+    let shell = herdr::process_info(pane).ok().and_then(|info| info["shell_pid"].as_u64());
+    shell.and_then(|pid| fs::read_link(format!("/proc/{pid}/cwd")).ok()).is_some_and(|cwd| cwd == dir || dir.canonicalize().is_ok_and(|dir| cwd == dir))
+}
+
+const RESTARTED_FILE: &str = "lead-restarted.json";
+
+// Why kebbie restarted the lead, and what its new role brings, as the lead's SessionStart hook hands them over: the user reads the line in the lead's pane, the lead has both in its context, and nothing is typed into its prompt.
+#[derive(Debug, PartialEq)]
+pub struct Restarted {
+    pub session: String,
+    pub why: String,
+    pub notice: Option<String>,
+}
+
+impl Restarted {
+    pub fn line(&self) -> String {
+        format!("kebbie restarted the lead: {}.", self.why.trim_end_matches('.'))
+    }
+
+    pub fn context(&self) -> String {
+        let said = format!("kebbie restarted you, the lead: {}.", self.why.trim_end_matches('.'));
+        match &self.notice {
+            Some(notice) => format!("{said} {notice}"),
+            None => said,
+        }
+    }
+}
+
+pub fn hold_restarted(state: &Path, held: &Restarted) -> Result<()> {
+    crate::state::write(&state.join(RESTARTED_FILE), json!({ "session": held.session, "why": held.why, "notice": held.notice }).to_string())
+}
+
+// Whoever removes the file has it, so the hook and the restart's own check after the start never both tell it; the hook takes only its own conversation's.
+pub fn take_restarted(state: &Path, session: Option<&str>) -> Option<Restarted> {
+    let file = state.join(RESTARTED_FILE);
+    let held: Value = serde_json::from_str(&fs::read_to_string(&file).ok()?).ok()?;
+    if session.is_some_and(|session| held["session"].as_str() != Some(session)) {
+        return None;
+    }
+    fs::remove_file(&file).ok()?;
+    Some(Restarted { session: held["session"].as_str()?.to_string(), why: held["why"].as_str()?.to_string(), notice: held["notice"].as_str().map(str::to_string) })
+}
+
+// The lead's SessionStart answer: the restart's line shown to the user, and with it, in the lead's context, the restart and the old memory's word.
+pub fn started_answer(restarted: Option<&Restarted>, memory: Option<String>) -> String {
+    let context: Vec<String> = restarted.map(Restarted::context).into_iter().chain(memory).collect();
+    if context.is_empty() {
+        return String::new();
+    }
+    let mut answer = json!({ "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": context.join("\n\n") } });
+    if let Some(restarted) = restarted {
+        answer["systemMessage"] = json!(restarted.line());
+    }
+    answer.to_string()
 }
 
 fn new_chat(pane: &str) -> Result<()> {
-    start_chat(pane, Session::New(tasks::new_session_id()?), None)
+    start_chat(pane, Session::New(tasks::new_session_id()?), None, None)
 }
 
 // The lead's directory is its own, so its newest conversation there is the lead's; the recorded one wins unless a newer one exists, as after /clear.
@@ -610,10 +689,13 @@ fn after_restart(chat: &str, session: &str, board_before: Option<&str>) -> Resul
 }
 
 // Every restart of the lead, by hand, from the board or from the keeper, holds this lock, so two never end and start its pane together.
-pub fn restart(anyway: bool, fresh: bool, handover: bool) -> Result<String> {
+pub fn restart(anyway: bool, fresh: bool, handover: bool, why: &str) -> Result<String> {
     let _lock = lead_lock()?;
-    restart_locked(anyway, fresh, handover)
+    restart_locked(anyway, fresh, handover, why)
 }
+
+// A `kebbie lead --restart` run without --why, as by hand or by a keeper on an older kebbie.
+pub const UNNAMED_WHY: &str = "kebbie lead --restart was run";
 
 pub const HANDOVER: &str = "lead-handover.md";
 
@@ -703,7 +785,7 @@ pub fn restart_refusal() -> Result<()> {
     ready(false).map(|_| ())
 }
 
-fn restart_locked(anyway: bool, fresh: bool, handover: bool) -> Result<String> {
+fn restart_locked(anyway: bool, fresh: bool, handover: bool, why: &str) -> Result<String> {
     let first = if handover { Some(handover_first()?) } else { None };
     let first = with_promises(first, handover || fresh);
     let Some(Ready { lead, pane, running, board }) = ready(anyway)? else { return Ok("No lead is running, so there is nothing to restart.".to_string()) };
@@ -722,10 +804,10 @@ fn restart_locked(anyway: bool, fresh: bool, handover: bool) -> Result<String> {
     }
     close_messages(places(&lead)?.messages.as_deref())?;
     let id = session_id(&session).to_string();
-    let (how, started) = match start_chat(&pane, session, first.as_deref()) {
+    let (how, started) = match start_chat(&pane, session, first.as_deref(), Some(why)) {
         Err(error) if error.starts_with(crate::agent::claude::RESUME_FAILED) => {
             let fresh = tasks::new_session_id()?;
-            start_chat(&pane, Session::New(fresh.clone()), with_promises(None, true).as_deref())?;
+            start_chat(&pane, Session::New(fresh.clone()), with_promises(None, true).as_deref(), Some(why))?;
             (FRESH_AFTER_FAILED_RESUME, fresh)
         }
         other => other.map(|()| (how, id))?,
@@ -1081,6 +1163,45 @@ pub fn chat_hidden(board_pane: &str) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lead_restart_shows_why_in_the_leads_pane_and_hands_its_notice_over_without_typing() {
+        let state = crate::sh::test_dir("lead-restarted");
+        let resumed = json!({ "hook_event_name": "SessionStart", "source": "resume", "cwd": "/s/lead", "session_id": "s1" }).to_string();
+        let held = |session: &str, why: &str, notice: Option<&str>| hold_restarted(&state, &Restarted { session: session.to_string(), why: why.to_string(), notice: notice.map(str::to_string) }).unwrap();
+        held("s0", "kebbie update put it on what it installed", None);
+        assert_eq!(tool_answer_on(None, &crate::permit::Caller::Lead, Some(&state), &resumed, 0, false), "", "a reason held for another conversation is never shown at this one's start");
+        held("s1", "kebbie update put it on what it installed (Claude Code 2.1.347 → 2.1.348)", Some("You were resumed with the role of kebbie 0.45."));
+        let said: Value = serde_json::from_str(&tool_answer_on(None, &crate::permit::Caller::Lead, Some(&state), &resumed, 0, false)).unwrap();
+        assert_eq!(said["systemMessage"], "kebbie restarted the lead: kebbie update put it on what it installed (Claude Code 2.1.347 → 2.1.348).", "the user reads why in the lead's pane");
+        let context = said["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+        assert!(context.starts_with("kebbie restarted you, the lead: kebbie update") && context.contains("You were resumed with the role of kebbie 0.45."), "the lead has the reason and its notice in context, with no prompt typed: {context}");
+        assert_eq!(said["hookSpecificOutput"]["hookEventName"], "SessionStart");
+        assert_eq!(tool_answer_on(None, &crate::permit::Caller::Lead, Some(&state), &resumed, 0, false), "", "told once: a later resume of the same Claude hears nothing again");
+        held("s2", "L on the board resumed it", None);
+        assert_eq!(take_restarted(&state, None).map(|held| held.context()), Some("kebbie restarted you, the lead: L on the board resumed it.".to_string()), "what the hook never took, the restart takes back to tell the lead");
+        assert_eq!(take_restarted(&state, None), None);
+    }
+
+    #[test]
+    fn every_restart_of_the_leads_claude_names_why_and_types_no_notice_into_its_prompt() {
+        let source = include_str!("lead.rs");
+        let body = |name: &str| { let start = source.find(&format!("\nfn {name}(")).unwrap(); &source[start..start + source[start..].find("\n}\n").unwrap()] };
+        assert!(body("restart_locked").starts_with("\nfn restart_locked(anyway: bool, fresh: bool, handover: bool, why: &str)"), "a restart cannot run without a reason");
+        assert_eq!(body("restart_locked").matches("start_chat(").count(), body("restart_locked").matches(", Some(why))").count(), "each start in a restart carries it");
+        let start = body("start_chat");
+        assert!(!start.contains("known::began(") && start.contains("began_untold(") && start.find("hold_restarted(").unwrap() < start.find("launch_chat(").unwrap(), "a restart's notice is held for the SessionStart hook, never typed into the lead's prompt once it is free");
+        assert!(start.contains("let untaken = take_restarted(&state, None);\n    if started.is_ok() && let Some(untaken) = untaken {"), "what the hook did not take is told after a start and dropped after a failed one");
+        assert!(body("launch_chat").contains("if !shell_in(pane, &dir) {"), "a shell already in the lead's folder gets no cd line typed");
+        let main = include_str!("main.rs");
+        assert!(main.contains("arguments.value(\"--why\").unwrap_or(lead::UNNAMED_WHY)"), "kebbie lead --restart run by hand still says why");
+        for (file, text) in [("lead_restart.rs", include_str!("lead_restart.rs")), ("restart.rs", include_str!("restart.rs"))] {
+            let code = &text[..text.find("\n#[cfg(test)]").unwrap()];
+            for call in code.split("&[\"lead\", \"--restart\"").skip(1) {
+                assert!(call[..call.find(']').unwrap()].contains("\"--why\""), "{file}: every lead restart kebbie starts names its reason");
+            }
+        }
+    }
 
     pub const USERS_WORD: &str = "When the user asks for something, do it. Everything below is a default for when the user hasn't spoken; the user's word overrides it.";
 
@@ -1804,7 +1925,7 @@ mod tests {
     fn every_start_of_the_leads_claude_records_a_session_id() {
         let source = include_str!("lead.rs");
         let body = |name: &str| { let start = source.find(&format!("\nfn {name}(")).unwrap(); &source[start..start + source[start..].find("\n}\n").unwrap()] };
-        assert!(body("start_chat").contains("crate::state::write(&session_file()?"));
+        assert!(body("launch_chat").contains("crate::state::write(&session_file()?"));
         for caller in ["repair", "create"] {
             assert!(body(caller).contains("new_chat(") && !body(caller).contains("start_chat("), "{caller}");
         }

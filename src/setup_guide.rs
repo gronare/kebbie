@@ -2222,7 +2222,7 @@ pub fn board(overlay: bool) -> Result<String> {
             _ => println!("{}\n", guide.text()),
         }
         if !matches!(next, Next::Quit) && in_herdr() {
-            let _ = crate::lead::restart(false, false, false);
+            let _ = crate::lead::restart(false, false, false, "setup ended and put it on the new kebbie");
         }
     }
     crate::board::run(overlay, None)

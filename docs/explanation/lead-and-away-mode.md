@@ -161,6 +161,8 @@ A message without a reset kebbie can read takes the reset of the session or week
 
 The lead reads its role and settings when it starts. `kebbie lead --restart` rewrites them and resumes the same conversation under the new role, so an update never costs you the lead's context.
 
+As the resumed Claude draws its conversation, one line in the lead's pane says why: `kebbie restarted the lead: kebbie update put it on what it installed (Claude Code 2.1.347 → 2.1.348, kebbie update)`, or `L on the board resumed it`. The lead has the reason, and what its new role brings, in its context from its SessionStart hook, so no notice is typed into its prompt after the resume and no second turn scrolls the pane. A start that fails drops the held reason, so it never shows at a later start.
+
 It goes ahead only while the lead is idle, not waiting on a question, without text you have not sent in its input box and without background work running (`--anyway` cuts that off).
 
 After `kebbie update` you do not run it yourself: the keeper restarts the lead a minute after it is idle and you are out of its pane, and `L` on the board does it at once when you pick `Resume this conversation`. With `restart.auto = false` only `L` and the command do. See [Restarting the lead after an update](updates-and-restarts.md#restarting-the-lead-after-an-update).
@@ -207,7 +209,7 @@ The share comes from Claude Code's status line for the lead. So the line, and th
 
 The lead always runs in `lead` in the state directory, or in `KEBBIE_LEAD_DIR`. Claude Code never remembers that you trust your home folder, so a lead started there would ask "Do you trust this folder?" on every start.
 
-- Before each start of the lead's Claude, from `kebbie lead`, `kebbie lead --restart` or the keeper's restart after an update, kebbie moves the chat pane's shell to that folder with `cd`. herdr then keeps that folder as the pane's, so its own restore after a reboot resumes the lead there too.
+- Before each start of the lead's Claude, from `kebbie lead`, `kebbie lead --restart` or the keeper's restart after an update, kebbie moves the chat pane's shell to that folder with `cd`, unless the shell is there already. herdr then keeps that folder as the pane's, so its own restore after a reboot resumes the lead there too.
 - The board always starts in the same folder, and going to the lead restarts a board that runs elsewhere.
 
 ## A lead from another folder moves there

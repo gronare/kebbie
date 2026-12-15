@@ -721,9 +721,9 @@ fn wait_for_agent(pane: &str, name: &str) -> Result<()> {
 }
 
 // The bool is whether the agent resumed its conversation, as the lead starts a new one when it has none to resume.
-fn perform(pane: &Pane, own: Option<&Path>, session: &str, lead: bool) -> Result<(tasks::Started, bool)> {
-    if lead {
-        return match sh::attempt(&crate::peers::kebbie_command()?, &["lead", "--restart", "--anyway"], None)? {
+fn perform(pane: &Pane, own: Option<&Path>, session: &str, lead: Option<&str>) -> Result<(tasks::Started, bool)> {
+    if let Some(why) = lead {
+        return match sh::attempt(&crate::peers::kebbie_command()?, &["lead", "--restart", "--anyway", "--why", why], None)? {
             Ok(said) => Ok((tasks::Started::Ready, said.contains(crate::lead::RESUMING))),
             Err(stderr) if stderr.is_empty() => Err("kebbie lead --restart failed".to_string()),
             Err(stderr) => Err(stderr),
@@ -757,6 +757,17 @@ fn perform(pane: &Pane, own: Option<&Path>, session: &str, lead: bool) -> Result
         }
     };
     started.map(|started| (started, true))
+}
+
+// What the lead's pane says kebbie restarted it for, in every mode a round runs in.
+pub fn lead_why(mode: Mode, reasons: &[String]) -> String {
+    let reasons = if reasons.is_empty() { String::new() } else { format!(" ({})", reasons.join(", ")) };
+    match mode {
+        Mode::Update => format!("kebbie update put it on what it installed{reasons}"),
+        Mode::Routine { .. } => format!("it ran older code{reasons} and was idle"),
+        Mode::Manual { .. } => format!("kebbie restart was run{reasons}"),
+        Mode::Restore => format!("herdr's restore had left off kebbie's role and settings{reasons}"),
+    }
 }
 
 fn resume_command(agent: Agent) -> &'static str {
@@ -1168,7 +1179,7 @@ pub fn run_counted(mode: Mode, memory: &mut Memory, only: Option<&str>, counted:
             lines.push(Line { reasons: if verdict.stale() { reasons.clone() } else { Vec::new() }, ..line(&verdict) });
             continue;
         }
-        let done = SessionLock::take(&state, &session).and_then(|_lock| perform(&pane, process.cwd.as_deref(), &session, lead));
+        let done = SessionLock::take(&state, &session).and_then(|_lock| perform(&pane, process.cwd.as_deref(), &session, lead.then(|| lead_why(mode, &reasons)).as_deref()));
         let record = after_restart(record, done.is_ok().then(|| spawned(&pane)).flatten());
         if note_attempt(&mut restarted, &session, record, &done) {
             crate::state::write(&restarted_file(&state)?, Value::Object(restarted.clone()).to_string())?;
@@ -1625,7 +1636,7 @@ mod tests {
         let reasons = ["Claude Code 2.1.325 → 2.1.326".to_string()];
         assert_eq!(restarted_said("lead", Agent::Claude, &reasons, &tasks::Started::Ready, false), "Restarted lead with a new conversation, as it ran older code (Claude Code 2.1.325 → 2.1.326) and had none to resume.");
         let lead = include_str!("lead.rs").split("\n#[cfg(test)]").next().unwrap();
-        assert!(lead.contains("Err(error) if error.starts_with(crate::agent::claude::RESUME_FAILED) => {\n            let fresh = tasks::new_session_id()?;\n            start_chat(&pane, Session::New(fresh.clone()), with_promises(None, true).as_deref())?;"), "a lead whose resume falls back to its shell starts a new conversation in the same pane");
+        assert!(lead.contains("Err(error) if error.starts_with(crate::agent::claude::RESUME_FAILED) => {\n            let fresh = tasks::new_session_id()?;\n            start_chat(&pane, Session::New(fresh.clone()), with_promises(None, true).as_deref(), Some(why))?;"), "a lead whose resume falls back to its shell starts a new conversation in the same pane");
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -1699,13 +1710,25 @@ mod tests {
     }
 
     #[test]
+    fn a_lead_restart_says_what_started_it_in_every_mode() {
+        let reasons = ["Claude Code 2.1.347 → 2.1.348".to_string(), KEBBIE_UPDATE.to_string()];
+        for (mode, opens) in [(Mode::Update, "kebbie update"), (Mode::Routine { min_idle: 60 }, "it ran older code"), (Mode::Manual { all: false }, "kebbie restart was run"), (Mode::Restore, "herdr's restore")] {
+            let why = lead_why(mode, &reasons);
+            assert!(why.starts_with(opens) && why.contains("(Claude Code 2.1.347 → 2.1.348, kebbie update)"), "{mode:?}: {why}");
+        }
+        assert_eq!(lead_why(Mode::Manual { all: true }, &[]), "kebbie restart was run");
+        let source = include_str!("restart.rs");
+        assert!(source.contains("perform(&pane, process.cwd.as_deref(), &session, lead.then(|| lead_why(mode, &reasons)).as_deref())"), "the round hands the lead's restart its reason");
+    }
+
+    #[test]
     fn a_lead_restart_starts_its_claude_in_the_leads_own_folder() {
         let source = include_str!("lead.rs");
-        let start = &source[source.find("\nfn start_chat(").unwrap()..];
+        let start = &source[source.find("\nfn launch_chat(").unwrap()..];
         let start = &start[..start.find("\n}\n").unwrap()];
-        let cd = start.find("cd_line(&lead_dir()?)").expect("the pane's shell goes to the lead's folder");
+        let cd = start.find("cd_line(&dir)").expect("the pane's shell goes to the lead's folder");
         assert!(cd < start.find("Agent::Claude.start(").unwrap(), "herdr starts Claude where the shell is, so a lead started from a renamed or other folder would stay outside its own");
-        assert!(source[source.find("\nfn restart_locked(").unwrap()..].split("\n}\n").next().unwrap().contains("start_chat(&pane, session, first.as_deref())"), "L goes through start_chat");
+        assert!(source[source.find("\nfn restart_locked(").unwrap()..].split("\n}\n").next().unwrap().contains("start_chat(&pane, session, first.as_deref(), Some(why))"), "L goes through start_chat");
     }
 
     #[test]

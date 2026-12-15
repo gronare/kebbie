@@ -421,7 +421,7 @@ mod tests {
         let paste = &typing[typing.find("    fn paste(&mut self, text: &str) -> Result<()> {\n        crate::word").unwrap()..];
         assert!(paste.find("note_typed(").unwrap() < paste.find("herdr::paste(").unwrap(), "the start box's paste too");
         let lead = include_str!("lead.rs");
-        let start = &lead[lead.find("fn start_chat(").unwrap()..];
+        let start = &lead[lead.find("fn launch_chat(").unwrap()..];
         assert!(start.find("note_typed(first)").unwrap() < start.find("Agent::Claude.start(").unwrap(), "the lead's first prompt is kebbie's, at a start, a restart or a handover");
     }
 }
