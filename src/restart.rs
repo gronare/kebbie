@@ -1027,6 +1027,11 @@ fn ours(pane: &Pane, process: Option<&Process>, lead_space: Option<&str>) -> boo
     (lead_space.is_some() && pane.workspace.as_deref() == lead_space) || process.and_then(|process| process.cwd.as_deref()).or(pane.cwd.as_deref()).and_then(tasks::task_at).is_some()
 }
 
+// Only the Claude in the lead Space's chat pane is the lead; the board's pane can list one too, as while the board runs a side fork.
+fn in_chat(pane: &Pane, chat: Option<&str>) -> bool {
+    chat == Some(pane.pane.as_str())
+}
+
 pub fn run_counted(mode: Mode, memory: &mut Memory, only: Option<&str>, counted: &mut dyn FnMut(usize, usize)) -> Result<Vec<Line>> {
     let (auto, idle_minutes) = config::restart_settings()?;
     let mode = match mode {
@@ -1041,6 +1046,7 @@ pub fn run_counted(mode: Mode, memory: &mut Memory, only: Option<&str>, counted:
     };
     let changes = Changes::gather(&state, at);
     let lead_space = lead::lead_workspace(&herdr::workspaces()?);
+    let lead_chat = lead_space.as_deref().and_then(lead::chat_pane);
     let mut asked = load_asked(&state);
     let mut restarted = load_restarted(&state);
     let mut live: HashMap<String, u32> = HashMap::new();
@@ -1058,6 +1064,10 @@ pub fn run_counted(mode: Mode, memory: &mut Memory, only: Option<&str>, counted:
         counted(index, total);
         let line = |verdict: &Verdict| Line { label: pane.label.clone(), said: verdict.words(auto), stale: verdict.stale(), reasons: Vec::new() };
         let lead = lead_space.is_some() && pane.workspace == lead_space;
+        if lead && !in_chat(&pane, lead_chat.as_deref()) {
+            lines.push(line(&Verdict::Skip(format!("it runs in the lead Space outside the lead's chat pane{}", lead_chat.as_deref().map(|chat| format!(" {chat}")).unwrap_or_default()))));
+            continue;
+        }
         let task = process.as_ref().and_then(|process| process.cwd.as_deref()).or(pane.cwd.as_deref()).and_then(tasks::task_at);
         if pane.agent == Agent::Codex && (lead || task.is_none()) {
             lines.push(line(&Verdict::Skip("kebbie restarts a Codex only in a task".to_string())));
@@ -1240,6 +1250,18 @@ pub fn now_cli(all: bool) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_claude_in_the_leads_chat_pane_restarts_as_the_lead() {
+        let pane = |id: &str| Pane::from_agent(&json!({ "agent": "claude", "pane_id": id, "workspace_id": "w_lead", "agent_session": { "value": "s1" } })).unwrap();
+        assert!(in_chat(&pane("p_chat"), Some("p_chat")));
+        assert!(!in_chat(&pane("p_board"), Some("p_chat")), "the board's pane is never restarted as the lead");
+        assert!(!in_chat(&pane("p_chat"), None), "no chat pane, no lead to restart");
+        let source = include_str!("restart.rs");
+        let start = source.find("\npub fn run_counted(").unwrap();
+        let body = &source[start..start + source[start..].find("\n}\n").unwrap()];
+        assert!(body.contains("if lead && !in_chat(&pane, lead_chat.as_deref())"), "{body}");
+    }
 
     #[test]
     fn only_the_lead_and_task_sessions_are_kebbies_to_restart() {
@@ -1603,7 +1625,7 @@ mod tests {
         let reasons = ["Claude Code 2.1.325 → 2.1.326".to_string()];
         assert_eq!(restarted_said("lead", Agent::Claude, &reasons, &tasks::Started::Ready, false), "Restarted lead with a new conversation, as it ran older code (Claude Code 2.1.325 → 2.1.326) and had none to resume.");
         let lead = include_str!("lead.rs").split("\n#[cfg(test)]").next().unwrap();
-        assert!(lead.contains("Err(error) if error.starts_with(crate::agent::claude::RESUME_FAILED) => {\n            start_chat(&pane, Session::New(tasks::new_session_id()?), with_promises(None, true).as_deref())?;"), "a lead whose resume falls back to its shell starts a new conversation in the same pane");
+        assert!(lead.contains("Err(error) if error.starts_with(crate::agent::claude::RESUME_FAILED) => {\n            let fresh = tasks::new_session_id()?;\n            start_chat(&pane, Session::New(fresh.clone()), with_promises(None, true).as_deref())?;"), "a lead whose resume falls back to its shell starts a new conversation in the same pane");
         std::fs::remove_dir_all(home).unwrap();
     }
 

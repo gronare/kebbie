@@ -171,12 +171,17 @@ pub fn panes_in(workspace_id: &str) -> Result<Vec<Value>> {
 
 // The command a pane runs in the foreground, as argv; none while its shell waits at the prompt.
 pub fn foreground(pane_id: &str) -> Result<Option<Vec<String>>> {
-    let info = call(&["pane", "process-info", "--pane", pane_id])?["process_info"].clone();
-    let process = &info["foreground_processes"][0];
-    if process.is_null() || process["pid"] == info["shell_pid"] {
-        return Ok(None);
+    Ok(foreground_in(&call(&["pane", "process-info", "--pane", pane_id])?["process_info"]))
+}
+
+// herdr lists the whole foreground group in no set order, a board's claude -p child or a Claude's MCP servers among it, so the group's leader is what the shell runs.
+fn foreground_in(info: &Value) -> Option<Vec<String>> {
+    let processes = info["foreground_processes"].as_array()?;
+    let process = processes.iter().find(|process| !info["foreground_process_group_id"].is_null() && process["pid"] == info["foreground_process_group_id"]).or(processes.first())?;
+    if process["pid"] == info["shell_pid"] {
+        return None;
     }
-    Ok(Some(process["argv"].as_array().into_iter().flatten().filter_map(|arg| arg.as_str().map(str::to_string)).collect()))
+    Some(process["argv"].as_array().into_iter().flatten().filter_map(|arg| arg.as_str().map(str::to_string)).collect())
 }
 
 pub fn process_info(pane_id: &str) -> Result<Value> {
@@ -323,6 +328,15 @@ pub fn ready(agent: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_foreground_is_the_groups_leader_wherever_herdr_lists_it() {
+        let info = json!({ "shell_pid": 1, "foreground_process_group_id": 3, "foreground_processes": [{ "argv": ["claude", "-p"], "pid": 4 }, { "argv": ["kebbie", "board"], "pid": 3 }] });
+        assert_eq!(foreground_in(&info), Some(vec!["kebbie".to_string(), "board".to_string()]), "a board's claude -p child is not what the pane runs");
+        assert_eq!(foreground_in(&json!({ "shell_pid": 1, "foreground_processes": [{ "argv": ["claude"], "pid": 2 }] })), Some(vec!["claude".to_string()]));
+        assert_eq!(foreground_in(&json!({ "shell_pid": 1, "foreground_process_group_id": 1, "foreground_processes": [{ "argv": ["bash"], "pid": 1 }] })), None);
+        assert_eq!(foreground_in(&json!({ "shell_pid": 1, "foreground_processes": [] })), None);
+    }
 
     #[test]
     fn every_agent_name_kebbie_starts_is_one_herdr_accepts() {

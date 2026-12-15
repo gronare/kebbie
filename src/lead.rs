@@ -549,6 +549,55 @@ pub fn lead_agent<'a>(agents: &'a [Value], lead: &str) -> Option<&'a Value> {
     agents.iter().find(|agent| agent["agent"] == Agent::Claude.kind() && agent["workspace_id"].as_str() == Some(lead))
 }
 
+// The board's pane shows up as a Claude while it runs a side fork on the lead's conversation, so only the Claude in the chat pane is the lead's, and one elsewhere with none there is refused.
+fn chat_claude<'a>(agents: &'a [Value], lead: &str, chat: Option<&str>) -> Result<Option<&'a Value>> {
+    let claudes: Vec<&Value> = agents.iter().filter(|agent| agent["agent"] == Agent::Claude.kind() && agent["workspace_id"].as_str() == Some(lead)).collect();
+    if let Some(own) = claudes.iter().find(|agent| chat.is_some() && agent["pane_id"].as_str() == chat) {
+        return Ok(Some(own));
+    }
+    match (claudes.first().and_then(|agent| agent["pane_id"].as_str()), chat) {
+        (None, _) => Ok(None),
+        (Some(pane), Some(chat)) => Err(refused(&format!("herdr lists the lead's Claude in pane {pane}, not in its chat pane {chat}; kebbie restarts only the chat pane"))),
+        (Some(pane), None) => Err(refused(&format!("herdr lists the lead's Claude in pane {pane}, and with no board beside it kebbie cannot tell its chat pane; go to the lead Space so kebbie puts the board back"))),
+    }
+}
+
+// The lead Space's chat pane, the only pane a lead restart ends and starts.
+pub fn chat_pane(lead: &str) -> Option<String> {
+    places(lead).ok()?.chat
+}
+
+// A side fork (claude -p) or the board itself reports a conversation without holding it; any other Claude on it in another pane would make two leads on one conversation.
+fn holds_conversation(argv: &[String]) -> bool {
+    argv.first().is_some_and(|program| !program.ends_with("kebbie")) && !argv.iter().any(|arg| arg == "-p" || arg == "--print" || arg == "--fork-session")
+}
+
+fn held_in<'a>(agents: &'a [Value], session: &str, pane: &str, foreground: impl Fn(&str) -> Option<Vec<String>>) -> Option<&'a str> {
+    agents.iter()
+        .filter(|agent| agent["agent_session"]["value"].as_str() == Some(session))
+        .filter_map(|agent| agent["pane_id"].as_str())
+        .find(|other| *other != pane && foreground(other).is_some_and(|argv| holds_conversation(&argv)))
+}
+
+fn held_elsewhere(session: &str, pane: &str) -> Result<Option<String>> {
+    Ok(held_in(&herdr::agents()?, session, pane, |other| herdr::foreground(other).ok().flatten()).map(str::to_string))
+}
+
+// After a restart exactly one Claude holds the lead's conversation, in the chat pane, and a board that ran before still runs.
+fn after_restart(chat: &str, session: &str, board_before: Option<&str>) -> Result<()> {
+    let mut wrong = Vec::new();
+    if herdr::foreground(chat)?.is_none() {
+        wrong.push(format!("the chat pane {chat} is at its shell"));
+    }
+    if let Some(other) = held_elsewhere(session, chat)? {
+        wrong.push(format!("a second Claude holds its conversation {session} in pane {other}"));
+    }
+    if let Some(board) = board_before.filter(|board| !runs_kebbie(board, "board")) {
+        wrong.push(format!("the board no longer runs in its pane {board}"));
+    }
+    if wrong.is_empty() { Ok(()) } else { Err(format!("Restarted the lead in {chat}, but {}; see the lead Space", wrong.join(" and "))) }
+}
+
 // Every restart of the lead, by hand, from the board or from the keeper, holds this lock, so two never end and start its pane together.
 pub fn restart(anyway: bool, fresh: bool, handover: bool) -> Result<String> {
     let _lock = lead_lock()?;
@@ -610,20 +659,22 @@ struct Ready {
     lead: String,
     pane: String,
     running: bool,
+    board: Option<String>,
 }
 
 // The lead's pane when a restart may go ahead, None when no lead runs, and the plain refusal otherwise.
 fn ready(anyway: bool) -> Result<Option<Ready>> {
     let Some(lead) = lead_workspace(&herdr::workspaces()?) else { return Ok(None) };
     let agents = herdr::agents()?;
-    let agent = lead_agent(&agents, &lead);
+    let at = places(&lead)?;
+    let agent = chat_claude(&agents, &lead, at.chat.as_deref())?;
     let pane = match with_draft(restart_verdict(agent), || draft_of(agent)) {
         Restart::Working => return Err(refused(&busy(agent))),
         Restart::Asking => return Err(refused("the lead is waiting on a question")),
         Restart::Drafted => return Err(refused("the lead's input box holds text you have not sent")),
         Restart::Go => agent.and_then(|agent| agent["pane_id"].as_str()).ok_or("The lead's Claude has no pane")?.to_string(),
         // Its Claude already gone, the lead's chat pane at a shell prompt still takes the resumed conversation.
-        Restart::Nothing => match places(&lead)?.chat.filter(|pane| herdr::foreground(pane).ok().flatten().is_none()) {
+        Restart::Nothing => match at.chat.clone().filter(|pane| herdr::foreground(pane).ok().flatten().is_none()) {
             Some(pane) => pane,
             None => return Ok(None),
         },
@@ -632,7 +683,8 @@ fn ready(anyway: bool) -> Result<Option<Ready>> {
     if !running.is_empty() {
         return Err(refused(&format!("the lead has background work running ({})", running.join(", "))));
     }
-    Ok(Some(Ready { lead, pane, running: agent.is_some() }))
+    let board = at.board.filter(|board| runs_kebbie(board, "board"));
+    Ok(Some(Ready { lead, pane, running: agent.is_some(), board }))
 }
 
 // What the board asks before it offers the restart: the same refusals a restart gives.
@@ -643,7 +695,7 @@ pub fn restart_refusal() -> Result<()> {
 fn restart_locked(anyway: bool, fresh: bool, handover: bool) -> Result<String> {
     let first = if handover { Some(handover_first()?) } else { None };
     let first = with_promises(first, handover || fresh);
-    let Some(Ready { lead, pane, running }) = ready(anyway)? else { return Ok("No lead is running, so there is nothing to restart.".to_string()) };
+    let Some(Ready { lead, pane, running, board }) = ready(anyway)? else { return Ok("No lead is running, so there is nothing to restart.".to_string()) };
     let (session, how) = if handover {
         (Session::New(tasks::new_session_id()?), "with a new conversation that reads its handover first; its earlier one stays on disk")
     } else if fresh {
@@ -651,17 +703,23 @@ fn restart_locked(anyway: bool, fresh: bool, handover: bool) -> Result<String> {
     } else {
         previous_session()?
     };
+    if let Some(other) = held_elsewhere(session_id(&session), &pane)? {
+        return Err(refused(&format!("its conversation {} still runs in pane {other}, and resuming it in {pane} would make two Claudes on one conversation; quit the one in {other}", session_id(&session))));
+    }
     if running {
         Agent::Claude.end(&pane)?;
     }
     close_messages(places(&lead)?.messages.as_deref())?;
-    let how = match start_chat(&pane, session, first.as_deref()) {
+    let id = session_id(&session).to_string();
+    let (how, started) = match start_chat(&pane, session, first.as_deref()) {
         Err(error) if error.starts_with(crate::agent::claude::RESUME_FAILED) => {
-            start_chat(&pane, Session::New(tasks::new_session_id()?), with_promises(None, true).as_deref())?;
-            FRESH_AFTER_FAILED_RESUME
+            let fresh = tasks::new_session_id()?;
+            start_chat(&pane, Session::New(fresh.clone()), with_promises(None, true).as_deref())?;
+            (FRESH_AFTER_FAILED_RESUME, fresh)
         }
-        other => other.map(|()| how)?,
+        other => other.map(|()| (how, id))?,
     };
+    after_restart(&pane, &started, board.as_deref())?;
     Ok(format!("{RESTARTED} with its current role and settings, {how}."))
 }
 
@@ -1696,6 +1754,38 @@ mod tests {
         let agents = [json!({ "agent": "claude", "workspace_id": "w_1", "pane_id": "p_1" }), json!({ "agent": "codex", "workspace_id": "w_lead", "pane_id": "p_2" }), json!({ "agent": "claude", "workspace_id": "w_lead", "pane_id": "p_3" })];
         assert_eq!(lead_agent(&agents, "w_lead").unwrap()["pane_id"], "p_3");
         assert!(lead_agent(&agents[..2], "w_lead").is_none());
+    }
+
+    #[test]
+    fn the_lead_to_restart_is_the_claude_in_the_chat_pane_and_never_one_in_the_boards() {
+        let board = json!({ "agent": "claude", "workspace_id": "w_lead", "pane_id": "p_board", "agent_session": { "value": "s1" } });
+        let chat = json!({ "agent": "claude", "workspace_id": "w_lead", "pane_id": "p_chat", "agent_session": { "value": "s1" } });
+        let both = [board.clone(), chat];
+        assert_eq!(chat_claude(&both, "w_lead", Some("p_chat")).unwrap().unwrap()["pane_id"], "p_chat", "the board's pane listed first is passed over");
+        let elsewhere = chat_claude(std::slice::from_ref(&board), "w_lead", Some("p_chat")).unwrap_err();
+        assert!(elsewhere.contains("pane p_board, not in its chat pane p_chat"), "{elsewhere}");
+        assert!(chat_claude(std::slice::from_ref(&board), "w_lead", None).unwrap_err().contains("go to the lead Space so kebbie puts the board back"));
+        assert!(chat_claude(&[], "w_lead", Some("p_chat")).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_conversation_is_held_elsewhere_only_by_a_claude_that_runs_it_there() {
+        let agents = [json!({ "pane_id": "p_board", "agent_session": { "value": "s1" } }), json!({ "pane_id": "p_chat", "agent_session": { "value": "s1" } })];
+        let argv = |words: &[&str]| Some(words.iter().map(|word| (*word).to_string()).collect::<Vec<_>>());
+        assert_eq!(held_in(&agents, "s1", "p_chat", |_| argv(&["claude", "--resume", "s1"])), Some("p_board"), "two Claudes on one conversation");
+        assert_eq!(held_in(&agents, "s1", "p_chat", |_| argv(&["/bin/kebbie", "board"])), None, "the board only reports it");
+        assert_eq!(held_in(&agents, "s1", "p_chat", |_| argv(&["claude", "-p", "--resume", "s1", "--fork-session"])), None, "a side fork reads it");
+        assert_eq!(held_in(&agents, "s1", "p_chat", |_| None), None, "a pane at its shell holds nothing");
+        assert_eq!(held_in(&agents, "s2", "p_chat", |_| argv(&["claude"])), None);
+    }
+
+    #[test]
+    fn a_restart_checks_the_conversation_before_it_ends_the_lead_and_the_space_after_it_starts() {
+        let source = include_str!("lead.rs");
+        let start = source.find("\nfn restart_locked(").unwrap();
+        let body = &source[start..start + source[start..].find("\n}\n").unwrap()];
+        let held = body.find("held_elsewhere(").unwrap();
+        assert!(held < body.find("Agent::Claude.end(").unwrap() && body.rfind("after_restart(").unwrap() > body.rfind("start_chat(").unwrap(), "{body}");
     }
 
     #[test]

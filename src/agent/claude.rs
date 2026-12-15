@@ -246,9 +246,17 @@ pub fn end_claude(pane: &str) -> Result<()> {
     end_agent("Claude", pane)
 }
 
+// Escape and ctrl-c quit a board as readily as an agent, so a pane whose foreground is kebbie is never sent them.
 pub(crate) fn end_agent(name: &str, pane: &str) -> Result<()> {
+    if herdr::foreground(pane)?.is_some_and(|argv| runs_kebbie(&argv)) {
+        return Err(format!("{name} is not what runs in {pane}: kebbie does, and kebbie sends it no escape or ctrl-c"));
+    }
     end_with(|key| herdr::send_keys(pane, &[key]), || Ok(herdr::foreground(pane)?.is_none()), || std::thread::sleep(Duration::from_millis(500)), 10, EXIT_WATCH)
         .map_err(|_| format!("{name} in {pane} did not exit within a minute of escape and ctrl-c; see what holds it there"))
+}
+
+fn runs_kebbie(argv: &[String]) -> bool {
+    argv.first().is_some_and(|program| program.ends_with("kebbie"))
 }
 
 // A Claude that took the ctrl-c can take many seconds to save and run its exit hooks, and the resume must follow it rather than give up on a pane it leaves as a bare shell.
@@ -624,6 +632,16 @@ pub(crate) fn reviewer_settings(kebbie: &str, sandbox: bool) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    #[test]
+    fn ending_an_agent_never_sends_keys_to_a_pane_that_runs_kebbie() {
+        let argv = |words: &[&str]| words.iter().map(|word| (*word).to_string()).collect::<Vec<_>>();
+        assert!(runs_kebbie(&argv(&["/home/u/.local/bin/kebbie", "board"])) && !runs_kebbie(&argv(&["claude", "--resume", "s1"])));
+        let source = include_str!("claude.rs");
+        let start = source.find("fn end_agent(").unwrap();
+        let body = &source[start..start + source[start..].find("\n}\n").unwrap()];
+        assert!(body.find("runs_kebbie(").unwrap() < body.find("end_with(").unwrap(), "{body}");
+    }
 
     #[test]
     fn the_mock_reader_keeps_the_artifact_server_and_may_only_read_comments() {

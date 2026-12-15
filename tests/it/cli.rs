@@ -1105,7 +1105,7 @@ fn sessions(lab: &Lab) -> Sessions {
          'pane process-info') if [ -f \"$d/ended-$4\" ]; then cat \"$d/answers/shell.json\"; elif [ -f \"$d/answers/process-$4.json\" ]; then cat \"$d/answers/process-$4.json\"; else cat \"$d/answers/process.json\"; fi; exit 0;;\n\
          'pane send-keys') touch \"$d/ended-$3\"; echo '{{\"result\":{{}}}}'; exit 0;;\n\
          'pane read') if [ -f \"$d/ended-$3\" ]; then echo 'you@host $'; else printf '%s\\n' '────────────────────' '❯ ' '────────────────────'; fi; exit 0;;\n\
-         'agent start') rm -f \"$d/ended-$7\"; echo '{{\"result\":{{}}}}'; exit 0;;\n\
+         'agent start') rm -f \"$d/ended-$7\"; if [ -f \"$d/answers/after-p_board.json\" ]; then mv \"$d/answers/after-p_board.json\" \"$d/answers/process-p_board.json\"; fi; echo '{{\"result\":{{}}}}'; exit 0;;\n\
          'pane run') echo '{{\"result\":{{}}}}'; exit 0;;\n\
          esac\n\
          key=\"$1-$2\"\nif [ -f \"$d/answers/$key.json\" ]; then cat \"$d/answers/$key.json\"; exit 0; fi\necho '{{\"error\":{{\"code\":\"not_faked\",\"message\":\"the fake herdr has no answer\"}}}}' >&2\nexit 1\n",
@@ -2017,7 +2017,7 @@ fn idle_lead(lab: &Lab) {
          'pane process-info') if [ -f \"$d/ended-$4\" ]; then cat \"$d/answers/shell.json\"; elif [ -f \"$d/answers/process-$4.json\" ]; then cat \"$d/answers/process-$4.json\"; else cat \"$d/answers/process.json\"; fi; exit 0;;\n\
          'pane send-keys') touch \"$d/ended-$3\"; echo '{{\"result\":{{}}}}'; exit 0;;\n\
          'pane read') if [ -f \"$d/ended-$3\" ]; then echo 'you@host $'; else printf '%s\\n' '────────────────────' '❯ ' '────────────────────'; fi; exit 0;;\n\
-         'agent start') rm -f \"$d/ended-$7\"; echo '{{\"result\":{{}}}}'; exit 0;;\n\
+         'agent start') rm -f \"$d/ended-$7\"; if [ -f \"$d/answers/after-p_board.json\" ]; then mv \"$d/answers/after-p_board.json\" \"$d/answers/process-p_board.json\"; fi; echo '{{\"result\":{{}}}}'; exit 0;;\n\
          'pane run') echo '{{\"result\":{{}}}}'; exit 0;;\n\
          esac\n\
          key=\"$1-$2\"\nif [ -f \"$d/answers/$key.json\" ]; then cat \"$d/answers/$key.json\"; exit 0; fi\necho '{{\"error\":{{\"code\":\"not_faked\",\"message\":\"the fake herdr has no answer\"}}}}' >&2\nexit 1\n",
@@ -2081,6 +2081,78 @@ fn restart_fresh_starts_the_lead_on_a_new_conversation_and_keeps_the_old_one_on_
     fs::write(lab.root.join("answers/agent-list.json"), r#"{"result":{"agents":[{"name":"lead","agent":"claude","workspace_id":"w_lead","pane_id":"p_lead","agent_status":"working","interactive_ready":true}]}}"#).unwrap();
     let refused = run(&["lead", "--restart", "--fresh"]);
     assert!(!refused.status.success() && stderr(&refused).contains("Not restarted: the lead is working."), "{}", stderr(&refused));
+}
+
+// The board's side fork makes herdr list a Claude on the lead's conversation in the board's pane, ahead of the lead's own.
+fn board_listed_as_claude(lab: &Lab, chat_listed: bool) {
+    idle_lead(lab);
+    let board = r#"{"name":"lead","agent":"claude","workspace_id":"w_lead","pane_id":"p_board","agent_status":"idle","interactive_ready":true,"agent_session":{"value":"s-old"}}"#;
+    let chat = r#",{"name":"lead","agent":"claude","workspace_id":"w_lead","pane_id":"p_lead","agent_status":"idle","interactive_ready":true,"agent_session":{"value":"s-old"}}"#;
+    fs::write(lab.root.join("answers/agent-list.json"), format!(r#"{{"result":{{"agents":[{board}{}]}}}}"#, if chat_listed { chat } else { "" })).unwrap();
+    fs::write(lab.root.join("answers/process-p_board.json"), r#"{"result":{"process_info":{"shell_pid":1,"foreground_process_group_id":3,"foreground_processes":[{"argv":["claude","-p","--resume","s-old","--fork-session"],"pid":4},{"argv":["/usr/bin/kebbie","board"],"pid":3}]}}}"#).unwrap();
+    fs::write(lab.state.join("lead-session"), "s-old").unwrap();
+}
+
+fn lead_transcript(lab: &Lab) {
+    let lead = lab.state.join("lead");
+    let slug: String = lead.to_string_lossy().chars().map(|character| if character.is_ascii_alphanumeric() { character } else { '-' }).collect();
+    let transcripts = lab.home.join(".claude/projects").join(slug);
+    fs::create_dir_all(&transcripts).unwrap();
+    fs::write(transcripts.join("s-old.jsonl"), "{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n").unwrap();
+}
+
+fn touched(lab: &Lab, pane: &str) -> Vec<Vec<String>> {
+    lab.herdr_calls().into_iter().filter(|call| matches!(&call[..2], [a, b] if (a == "pane" && (b == "send-keys" || b == "run")) || (a == "agent" && b == "start")) && call.iter().any(|arg| arg == pane)).collect()
+}
+
+#[test]
+fn a_lead_restart_ends_and_starts_only_the_claude_in_the_chat_pane_never_the_boards() {
+    let lab = Lab::new("lead-restart-board-pane");
+    board_listed_as_claude(&lab, true);
+    let restarted = lab.command().env_remove("CLAUDE_CONFIG_DIR").args(["lead", "--restart", "--anyway"]).output().unwrap();
+    assert!(restarted.status.success(), "{}\n{}", stdout(&restarted), stderr(&restarted));
+    assert_eq!(touched(&lab, "p_board"), Vec::<Vec<String>>::new(), "the board's pane is never sent keys nor started in");
+    assert!(lab.herdr_calls().iter().any(|call| call[..2] == ["pane", "send-keys"] && call.iter().any(|arg| arg == "p_lead")), "the old lead in the chat pane is ended: {:?}", lab.herdr_calls());
+    assert_eq!(lead_starts(&lab).len(), 1, "the lead starts once, in its chat pane");
+}
+
+#[test]
+fn a_lead_restart_refuses_when_the_only_claude_herdr_lists_is_outside_the_chat_pane() {
+    let lab = Lab::new("lead-restart-elsewhere");
+    board_listed_as_claude(&lab, false);
+    let refused = lab.command().env_remove("CLAUDE_CONFIG_DIR").args(["lead", "--restart", "--anyway"]).output().unwrap();
+    assert!(!refused.status.success() && stderr(&refused).contains("Not restarted: herdr lists the lead's Claude in pane p_board, not in its chat pane p_lead"), "{}\n{}", stdout(&refused), stderr(&refused));
+    assert_eq!(touched(&lab, "p_board"), Vec::<Vec<String>>::new());
+    assert!(lead_starts(&lab).is_empty());
+}
+
+#[test]
+fn a_lead_restart_refuses_to_resume_a_conversation_a_claude_in_another_pane_holds() {
+    let lab = Lab::new("lead-restart-held");
+    board_listed_as_claude(&lab, true);
+    fs::write(lab.root.join("answers/process-p_board.json"), r#"{"result":{"process_info":{"shell_pid":1,"foreground_processes":[{"argv":["claude","--resume","s-old"],"pid":3}]}}}"#).unwrap();
+    lead_transcript(&lab);
+    let refused = lab.command().env_remove("CLAUDE_CONFIG_DIR").args(["lead", "--restart", "--anyway"]).output().unwrap();
+    assert!(!refused.status.success() && stderr(&refused).contains("its conversation s-old still runs in pane p_board"), "{}\n{}", stdout(&refused), stderr(&refused));
+    assert!(lead_starts(&lab).is_empty(), "no second Claude on one conversation");
+    assert_eq!(touched(&lab, "p_board"), Vec::<Vec<String>>::new());
+}
+
+#[test]
+fn a_lead_restart_says_so_when_the_board_is_gone_or_a_second_claude_holds_the_conversation_after_it() {
+    let lab = Lab::new("lead-restart-after");
+    board_listed_as_claude(&lab, true);
+    lead_transcript(&lab);
+    fs::write(lab.root.join("answers/after-p_board.json"), r#"{"result":{"process_info":{"shell_pid":1,"foreground_processes":[]}}}"#).unwrap();
+    let gone = lab.command().env_remove("CLAUDE_CONFIG_DIR").args(["lead", "--restart", "--anyway"]).output().unwrap();
+    assert!(!gone.status.success() && stderr(&gone).contains("Restarted the lead in p_lead, but the board no longer runs in its pane p_board"), "{}\n{}", stdout(&gone), stderr(&gone));
+
+    let lab = Lab::new("lead-restart-after-two");
+    board_listed_as_claude(&lab, true);
+    lead_transcript(&lab);
+    fs::write(lab.root.join("answers/after-p_board.json"), r#"{"result":{"process_info":{"shell_pid":1,"foreground_processes":[{"argv":["claude","--resume","s-old"],"pid":5}]}}}"#).unwrap();
+    let two = lab.command().env_remove("CLAUDE_CONFIG_DIR").args(["lead", "--restart", "--anyway"]).output().unwrap();
+    assert!(!two.status.success() && stderr(&two).contains("a second Claude holds its conversation s-old in pane p_board"), "{}\n{}", stdout(&two), stderr(&two));
 }
 
 #[test]
