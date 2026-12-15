@@ -232,6 +232,53 @@ pub fn report_as(state: &Path, caller: &crate::permit::Caller, words: &str, now:
     Ok(format!("Case {id} goes to the fault watcher now, ahead of every other case. Open your reply with that: the fault is reported and its fix starts from the watcher. Only then repair the live case by hand, if that is cheap and safe, as a stopgap, never as the fix. Its verdict comes to you as a message: tell the user what it found and which task fixes it."))
 }
 
+pub fn withdraw(case: &str) -> Result<String> {
+    withdraw_as(&crate::lead::state_dir()?, &crate::permit::caller(), case)
+}
+
+pub const WITHDRAWN: &str = "withdrawn by the lead: filed by mistake";
+
+// Only a case the lead pointed out, still waiting, is withdrawn: the watcher's own cases are its to weigh.
+pub fn withdraw_as(state: &Path, caller: &crate::permit::Caller, id: &str) -> Result<String> {
+    use crate::permit::Caller;
+    if !matches!(caller, Caller::User | Caller::Lead) {
+        return Err(format!("kebbie fault withdraw is the lead's: it withdraws a case the lead filed by mistake; {} cannot", crate::permit::describe(caller)));
+    }
+    change(state, |store| {
+        let waiting = || store.cases.iter().filter(|case| case.settled.is_none() && case.pointed).map(|case| case.id.as_str()).collect::<Vec<_>>().join(", ");
+        let Some(case) = store.cases.iter().find(|case| case.id == id) else {
+            return Err(format!("The fault watcher keeps no case {id}; kebbie faults lists the cases waiting for it"));
+        };
+        if let Some(outcome) = &case.settled {
+            return Err(format!("Case {id} is settled already ({outcome}), so there is nothing to withdraw"));
+        }
+        if !case.pointed {
+            let open = waiting();
+            let open = if open.is_empty() { "none waits now".to_string() } else { format!("these wait: {open}") };
+            return Err(format!("Case {id} came from {}, not from kebbie fault, so it stays with the fault watcher; only a case the lead filed is withdrawn, and {open}", case.source.word()));
+        }
+        let case = store.cases.iter_mut().find(|case| case.id == id).expect("found above");
+        case.settled = Some(WITHDRAWN.to_string());
+        let words = case.words.clone();
+        store.asked.retain(|asked| asked.case != id);
+        Ok(format!("Case {id} is withdrawn, and the fault watcher will not weigh it: \"{words}\""))
+    })?
+}
+
+// The cases still waiting for the watcher, one line each, newest last.
+pub fn pending_lines(state: &Path) -> String {
+    let waiting = pending(state);
+    if waiting.is_empty() {
+        return "No case waits for the fault watcher.".to_string();
+    }
+    let mut lines = vec!["Waiting for the fault watcher (kebbie fault withdraw <case> withdraws one the lead filed by mistake):".to_string()];
+    lines.extend(waiting.iter().map(|case| {
+        let pointed = if case.pointed { "  pointed out" } else { "" };
+        format!("{}  from {}{pointed}  {}", case.id, case.from, clipped(&flat(&case.words), 100))
+    }));
+    lines.join("\n")
+}
+
 pub fn pending(state: &Path) -> Vec<Case> {
     load(state).cases.into_iter().filter(|case| case.settled.is_none()).collect()
 }

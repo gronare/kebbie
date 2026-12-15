@@ -642,3 +642,34 @@ fn kebbie_issues_shows_each_issues_state_and_fix_task_in_one_list() {
     assert!(rows.as_array().unwrap().iter().any(|row| row["id"] == "aa0001" && row["state"] == "fixing in fault-aa0001" && row["seen"] == 1 && row["fix"] == "fault-aa0001"));
     fs::remove_dir_all(state).unwrap();
 }
+
+#[test]
+fn the_lead_withdraws_a_case_it_filed_by_mistake_and_kebbie_faults_lists_what_waits() {
+    let state = state("withdraw");
+    let lead = crate::permit::Caller::Lead;
+    let mistake = add_pointed(&state, "list", 10).unwrap();
+    let real = add_pointed(&state, "the board froze after the push", 11).unwrap();
+    let watched = add_case(&state, &NewCase { source: Source::Incident, from: "keeper", words: "the push line stalled twice", context: "", fingerprint: None }, 12).unwrap().unwrap();
+    let listed = pending_lines(&state);
+    assert!(listed.contains(&format!("{mistake}  from")) && listed.contains("pointed out  list") && listed.contains("kebbie fault withdraw <case>"), "{listed}");
+    let task = crate::permit::Caller::Task("billing@app".to_string());
+    assert!(withdraw_as(&state, &task, &mistake).unwrap_err().contains("is the lead's"));
+    assert!(withdraw_as(&state, &lead, &watched).unwrap_err().contains("stays with the fault watcher"), "the watcher's own case is not the lead's to withdraw");
+    assert!(withdraw_as(&state, &lead, "c99").unwrap_err().contains("keeps no case c99"));
+    assert!(withdraw_as(&state, &lead, &mistake).unwrap().contains("is withdrawn"));
+    assert!(withdraw_as(&state, &lead, &mistake).unwrap_err().contains("settled already"));
+    let waiting: Vec<String> = pending(&state).into_iter().map(|case| case.id).collect();
+    assert_eq!(waiting, vec![real.clone(), watched], "only the withdrawn case left the watcher's queue");
+    let running = add_pointed(&state, "the lead asked me twice", 13).unwrap();
+    let held: Vec<Case> = pending(&state).into_iter().filter(|case| case.id == running || case.id == real).collect();
+    withdraw_as(&state, &lead, &running).unwrap();
+    let heard = std::cell::RefCell::new(Vec::new());
+    let acted = std::cell::RefCell::new(Vec::new());
+    let answer = format!("case: {running}\nverdict: new\nreason: r\n\ncase: {real}\nverdict: ignore\nreason: busy\n");
+    let act = |case: &Case, _: &Verdict| { acted.borrow_mut().push(case.id.clone()); Ok(("no fault in kebbie: busy".to_string(), None)) };
+    watch::settle_all(&state, &held, &answer, act, |text: &str, _| heard.borrow_mut().push(text.to_string())).unwrap();
+    assert_eq!(acted.into_inner(), vec![real.clone()], "a case withdrawn while the watcher weighed it is never acted on");
+    assert!(heard.into_inner().iter().all(|text| !text.contains(&format!("case {running}"))), "and the lead hears nothing of it");
+    assert_eq!(cases(&state).iter().find(|case| case.id == running).and_then(|case| case.settled.clone()).as_deref(), Some(WITHDRAWN));
+    fs::remove_dir_all(state).unwrap();
+}

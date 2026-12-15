@@ -1012,11 +1012,16 @@ fn run(arguments: &Arguments) -> Result<String> {
             let words: Vec<String> = std::env::args().skip_while(|argument| argument != "fault").skip(1).collect();
             match words.as_slice() {
                 [answer, case, said @ ..] if answer == "answer" && !said.is_empty() => faults::question::answer(case, &messages::tell_text(said, &mut std::io::stdin())?),
+                [withdraw, case] if withdraw == "withdraw" => faults::withdraw(case),
                 _ => faults::report(&messages::tell_text(&words, &mut std::io::stdin())?),
             }
         }
         Some("faults") if arguments.flag("--watch") => faults::watch::run(),
-        Some("faults") => Ok(issues::list_watched(&issues::dir(&lead::state_dir()?), arguments.flag("--all"), arguments.flag("--json"), true)),
+        Some("faults") if arguments.flag("--json") => Ok(issues::list_watched(&issues::dir(&lead::state_dir()?), arguments.flag("--all"), true, true)),
+        Some("faults") => {
+            let state = lead::state_dir()?;
+            Ok(format!("{}\n\n{}", faults::pending_lines(&state), issues::list_watched(&issues::dir(&state), arguments.flag("--all"), false, true)))
+        }
         Some("issue") => issue(arguments, name),
         Some("setup") if matches!(name, Some("mindin" | "vault")) => setup::vault(),
         Some("setup") if name == Some("codex") => setup::codex(arguments.flag("--uninstall"), arguments.flag("--yes")),

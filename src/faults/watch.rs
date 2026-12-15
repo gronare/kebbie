@@ -201,7 +201,12 @@ pub fn is_running(state: &Path) -> bool {
 pub fn settle_all(state: &Path, cases: &[Case], answer: &str, act: impl Fn(&Case, &Verdict) -> Result<(String, Option<String>)>, tell: impl Fn(&str, bool)) -> Result<String> {
     let verdicts = parse(answer);
     let mut said = Vec::new();
+    let withdrawn: Vec<String> = super::cases(state).into_iter().filter(|case| case.settled.as_deref() == Some(super::WITHDRAWN)).map(|case| case.id).collect();
     for case in cases {
+        if withdrawn.contains(&case.id) {
+            said.push(format!("{}: {}", case.id, super::WITHDRAWN));
+            continue;
+        }
         let verdict = verdicts.iter().find(|verdict| verdict.case == case.id);
         let carried = match verdict {
             Some(verdict) => act(case, verdict).map_err(|error| format!("its verdict was not carried out: {error}")),
