@@ -321,6 +321,23 @@ pub fn changes(command: &str, cwd: &Path) -> Vec<(PathBuf, Change)> {
     }
 }
 
+// The words of each simple command a Bash command runs, redirect targets left out.
+pub fn commands(command: &str) -> Vec<Vec<String>> {
+    let mut found = vec![Vec::new()];
+    let mut tokens = tokens(command).into_iter();
+    while let Some(token) = tokens.next() {
+        match token {
+            Token::Word(word) => found.last_mut().expect("found starts with one command").push(word),
+            Token::Output | Token::Input => {
+                tokens.next();
+            }
+            Token::Separator => found.push(Vec::new()),
+        }
+    }
+    found.retain(|words| !words.is_empty());
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

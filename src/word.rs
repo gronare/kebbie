@@ -53,6 +53,38 @@ fn typed_file(state: &Path) -> PathBuf {
     dir(state).join("typed.jsonl")
 }
 
+fn cause_file(state: &Path) -> PathBuf {
+    dir(state).join("cause.json")
+}
+
+// The lead took the cause of a fault in this turn: reported it to the fault watcher or started a task.
+pub fn take_cause(state: &Path, now: u64) {
+    let _ = crate::state::write(&cause_file(state), now.to_string());
+}
+
+pub fn cause_taken_in(state: &Path, now: u64) -> bool {
+    fs::read_to_string(cause_file(state)).ok().and_then(|text| text.trim().parse::<u64>().ok()).is_some_and(|at| now.saturating_sub(at) <= CEILING_SECS && at <= now + 60)
+}
+
+fn new_turn(state: &Path) {
+    let _ = fs::remove_file(cause_file(state));
+}
+
+// Whether the user's live word holds the quote, whitespace and case aside; a match counts as a use of the word.
+pub fn quoted_in(state: &Path, quote: &str, action: &str, now: u64) -> bool {
+    let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let quote = plain(quote);
+    let Some(word) = live_in(state, now) else { return false };
+    let holds = quote.split(' ').count() >= QUOTED_WORDS && plain(&word.text).contains(&quote);
+    if holds {
+        used(state, &word, action, now);
+    }
+    holds
+}
+
+// A quote shorter than this could stand in any prompt, so it carries no request of the user's.
+const QUOTED_WORDS: usize = 3;
+
 // The one writer of the user's word: the lead's prompt hook for the chat and a device's typed message, and any later way in, such as an MCP, with a Source of its own.
 pub fn grant(state: &Path, word: &Word) -> crate::sh::Result<()> {
     crate::state::write(&word_file(state), serde_json::to_string(word).map_err(|error| error.to_string())?)
@@ -207,6 +239,7 @@ pub fn answer_in(state: &Path, caller: &Caller, payload: &Payload, now_ms: u64) 
     }
     match payload.event() {
         Some("UserPromptSubmit") => {
+            new_turn(state);
             let prompt = payload.prompt().unwrap_or_default();
             match source_of(state, prompt, now_ms) {
                 Some(source) => {
@@ -216,7 +249,12 @@ pub fn answer_in(state: &Path, caller: &Caller, payload: &Payload, now_ms: u64) 
                 None => {}
             }
         }
-        Some("Stop") if LASTS == Lifetime::Turn => clear(state),
+        Some("Stop") => {
+            new_turn(state);
+            if LASTS == Lifetime::Turn {
+                clear(state);
+            }
+        }
         _ => {}
     }
     Answer::Silent

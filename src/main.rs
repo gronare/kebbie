@@ -60,6 +60,7 @@ mod keeper;
 mod keys;
 mod known;
 mod lead;
+mod lead_hands;
 mod lead_restart;
 mod lead_thread;
 mod login_env;
@@ -739,6 +740,9 @@ fn run(arguments: &Arguments) -> Result<String> {
             }
             let prompt = (!prompt.is_empty()).then_some(prompt.as_str());
             let keep = |started: &[bool], queued: bool| {
+                if caller == permit::Caller::Lead && started.iter().any(|started| *started) {
+                    word::take_cause(&state, messages::now());
+                }
                 for error in projects::join_started(&state, &addresses, started, project.as_deref()) {
                     eprintln!("kebbie: {error}");
                 }
@@ -883,7 +887,7 @@ fn run(arguments: &Arguments) -> Result<String> {
                 return Ok(word::hook(&input));
             }
             if name == Some("lead-memory") {
-                return Ok(lead::memory_hook(&input));
+                return Ok(lead::tool_hook(&input));
             }
             if name == Some("builds") {
                 return Ok(builds::hook());
@@ -1069,7 +1073,11 @@ fn issue(arguments: &Arguments, action: Option<&str>) -> Result<String> {
     match action {
         Some("add") => {
             let body = issues::read_body(arguments.rest(2), arguments.flag("-"));
-            issues::add_watched(&dir, &caller(), &issues::Filing { kind: arguments.value("--kind"), title: arguments.value("--title"), body: &body }, env!("KEBBIE_BUILT_FROM"), config::report_settings().map_or(config::ReportText::Ask, |report| report.text()), dev::on(), messages::now())
+            let added = issues::add_watched(&dir, &caller(), &issues::Filing { kind: arguments.value("--kind"), title: arguments.value("--title"), body: &body }, env!("KEBBIE_BUILT_FROM"), config::report_settings().map_or(config::ReportText::Ask, |report| report.text()), dev::on(), messages::now());
+            if added.is_ok() && caller() == permit::Caller::Lead {
+                word::take_cause(&lead::state_dir()?, messages::now());
+            }
+            added
         }
         Some("hold") if arguments.flag("--take") => issues::take_held_in(&dir, &caller()),
         Some("hold") => issues::hold_in(&dir, &caller(), &arguments.rest(2).join(" "), config::propose_issues_enabled()?),

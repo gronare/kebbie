@@ -226,7 +226,10 @@ pub fn report_as(state: &Path, caller: &crate::permit::Caller, words: &str, now:
         return Err(format!("kebbie fault is the lead's: it reports a fault the user pointed out; {} cannot. Tell the lead what kebbie did, with kebbie tell lead \"<text>\"", crate::permit::describe(caller)));
     }
     let id = add_pointed(state, words, now)?;
-    Ok(format!("Case {id} goes to the fault watcher now, ahead of every other case. Its verdict comes to you as a message: tell the user what it found and which task fixes it."))
+    if *caller == Caller::Lead {
+        crate::word::take_cause(state, now);
+    }
+    Ok(format!("Case {id} goes to the fault watcher now, ahead of every other case. Open your reply with that: the fault is reported and its fix starts from the watcher. Only then repair the live case by hand, if that is cheap and safe, as a stopgap, never as the fix. Its verdict comes to you as a message: tell the user what it found and which task fixes it."))
 }
 
 pub fn pending(state: &Path) -> Vec<Case> {

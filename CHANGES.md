@@ -41,6 +41,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A ready report while the task's dev server runs is refused until it names the page to test.
 - Tasks under On branch, waiting for main fold into one line on the board, "2 waiting for main", as parked tasks do, since they wait only for a merge or a release.
 - A task's question can show a screenshot per option, beside the options in the questions window.
+- When you point out a fault, the lead starts its fix and tells you before it repairs anything by hand.
 
 ### Fixed
 

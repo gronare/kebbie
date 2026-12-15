@@ -164,6 +164,15 @@ fn a_mock_of_six_screens_says_on_each_what_to_judge_and_its_question_names_them_
 }
 
 #[test]
+fn a_fault_the_user_points_out_gets_its_cause_taken_and_told_before_any_hand_repair() {
+    let page = lead_page("KEBBIE.md");
+    let first = section(&page, "## Something wrong in kebbie or another tool").trim().lines().next().unwrap_or_default().to_string();
+    let (cause, stopgap) = (first.find("take the cause").unwrap_or(usize::MAX), first.find("set the one case right").unwrap_or(0));
+    assert!(cause < stopgap, "the cause comes before the hand repair: {first}");
+    says(&first, &["open your reply with the fix", "stopgap", crate::lead_hands::ASKED], "the user points out a fault");
+}
+
+#[test]
 fn away_mode_investigates_obstacles_as_ever_and_only_a_question_waits() {
     says(section(&lead_page("KEBBIE.md"), "## Away mode"), &["obstacle", "investigat", "`ask`", "kept"], "the user away");
 }

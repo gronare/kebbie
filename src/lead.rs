@@ -193,9 +193,17 @@ fn shell_changes(command: &str, cwd: &Path) -> Vec<(PathBuf, crate::shell_write:
     crate::shell_write::changes(&command, cwd)
 }
 
-pub fn memory_hook(input: &str) -> String {
-    let state = state_location().ok();
-    memory_answer_on(crate::agent::claude::home().as_deref(), input, &|| state.as_deref().map_or(Ok(false), |state| crate::word::covers_in(state, "a rule in the lead's memory", crate::messages::now())))
+// The lead's PreToolUse and SessionStart hook: its memory stays closed, and a hand repair waits for the cause; running leads already route Bash here, so it needs no restart.
+pub fn tool_hook(input: &str) -> String {
+    tool_answer_on(crate::agent::claude::home().as_deref(), &crate::permit::caller(), state_location().ok().as_deref(), input, crate::messages::now(), crate::dev::on())
+}
+
+pub fn tool_answer_on(home: Option<&Path>, caller: &crate::permit::Caller, state: Option<&Path>, input: &str, now: u64, watcher: bool) -> String {
+    let answer = memory_answer_on(home, input, &|| state.map_or(Ok(false), |state| crate::word::covers_in(state, "a rule in the lead's memory", now)));
+    match state {
+        Some(state) if answer.is_empty() && *caller == crate::permit::Caller::Lead => crate::hooks::Answer::deny_if(crate::lead_hands::answer_in(state, &crate::hooks::Payload::parse(input), now, watcher)).render(),
+        _ => answer,
+    }
 }
 
 const MEMORY_REFUSED: &str = "The lead keeps no memory of its own, so kebbie refuses a new or changed rule there: a lesson about how kebbie or a lead works belongs in kebbie, so every lead after you has it. Save it as a kebbie issue with kebbie issue add by the skill kebbie:propose-change, and a fact about the user's machines or setup goes into the vault. On the user's word you may take an old rule out: delete its file with rm, and edit its line out of MEMORY.md, leaving every other line as it stands. A new rule goes in only when the user asks for it in the chat this turn; a session's message never counts as their word.";
@@ -1390,7 +1398,7 @@ mod tests {
             }
             assert_eq!(role.contains("name the one you recommend"), !sources.is_empty(), "{sources:?}: a recommendation only with a backlog to pick from");
         }
-        for needed in ["get their fix at once: in that same turn, before anything else and asking nothing first", "report it with `kebbie fault \"<their words, verbatim>\"`", "Its verdict comes back to you as a message whatever it is, an ignore with its reason too", "kebbie closes the issue as fixed and asks you to confirm: reproduce the fault as the user met it", "you start none of your own for a fault in kebbie", "`The fault watcher could not weigh case` hands you the user's words", "`kebbie fault answer <case> \"<their answer>\"`", "start a task that fixes it in code by the playbook, in the same turn", "A correction of how you or kebbie work is a lesson for kebbie, not for your memory", "What holds only for this user and their machines goes into the vault", "delete its file and take its line out of `MEMORY.md`"] {
+        for needed in ["get their cause taken at once: in that same turn, first of all and asking nothing first", "report it with `kebbie fault \"<their words, verbatim>\"`", "Its verdict comes back to you as a message whatever it is, an ignore with its reason too", "kebbie closes the issue as fixed and asks you to confirm: reproduce the fault as the user met it", "you start none of your own for a fault in kebbie", "`The fault watcher could not weigh case` hands you the user's words", "`kebbie fault answer <case> \"<their answer>\"`", "start a task that fixes it in code by the playbook, in the same turn", "A correction of how you or kebbie work is a lesson for kebbie, not for your memory", "What holds only for this user and their machines goes into the vault", "delete its file and take its line out of `MEMORY.md`"] {
             assert!(page.contains(needed), "{needed}");
         }
         let tasks = include_str!("../skills/lead/TASKS.md");
