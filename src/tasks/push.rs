@@ -442,6 +442,9 @@ pub(super) fn authorize_as(caller: &Caller, repo: &Path, slot: &Slot, upstream: 
         return Notice::new(Tone::NotNow, format!("{refused}: {why}")).next("It stays under Ready to push while the assessor reads it; push it again once the board shows its word.").detail("task", task).err();
     }
     crate::review::gate(shown.as_ref(), covered).map_err(|why| Notice::new(Tone::NotNow, format!("{refused}: {why}")).detail("task", task).to_string())?;
+    if !By::of(caller).is_some_and(|by| by.is_user()) && let Some(question) = crate::questions::push_waits_on(&messages::load(), &address) {
+        return Notice::new(Tone::NotNow, format!("{refused}: it still waits for your answer to \"{}\"", crate::plan_brief::title(&question.text))).next("Only you push it until the question is settled: answer it where the board shows it, or push it yourself.").detail("task", task).err();
+    }
     if *caller == Caller::Lead && state_dir().is_ok_and(|state| !intent::lead_may_repush(&state, &address)) {
         return Notice::new(Tone::NotNow, format!("{refused}: it left the push line more than {} times, so it waits for the user", intent::REPUSHES)).detail("task", task).err();
     }
@@ -2690,6 +2693,38 @@ mod tests {
         assert_eq!(authorize(&Caller::Keeper, &dir, &slot, &upstream, Through::All), Ok(KEEPER_PUSHER.to_string()), "commits in the commit form with no run owed need no approval");
         assert_eq!(who_pushed(KEEPER_PUSHER, "billing@app"), "kebbie pushed billing@app under the user's push permission");
         crate::permit::set_task_in(&state, &address, false).unwrap();
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_task_whose_question_the_user_never_answered_is_pushed_only_by_the_user_though_its_ready_report_closed_it() {
+        use crate::permit::Caller;
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let state = state_dir().unwrap();
+        let address = crate::peers::address("billing", &name_of(&dir));
+        git(&slot.path, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "--amend", "-m", "Add refunds\n\nThe page needs them to show refunds."]).unwrap();
+        crate::permit::set_repo_in(&state, &name_of(&dir), true).unwrap();
+        assert_eq!(authorize(&Caller::Keeper, &dir, &slot, &upstream, Through::All), Ok(KEEPER_PUSHER.to_string()), "nothing asked: kebbie pushes it under the repo's permission");
+        let report = |state: &str| messages::log_report(&address, &messages::Report { state: state.to_string(), next: "nothing".to_string(), head: None, after: Vec::new() }, "reported").unwrap();
+        let ask = |id: &str, plan: bool| {
+            report("needs-you");
+            let asked = if plan { crate::questions::parse(&[], None, true, "Approve the plan for image checks") } else { crate::questions::parse(&["Check first: CI gets the tool", "Push now: two tests go red"], Some("1"), false, "Check CI for the tool first?") }.unwrap();
+            messages::append(&crate::questions::record(id, messages::now(), &address, &asked, plan.then_some("vault:Projects/billing.md"), None)).unwrap();
+        };
+        ask(&format!("{address}-plan"), true);
+        report("ready");
+        assert!(!crate::questions::open_now(&messages::load()).iter().any(|question| question.from == address), "the ready report took the question off the board");
+        for caller in [Caller::Keeper, Caller::Lead] {
+            let refused = authorize(&caller, &dir, &slot, &upstream, Through::All).unwrap_err();
+            assert!(refused.contains("still waits for your answer to \"Approve the plan for image checks\""), "{caller:?}: {refused}");
+        }
+        assert!(authorize(&Caller::User, &dir, &slot, &upstream, Through::All).is_ok(), "the user's own push is theirs to make");
+        ask(&format!("{address}-push"), false);
+        messages::append(&serde_json::json!({ "id": format!("{address}-push"), "at": messages::now(), "state": "answered" })).unwrap();
+        assert!(authorize(&Caller::Keeper, &dir, &slot, &upstream, Through::All).is_err(), "a later question answered leaves the plan unapproved");
+        messages::append(&serde_json::json!({ "id": format!("{address}-plan"), "at": messages::now(), "state": "answered" })).unwrap();
+        assert_eq!(authorize(&Caller::Keeper, &dir, &slot, &upstream, Through::All), Ok(KEEPER_PUSHER.to_string()), "both answered: the permission covers it again");
+        crate::permit::set_repo_in(&state, &name_of(&dir), false).unwrap();
         cleanup(dir, origin, &slot);
     }
 

@@ -223,6 +223,20 @@ pub fn relayed(message: &Message) -> bool {
     message.question.as_ref().is_some_and(|question| question.relayed.is_some())
 }
 
+// The task's latest question and its latest plan question, whichever nobody answered, marked answered or decided, though a later report or turn closed it on the board: a push the user did not ask for waits on it.
+pub fn unanswered_of<'a>(messages: &'a [Message], address: &str) -> Option<&'a Message> {
+    let since = messages.iter().rposition(|message| message.ended && message.to == address).map_or(0, |at| at + 1);
+    let asked: Vec<&Message> = messages[since..].iter().filter(|message| message.from == address && message.question.is_some()).collect();
+    let plan = asked.iter().rev().find(|message| message.question.as_ref().is_some_and(|question| question.plan.is_some()));
+    let settled = |question: &Message| messages.iter().any(|message| message.about.as_deref() == Some(question.id.as_str()) && message.to == address);
+    [asked.last(), plan].into_iter().flatten().copied().find(|message| message.question.as_ref().is_some_and(|question| !question.answered && question.relayed.is_none()) && !settled(message))
+}
+
+// What a push by kebbie or the lead waits on: the task's own question nobody settled, or kebbie's open question about the task, on its review or an obstacle.
+pub fn push_waits_on<'a>(messages: &'a [Message], address: &str) -> Option<&'a Message> {
+    unanswered_of(messages, address).or_else(|| open_now(messages).into_iter().find(|question| kebbies_about(question, address)))
+}
+
 pub fn open_now(messages: &[Message]) -> Vec<&Message> {
     open(messages, report::prompted)
 }
@@ -760,6 +774,29 @@ mod tests {
 
     fn state(id: &str, state: &str) -> Value {
         json!({ "id": id, "at": 50, "state": state })
+    }
+
+    #[test]
+    fn a_question_the_user_never_answered_stays_unanswered_though_a_later_report_took_it_off_the_board() {
+        let task = "images@kebbie";
+        let report = |id: &str, said: &str| json!({ "id": id, "at": 60, "from": task, "to": LEAD_LABEL, "text": "reported", "state": "logged", "report": { "state": said, "next": "push" } });
+        let plan = record("p1", 40, task, &parse(&[], None, true, "Approve the image plan.").unwrap(), Some("vault:Projects/images.md"), None);
+        let check = record("c1", 70, task, &parse(&["Check first: CI gets the tool", "Push now: two tests go red"], Some("1"), false, "Check CI for the tool first?").unwrap(), None, None);
+        let closed = log(&[report("r1", "needs-you"), plan.clone(), report("r2", "ready")]);
+        assert!(open(&closed, |_| None).is_empty(), "the ready report closed it on the board");
+        assert_eq!(unanswered_of(&closed, task).map(|question| question.id.as_str()), Some("p1"), "the user never answered it");
+        let both = log(&[plan.clone(), report("r2", "working"), check.clone(), state("c1", "answered"), report("r3", "ready")]);
+        assert_eq!(unanswered_of(&both, task).map(|question| question.id.as_str()), Some("p1"), "a later question answered leaves the plan unapproved");
+        assert_eq!(unanswered_of(&log(&[plan.clone(), check.clone(), state("p1", "answered")]), task).map(|question| question.id.as_str()), Some("c1"), "its latest question waits too");
+        assert_eq!(unanswered_of(&log(&[plan.clone(), state("p1", "relayed")]), task), None, "the lead marked it answered");
+        assert_eq!(unanswered_of(&log(&[plan.clone(), state("p1", "answered"), check.clone(), state("c1", "answered")]), task), None);
+        assert_eq!(unanswered_of(&log(&[plan, json!({ "id": "e1", "at": 80, "from": "kebbie", "to": task, "text": "ended", "state": "ended" })]), task), None, "a task that ended starts over");
+        assert_eq!(unanswered_of(&closed, "other@kebbie"), None);
+        let decided = json!({ "id": "d1", "at": 90, "from": LEAD_LABEL, "to": task, "text": "the lead's call", "state": "delivered", "about": "c1", "kind": "decision" });
+        assert_eq!(unanswered_of(&log(&[check, decided]), task), None, "kebbie decide settles it with the lead's call");
+        let review = json!({ "id": "k1", "at": 95, "from": "kebbie", "to": "you", "text": "Review it?", "state": "asked", "about": crate::review::question_about(task), "question": { "options": [["Yes", "y"], ["No", "n"]], "recommend": 1 } });
+        assert_eq!(push_waits_on(&log(&[review.clone(), report("r4", "ready")]), task).map(|question| question.id.as_str()), Some("k1"), "kebbie's own question about it holds its push, and the task's report never closes it");
+        assert_eq!(push_waits_on(&log(&[review, state("k1", "answered")]), task), None);
     }
 
     #[test]

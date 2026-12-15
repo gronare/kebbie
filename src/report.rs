@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use crate::herdr;
 use crate::hooks::{Answer, Payload};
 use crate::lead::state_dir;
-use crate::messages::{self, Report};
+use crate::messages::{self, Report, USER_LABEL};
 use crate::peers;
 use crate::repo::{default_branch, git, main_checkout, name_of};
 use crate::sh::Result;
@@ -44,6 +44,22 @@ fn question_goes_through_ask(report: &Report, asked: impl FnOnce() -> bool) -> R
     Err(format!("Not reported: \"{}\" asks the user something, and a needs-you report gives them nowhere to answer. Ask it with kebbie ask, which puts it on the board with the answers to pick: kebbie ask --option \"<label>: <what the user gets>\" --option \"<label>: <what the user gets>\" --recommend <n> \"<context> <question>?\". Keep needs-you for an act only the user can take, such as \"review the split, then push\".", report.next))
 }
 
+// The user's push met a conflict and asks the task to resolve it and report ready.
+fn resolves_conflict(me: &str) -> bool {
+    state_dir().is_ok_and(|state| crate::tasks::pending_push(&state, me).is_some_and(|pending| pending.work == crate::tasks::PushWork::Conflict))
+}
+
+// A ready report would close the task's question on the board unanswered, and under a push permission send its work out without the user's word.
+fn ready_waits_on_question(report: &Report, waiting: impl FnOnce() -> Option<String>) -> Result<()> {
+    if report.state != "ready" {
+        return Ok(());
+    }
+    match waiting() {
+        Some(title) => Err(format!("Not reported ready: your question \"{title}\" still waits for the user's answer, and a ready report would take it off the board unanswered. Stop your turn and wait for the answer, which arrives as [from {USER_LABEL}]; report ready once it is settled.")),
+        None => Ok(()),
+    }
+}
+
 const ASKS_TO_ACCEPT: [&str; 7] = ["review", "accept", "granska", "godkänn", "acceptera", "gå igenom", "titta igenom"];
 
 // Without task.require_accept the push takes every commit of a ready task, so its next never sends the user to review or accept its subtasks first.
@@ -77,6 +93,7 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
     }
     if crate::routines::routine_of(&me).is_none() {
         question_goes_through_ask(&report, || crate::questions::open_now(&messages::load()).iter().any(|question| question.from == me || crate::questions::kebbies_about(question, &me)))?;
+        ready_waits_on_question(&report, || crate::questions::open_now(&messages::load()).into_iter().find(|question| question.from == me && !crate::questions::relayed(question)).filter(|_| !resolves_conflict(&me)).map(|question| crate::plan_brief::title(&question.text).to_string()))?;
     }
     card_goes_with(&report.state, card.is_some(), crate::routines::routine_of(&me).is_some())?;
     next_waits_on_no_accept(&report, || state_dir().and_then(|state| crate::tasks::subtasks_in(&state, cwd, false)).is_ok_and(|subtasks| subtasks.listed()), || main_checkout(cwd).is_ok_and(|repo| crate::tasks::accept_required(&repo)))?;
@@ -96,7 +113,7 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
         let runs = crate::evidence::settled_runs_in(&state_dir()?, &me, cwd);
         let red = red_gate(&runs, red_cause)?;
         let excused = red.as_ref().and_then(|_| crate::evidence::latest(&runs)).map(|run| run.code.clone());
-        let resolves_conflict = crate::tasks::pending_push(&state_dir()?, &me).is_some_and(|pending| pending.work == crate::tasks::PushWork::Conflict);
+        let resolves_conflict = resolves_conflict(&me);
         let owing = if to_push(cwd) && !resolves_conflict { crate::required_runs::owed(cwd, &me, excused.as_deref()).map_err(|error| format!("Not reported ready: {error}."))? } else { crate::required_runs::Owing::default() };
         if let Some(gap) = &owing.gap {
             return Err(crate::required_runs::report_refusal(gap));
@@ -832,6 +849,17 @@ mod tests {
         assert!(source.contains(concat!("if crate::routines::routine_of(&me).is_none() {\n", "        question_goes_through_ask(")), "a routine's findings wait on the user with their card");
         assert_eq!(question_goes_through_ask(&report("ready", "push and close"), || false), Ok(()));
         assert_eq!(question_goes_through_ask(&report("blocked", "nothing"), || panic!("only a question looks for an ask")), Ok(()));
+    }
+
+    #[test]
+    fn a_ready_report_waits_while_the_tasks_own_question_is_open_on_the_board() {
+        let report = |state: &str| Report { state: state.to_string(), next: "push".to_string(), head: None, after: Vec::new() };
+        let refused = ready_waits_on_question(&report("ready"), || Some("Approve the plan".to_string())).unwrap_err();
+        assert!(refused.contains("\"Approve the plan\" still waits for the user's answer") && refused.contains("wait for the answer"), "{refused}");
+        assert_eq!(ready_waits_on_question(&report("ready"), || None), Ok(()));
+        assert_eq!(ready_waits_on_question(&report("blocked"), || panic!("only a ready report looks")), Ok(()));
+        let source = include_str!("report.rs");
+        assert!(source.contains(concat!("ready_waits_on_question(&report, || crate::questions::open_now(&messages::load()).into_iter().find(|question| question.from == me && !crate::questions::relayed(question)).filter(|_| !resolves_conflict(&me))", ".map(")), "kebbie report refuses through it; a question the lead marked answered, or the user's own push asking the task to resolve its conflict, lets it through");
     }
 
     #[test]

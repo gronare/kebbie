@@ -118,6 +118,7 @@ pub const FIXING_FINDINGS: &str = "fixing what its review asks";
 pub const NO_VERDICT: &str = "its review gave no verdict: send it again with v, or withdraw it to push without a pass";
 
 pub const PERMIT_PUSHES: &str = "kebbie pushes it under your permission";
+pub const UNANSWERED: &str = "a question of its waits for your answer, so only you push it";
 
 pub fn breaks(count: usize) -> String {
     format!("breaks {}", plural(count, "project rule"))
@@ -193,6 +194,7 @@ pub struct Item {
     pub git: Option<Git>,
     pub report: Option<Message>,
     pub question: Option<Message>,
+    pub unanswered: bool,
     pub asked: String,
     pub ci: Option<crate::ci::Watch>,
     pub recover: Option<crate::recover::Record>,
@@ -265,7 +267,7 @@ impl Item {
         Item {
             review: None, verdict: None, second: None, rules: None, permit: None, follows: false, bypass: false, profile: Some(crate::profiles::chosen(wait.profile.as_deref(), None, configured).to_string()), server: false, worker: false, url: None, test_url: None,
             name: wait.task.clone(), title, place: name_of(&wait.repo), repo: Some(wait.repo.clone()), path: None, workspace: None, agent: None, git: None,
-            report: None, question: None, asked: String::new(), ci: None, recover: None, routine: None, push_waits: None,
+            report: None, question: None, unanswered: false, asked: String::new(), ci: None, recover: None, routine: None, push_waits: None,
             queued: Some(Queued { after, blocked: wait.blocked.clone(), waiting, names, base, at, backlog: wait.backlog.is_some(), notes: wait.notes.clone() }),
             held_by_draft: None, held_messages: 0, queued_from_you: Vec::new(), side_answers: Vec::new(), unsent_start: false, phase: None, landed: None, ci_outside: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(), mock: None,
         }
@@ -720,7 +722,7 @@ impl Item {
 
     // The lead holds push permission for it, so accepting and pushing it are the lead's unless task.require_accept leaves accepting to the user; a held review not passed yet refuses its push.
     pub fn lead_pushes(&self) -> bool {
-        crate::permit::kebbie_pushes(self.permit, self.to_accept.is_some(), self.awaiting_review())
+        crate::permit::kebbie_pushes(self.permit, self.to_accept.is_some(), self.awaiting_review()) && !self.unanswered
     }
 
     // A task that reported ready is pushed whole, so without task.require_accept nothing in it waits on accepting.
@@ -825,7 +827,8 @@ impl Item {
             let turn = if self.turn_under_way() { format!(" · its {} is taking a turn", self.agent_name()) } else { String::new() };
             let dirty = if git.uncommitted > 0 { format!(" · {}", plural(git.uncommitted, "uncommitted file")) } else { String::new() };
             let to = git.push_to.as_ref().map(|branch| format!(" to {branch}")).unwrap_or_default();
-            return format!("{} · ready to push{to}{dirty}{behind}{review}{turn}", plural(git.ahead, "commit"));
+            let unanswered = if self.unanswered && self.permit.is_some() { format!(" · {UNANSWERED}") } else { String::new() };
+            return format!("{} · ready to push{to}{dirty}{behind}{review}{turn}{unanswered}", plural(git.ahead, "commit"));
         }
         let mut parts: Vec<String> = self.git_error().map(|_| GIT_UNREAD.to_string()).into_iter().chain(self.back_to_work()).chain(self.build_wait.map(crate::builds::board_note)).chain((!self.queued_from_you.is_empty()).then(|| format!("{} queued from you", self.queued_from_you.len()))).chain(self.side_note()).chain(self.obstacle.as_ref().filter(|_| surface == Surface::Lead).map(crate::obstacle::Shown::note)).chain(crate::tasks::rollout::note(&self.subtasks.stages)).chain(self.staged.then(|| STAGED.to_string())).chain(self.phase_note()).chain(self.ci_note()).chain(self.recover_note()).chain(self.push_note()).chain(self.landed.filter(|why| !why.waits_for_you()).and(self.landed_note())).collect();
         if git.ahead > 0 {
@@ -1313,6 +1316,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 git: Some(Git { upstream: upstream.clone(), ahead, behind, changed, uncommitted, approved, approved_by, head, error, uncommitted_files, push_to: shared_to.clone().or_else(|| rule.as_ref().map(|rule| push_to(repo, &upstream, rule, &task))), made_nothing: ahead == 0 && changed > 0 && tasks::made_nothing(&slot.path, &upstream) }),
                 report: reports.get(&address).map(|report| messages::shown_report(&log, report)),
                 question: questions.iter().find(|question| question.from == address).or_else(|| questions.iter().find(|question| crate::questions::kebbies_about(question, &address))).map(|question| (*question).clone()),
+                unanswered: crate::questions::push_waits_on(&log, &address).is_some(),
                 asked: asked_since_start(&log, &address),
                 ci: state.as_deref().and_then(|state| crate::ci::load(state, &address)),
                 recover: state.as_deref().and_then(|state| crate::recover::load(state, &address)),
@@ -1401,6 +1405,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
             git: None,
             report: None,
             question: None,
+            unanswered: false,
             asked: String::new(),
             ci: None,
             recover: None,
@@ -1520,6 +1525,7 @@ pub(crate) mod tests {
                 report: Some(Report { state: state.to_string(), next: "nothing".to_string(), head: None, after: Vec::new() }), ended: false, question: None, about: None, kind: None, landed: None, why: None, forced: false, fyi: false,
             }),
             question: None,
+            unanswered: false,
             asked: String::new(),
             ci: None,
             recover: None,
@@ -1814,6 +1820,8 @@ pub(crate) mod tests {
             assert!(item.group() == Group::ReadyToPush, "{permit:?}: the gate refuses a held review on older code, so the lead does not push it");
             item.verdict = Some(in_review(true, 0, false, false));
             assert!(item.group() == Group::GoingOut, "{permit:?}: passed");
+            item.unanswered = true;
+            assert!(item.group() == Group::ReadyToPush && item.summary().ends_with(UNANSWERED), "{permit:?}: a question of its the user never answered leaves its push to the user, as kebbie refuses it, and the row says why");
         }
     }
 

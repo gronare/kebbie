@@ -8,6 +8,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- A task under your push permission waits for your answer to its question, its plan above all, before kebbie or the lead pushes it.
 - A task that lands while its own question waits goes to the lead to settle and close, with no card for you.
 - kebbie's own questions about a task that is gone leave the inbox by themselves.
 

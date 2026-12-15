@@ -34,7 +34,7 @@ A push that waits for the task's Claude to run tests:
 - is recorded only after those checks pass, and names you, the lead or kebbie under your permission,
 - completes only for the exact commits it was recorded for, with the same checks run again for whoever asked.
 
-A task's report can end the wait, and under your push permission a ready report whose commits pass that check starts kebbie's own push; without a permission, a report never starts one.
+A task's report can end the wait, and under your push permission a ready report whose commits pass that check starts kebbie's own push, unless a question of the task's or of kebbie's about it still waits for your answer; without a permission, a report never starts one.
 
 ## Your word in the lead's chat
 
