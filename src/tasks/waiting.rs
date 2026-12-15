@@ -518,7 +518,7 @@ pub(crate) fn mark(state: &Path, log: &[Message], items: &mut [crate::status::It
         let open: HashSet<String> = items.iter().filter(|item| item.git.is_some()).map(address).collect();
         let queued = items.iter().filter(|item| item.queued.is_some()).map(address).collect();
         let ci = crate::ci::all(state).into_iter().map(|watch| (watch.address.clone(), watch.running())).collect();
-        let facts = Facts { ends: after::latest_ends(log), open, queued, ci, unlisted: HashSet::new(), state: Some(state.to_path_buf()), pushed: HashSet::new() };
+        let facts = Facts { ends: after::latest_ends(log), open, queued, ci, unlisted: HashSet::new(), state: Some(state.to_path_buf()), pushed: HashSet::new(), asking: HashSet::new() };
         let shown: Vec<(String, WaitsOn)> = waits.iter().map(|wait| {
             let deps: Vec<(String, String, String)> = wait.on.iter().map(|dep| {
                 let item = items.iter().find(|item| item.git.is_some() && address(item) == dep.address);
@@ -571,7 +571,7 @@ mod tests {
     }
 
     fn facts(ends: &[Message], open: &[&str]) -> Facts {
-        Facts { ends: latest_ends(ends), open: open.iter().map(|address| address.to_string()).collect(), queued: HashSet::new(), ci: HashMap::new(), unlisted: HashSet::new(), state: None, pushed: HashSet::new() }
+        Facts { ends: latest_ends(ends), open: open.iter().map(|address| address.to_string()).collect(), queued: HashSet::new(), ci: HashMap::new(), unlisted: HashSet::new(), state: None, pushed: HashSet::new(), asking: HashSet::new() }
     }
 
     fn asked<'a>(address: &'a str, on: &'a [&'a str], then: Option<&'a str>) -> Asked<'a> {

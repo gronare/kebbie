@@ -250,6 +250,7 @@ pub(crate) struct Facts {
     pub unlisted: HashSet<PathBuf>,
     pub state: Option<PathBuf>,
     pub pushed: HashSet<String>,
+    pub asking: HashSet<String>,
 }
 
 // The tasks whose whole branch went out, so all that is left of them is CI, the install and the checks after the push; a push of the first commits keeps the task open and is not one.
@@ -271,7 +272,7 @@ impl Facts {
         queued.extend(waits.iter().flat_map(|wait| wait.after.iter()).filter(|dep| starting(state, &dep.address)).map(|dep| dep.address.clone()));
         let watches = crate::ci::all(state);
         let ci = watches.iter().map(|watch| (watch.address.clone(), watch.running())).collect();
-        Facts { ends: latest_ends(log), open, queued, ci, unlisted: HashSet::new(), state: Some(state.to_path_buf()), pushed: whole_pushed(&watches) }
+        Facts { ends: latest_ends(log), open, queued, ci, unlisted: HashSet::new(), state: Some(state.to_path_buf()), pushed: whole_pushed(&watches), asking: asking(state, log) }
     }
 
     // A running task's wait reads the same facts, with the open tasks of the repos it and the tasks it waits for are in.
@@ -346,12 +347,19 @@ pub(crate) enum Next {
     Blocked(String),
 }
 
-// A task waited for only to be out of the way is so once it ends, however it ends, or once its whole branch went out.
+// The tasks whose latest report is needs-you with no turn begun since: they wait on the user's answer, check or look, and build nothing meanwhile.
+fn asking(state: &Path, log: &[Message]) -> HashSet<String> {
+    messages::latest_reports(log).into_iter()
+        .filter(|(address, message)| message.report.as_ref().is_some_and(|report| report.state == "needs-you") && crate::report::prompted_in(state, address).is_none_or(|at| at <= message.at))
+        .map(|(address, _)| address).collect()
+}
+
+// A task waited for only to be out of the way is so once it ends, however it ends, once its whole branch went out, or while it waits on the user, so an unanswered question never holds the queue.
 fn released(wait: &Wait, address: &str, state: DepState, facts: &Facts) -> DepState {
     let soft = wait.out_of_the_way.iter().any(|soft| soft == address);
     match state {
         DepState::Ended(_) | DepState::CiFailed | DepState::CiPending if soft => DepState::Done,
-        DepState::Open if soft && facts.pushed.contains(address) => DepState::Done,
+        DepState::Open if soft && (facts.pushed.contains(address) || facts.asking.contains(address)) => DepState::Done,
         state => state,
     }
 }
@@ -420,6 +428,7 @@ fn not_done(state: &DepState) -> &'static str {
 
 pub(crate) fn intro(wait: &Wait, facts: &Facts, anyway: Option<&By>) -> String {
     wait.after.iter().map(|dep| match facts.state(&dep.address, wait.at) {
+        DepState::Open if wait.out_of_the_way.contains(&dep.address) && facts.asking.contains(&dep.address) => format!("This task waited for {} to be out of the way; it waits on the user's answer, so {} started this one meanwhile. Expect it to change the same code before or after you land.", dep.address, anyway.map_or("kebbie", |by| by.word())),
         DepState::Done if !facts.ends.contains_key(&dep.address) && facts.verifying(&dep.address) => format!("This task waited for {}, whose whole branch is on main with green CI; it stays open only for the user's verification.", dep.address),
         DepState::Done => landed_lines(&dep.address, facts.ends.get(&dep.address)),
         DepState::Ended(how) => format!("This task waited for {}, which was {how}; {} started it anyway.", dep.address, anyway.map_or("kebbie", |by| by.word())),
@@ -1188,6 +1197,29 @@ mod tests {
         assert_eq!(next(&hard, &out, 300), Next::Wait, "a wait the user asked for holds until that task is done");
         let both = Wait { after: vec![dep("board@kebbie"), dep("docs@kebbie")], ..soft };
         assert!(matches!(next(&both, &facts(&[end("board@kebbie", 200, "dropped", None), end("docs@kebbie", 200, "dropped", None)], &[]), 300), Next::Blocked(why) if why.starts_with("docs@kebbie")), "the asked wait beside it still blocks");
+    }
+
+    fn reported(address: &str, at: u64, state: &str) -> Message {
+        Message { id: format!("report-{address}-{at}"), at, from: address.to_string(), to: "lead".to_string(), text: "waits".to_string(), held: false, report: Some(messages::Report { state: state.to_string(), next: "answer the question".to_string(), head: None, after: Vec::new() }), ended: false, question: None, about: None, kind: None, landed: None, why: None, forced: false, fyi: false }
+    }
+
+    #[test]
+    fn a_task_waiting_on_the_users_answer_holds_no_queued_task_that_waits_only_for_its_place() {
+        let state = crate::sh::test_dir("after-asking");
+        let log = [reported("fault-r90@kebbie", 200, "needs-you")];
+        let mut facts = facts(&[], &["fault-r90@kebbie"]);
+        facts.asking = asking(&state, &log);
+        let soft = Wait { out_of_the_way: vec!["fault-r90@kebbie".to_string()], ..wait_for("fault-r91", "kebbie", &["fault-r90@kebbie"]) };
+        assert_eq!(next(&soft, &facts, 300), Next::Start, "a question, a mock or a plan waiting on the user lets the one behind start meanwhile");
+        assert!(intro(&soft, &facts, None).contains("it waits on the user's answer, so kebbie started this one meanwhile"), "{}", intro(&soft, &facts, None));
+        assert_eq!(next(&wait_for("fault-r91", "kebbie", &["fault-r90@kebbie"]), &facts, 300), Next::Wait, "a task that needs the other's change still waits for it to land");
+        crate::report::record_turn(&state, "fault-r90@kebbie", Some("[from you] yes"), 250);
+        facts.asking = asking(&state, &log);
+        assert_eq!(next(&soft, &facts, 300), Next::Wait, "once the user answers it builds again and keeps its place");
+        let working = [reported("fault-r90@kebbie", 200, "needs-you"), reported("fault-r90@kebbie", 260, "working")];
+        facts.asking = asking(&state, &working);
+        assert_eq!(next(&soft, &facts, 300), Next::Wait, "a later working report is building");
+        fs::remove_dir_all(state).unwrap();
     }
 
     #[test]
