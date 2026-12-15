@@ -25,6 +25,7 @@ pub enum ToLead {
     PushRebasing,
     Staged,
     Landed,
+    LandedAsking,
     CiGreen,
     CiHanded,
     CiDismissed,
@@ -57,8 +58,8 @@ pub enum ToLead {
 
 impl ToLead {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [ToLead; 35] = [
-        ToLead::TaskStarted, ToLead::TaskRestarted, ToLead::TaskEnded, ToLead::Pushed, ToLead::PushCancelled, ToLead::PushRebasing, ToLead::Staged, ToLead::Landed,
+    pub const ALL: [ToLead; 36] = [
+        ToLead::TaskStarted, ToLead::TaskRestarted, ToLead::TaskEnded, ToLead::Pushed, ToLead::PushCancelled, ToLead::PushRebasing, ToLead::Staged, ToLead::Landed, ToLead::LandedAsking,
         ToLead::CiGreen, ToLead::CiHanded, ToLead::CiDismissed, ToLead::RebaseHanded, ToLead::RebaseStuck, ToLead::ReviewPassed, ToLead::ReviewAgain, ToLead::ReviewWithdrawn,
         ToLead::RulesBreak, ToLead::Notice, ToLead::Findings, ToLead::RulesCheck, ToLead::Prompt, ToLead::PushFailed, ToLead::PushToLog, ToLead::RedCi,
         ToLead::CiOutside, ToLead::ChainBlocked, ToLead::NoteUnsettled, ToLead::TaskStopped, ToLead::Permission, ToLead::Away, ToLead::TaskMessage, ToLead::QuestionCopy, ToLead::BacklogItem, ToLead::Promise, ToLead::FaultVerdict,
@@ -76,6 +77,7 @@ impl ToLead {
             ToLead::PushRebasing => (Informs, Some("push")),
             ToLead::Staged => (Informs, Some("push")),
             ToLead::Landed => (Informs, Some("landed")),
+            ToLead::LandedAsking => (Asks, Some("landed")),
             ToLead::CiGreen => (Informs, Some("ci")),
             ToLead::CiHanded => (Informs, Some("ci")),
             ToLead::CiDismissed => (Informs, Some("ci")),

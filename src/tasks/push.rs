@@ -2489,7 +2489,7 @@ mod tests {
         let repos = [dir.clone()];
         let world = World { repos: &repos, workspaces: &[], agents: &[], log: &[], gh: "false", began: 0, fresh: None };
         let told = std::cell::Cell::new(0);
-        pass(&state, &world, &mut |_, _| panic!("a task kept open is never closed by the round"), &mut |_, _| told.set(told.get() + 1));
+        pass(&state, &world, &mut |_, _| panic!("a task kept open is never closed by the round"), &mut |_, _, _| told.set(told.get() + 1));
         assert!(branch_exists(&dir, "billing") && told.get() == 0);
         assert_eq!(crate::tasks::landed_mark(&state, &address, &slot.path), None, "no landed line asks the user to close it");
         let idle = Seen { status: Some("idle".to_string()), question: false };
@@ -2549,7 +2549,7 @@ mod tests {
         let workspaces = [serde_json::json!({ "workspace_id": "w1", "worktree": { "checkout_path": slot.path.to_string_lossy() } })];
         let agents = [serde_json::json!({ "workspace_id": "w1", "agent_status": "idle" })];
         let world = World { repos: &repos, workspaces: &workspaces, agents: &agents, log: &[], gh: "false", began: 0, fresh: None };
-        pass(&state, &world, &mut |_, _| panic!("a task kept open is never closed by the round"), &mut |_, _| panic!("nothing to tell"));
+        pass(&state, &world, &mut |_, _| panic!("a task kept open is never closed by the round"), &mut |_, _, _| panic!("nothing to tell"));
         assert_eq!(crate::tasks::landed_mark(&state, &address, &slot.path), None, "no landed line");
         crate::tasks::finish::finish(&dir, &slot, &upstream, &state, None).unwrap();
         assert!(!branch_exists(&dir, "billing"), "done closes it when the user chooses");

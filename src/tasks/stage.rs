@@ -667,7 +667,7 @@ mod tests {
             let slot = find_task(repo, Some(task), repo)?;
             super::super::finish::finish(repo, &slot, &upstream, &state, None)
         };
-        let notes = pass(&staging.state, &world, &mut close, &mut |_, _| {});
+        let notes = pass(&staging.state, &world, &mut close, &mut |_, _, _| {});
         assert!(!crate::repo::branch_exists(&staging.dir, "alpha") && !crate::repo::branch_exists(&staging.dir, "beta"), "both closed as landed: {notes:?}");
         assert!(load(&staging.state, &staging.dir).is_empty(), "closing forgets what was staged");
     }

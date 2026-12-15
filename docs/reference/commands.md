@@ -474,7 +474,7 @@ Just before it closes a task, the keeper asks herdr again and leaves the task if
 When one of these does not hold, the row says so in place:
 
 - `landed on main · kebbie closes it after this turn` beside a turn, which closes once the turn ends;
-- under Needs you, `landed on main · d closes it` beside a question;
+- under Needs you, `landed on main · d closes it` beside a question or a prompt, which kebbie tells the lead about once, for it to settle with the task and close;
 - `landed on main, but its worktree has uncommitted changes or a stash` when there are, which are never discarded.
 
 A task pushed with keep it open (`p` in the push dialog, or `--through`) stays open until you close it, whatever lands later, and shows no landed line.

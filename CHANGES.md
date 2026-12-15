@@ -8,6 +8,8 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- A task that lands while its own question waits goes to the lead to settle and close, with no card for you.
+
 ## 0.45.0
 
 ### What's new

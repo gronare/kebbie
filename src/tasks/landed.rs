@@ -229,8 +229,19 @@ pub(super) fn kept_open(state: &Path, address: &str) -> bool {
     kept_file(state, address).exists()
 }
 
+fn told_file(state: &Path, address: &str) -> PathBuf {
+    dir(state).join(format!("{address}.told"))
+}
+
+// Once per head, whatever the task does between rounds: the lead's settling of the question is itself a turn.
+fn tell_once(state: &Path, address: &str, head: &str) -> bool {
+    let fresh = fs::read_to_string(told_file(state, address)).ok().is_none_or(|told| told.trim() != head);
+    fresh && crate::state::write(&told_file(state, address), head).is_ok()
+}
+
 fn drop_mark(state: &Path, address: &str) {
     let _ = fs::remove_file(mark_file(state, address));
+    let _ = fs::remove_file(told_file(state, address));
 }
 
 pub(crate) fn forget(state: &Path, address: &str) {
@@ -375,7 +386,7 @@ pub(super) struct World<'a> {
     pub fresh: Option<&'a Fresh>,
 }
 
-pub(super) fn pass(state: &Path, world: &World, close: Close, tell: &mut dyn FnMut(&str, &str)) -> Vec<String> {
+pub(super) fn pass(state: &Path, world: &World, close: Close, tell: &mut dyn FnMut(&str, messages::ToLead, &str)) -> Vec<String> {
     let questions = crate::questions::open_now(world.log);
     let reports = messages::latest_reports(world.log);
     let asks = |address: &str, path: &Path, upstream: &str| reports.get(address).is_some_and(|report| {
@@ -399,8 +410,9 @@ pub(super) fn pass(state: &Path, world: &World, close: Close, tell: &mut dyn FnM
             match verdict {
                 Ok(Verdict::Unsure(why)) => {
                     if let Some(head) = head(&slot.path) {
-                        if matches!(why, Unsure::Prompt | Unsure::Question) && crate::verify_after::load(state, &address).is_none() && read_mark(state, &address).is_none_or(|(was, seen, _)| was != why || seen != head) {
-                            let _ = crate::kebbie_questions::ask_close(state, &address, &format!("{task} landed on {main}, but it still waits on {} of its own. Close it?", if why == Unsure::Prompt { "a prompt" } else { "a question" }));
+                        if matches!(why, Unsure::Prompt | Unsure::Question) && crate::verify_after::load(state, &address).is_none() && tell_once(state, &address, &head) {
+                            let waits = if why == Unsure::Prompt { "a prompt" } else { "a question" };
+                            tell(&address, messages::ToLead::LandedAsking, &format!("{address} landed on {main}, but it still waits on {waits} of its own, so kebbie left it open. Settle that with the task, then close it with kebbie done {task} in {}, or leave it open if work remains.", name_of(repo)));
                         }
                         save_mark(state, &address, why, &head);
                     }
@@ -437,7 +449,7 @@ pub(super) fn pass(state: &Path, world: &World, close: Close, tell: &mut dyn FnM
                                 (None, true) => format!("kebbie closed {address} as done, after its push to {main}."),
                                 (None, false) => format!("{address} landed on {main} outside kebbie's push, so kebbie closed it as done."),
                             };
-                            tell(&address, &text);
+                            tell(&address, messages::ToLead::Landed, &text);
                             notes.push(format!("landed: {text}"));
                         }
                         Err(error) => {
@@ -485,12 +497,12 @@ pub(super) fn pass(state: &Path, world: &World, close: Close, tell: &mut dyn FnM
 }
 
 // A later run over the red commit passed: the blocked tasks hear it before the hold ends, so a round that dies between them tells again rather than never, and the lead, once asked for a fix task, hears none is needed.
-fn red_over_on_main(state: &Path, red: &crate::ci::Watch, tell: &mut dyn FnMut(&str, &str)) -> String {
+fn red_over_on_main(state: &Path, red: &crate::ci::Watch, tell: &mut dyn FnMut(&str, messages::ToLead, &str)) -> String {
     if crate::ci::held(state, &red.address) {
         if crate::ci::last_red(state, red) {
             super::unblocked::tell(&red.repo, std::slice::from_ref(&red.address), &super::unblocked::cleared(red));
         }
-        tell(&red.address, &format!("CI is green again over the red run of {} ({}) on a later commit, so its hold on {}'s pushes ended; it needs no fix task.", red.address, red.short(), name_of(&red.repo)));
+        tell(&red.address, messages::ToLead::Landed, &format!("CI is green again over the red run of {} ({}) on a later commit, so its hold on {}'s pushes ended; it needs no fix task.", red.address, red.short(), name_of(&red.repo)));
     }
     let waiting = super::red_ci::over(state, red);
     format!("landed: CI is green after {} on a later commit; {} waiting again", red.address, if waiting.is_empty() { "nothing".to_string() } else { waiting.join(", ") })
@@ -539,8 +551,8 @@ pub fn tick(state: &Path) -> Vec<String> {
         _ => None,
     };
     let world = World { repos: &repos, workspaces: &workspaces, agents: &agents, log: &log, gh: &crate::ci::gh(), began: messages::now(), fresh: Some(&fresh) };
-    pass(state, &world, &mut close_for_real, &mut |address, text| {
-        if let Err(error) = messages::to_lead_about(address, messages::ToLead::Landed, text) {
+    pass(state, &world, &mut close_for_real, &mut |address, what, text| {
+        if let Err(error) = messages::to_lead_about(address, what, text) {
             eprintln!("Could not tell the lead: {error}");
         }
     })
@@ -616,7 +628,7 @@ mod tests {
         let told = RefCell::new(Vec::new());
         let repos = [dir.clone()];
         let seen = herdr(&slot, "idle");
-        let notes = pass(&state, &world(&repos, &seen, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, text| told.borrow_mut().push(text.to_string()));
+        let notes = pass(&state, &world(&repos, &seen, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, text| told.borrow_mut().push(text.to_string()));
         assert!(!branch_exists(&dir, "billing"), "closed as done: {notes:?}");
         let address = peers::address("billing", &name_of(&dir));
         assert_eq!(told.borrow().as_slice(), [format!("{address} landed on {} outside kebbie's push, so kebbie closed it as done.", upstream.trim_start_matches("origin/"))], "the lead hears one line");
@@ -635,10 +647,10 @@ mod tests {
         let told = RefCell::new(Vec::new());
         let repos = [dir.clone()];
         let gone = Seen2 { workspaces: Vec::new(), agents: Vec::new() };
-        pass(&state, &world(&repos, &gone, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, text| told.borrow_mut().push(text.to_string()));
+        pass(&state, &world(&repos, &gone, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, text| told.borrow_mut().push(text.to_string()));
         assert!(branch_exists(&dir, "billing") && told.borrow().is_empty(), "on its branch only, it stays open");
         on_main(&dir, &slot, &upstream);
-        let notes = pass(&state, &world(&repos, &gone, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, text| told.borrow_mut().push(text.to_string()));
+        let notes = pass(&state, &world(&repos, &gone, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, text| told.borrow_mut().push(text.to_string()));
         assert!(!branch_exists(&dir, "billing"), "closed as done with no agent left to ask: {notes:?}");
         assert_eq!(told.borrow().as_slice(), [format!("kebbie closed {address} as done: its commits on feature/billing reached {}.", upstream.trim_start_matches("origin/"))]);
         cleanup(dir, origin, &slot);
@@ -664,12 +676,12 @@ mod tests {
         let told = RefCell::new(Vec::new());
         let repos = [dir.clone()];
         let seen = herdr(&slot, "idle");
-        pass(&state, &world(&repos, &seen, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, text| told.borrow_mut().push(text.to_string()));
+        pass(&state, &world(&repos, &seen, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, text| told.borrow_mut().push(text.to_string()));
         assert_eq!(phase_of(&state, &address), Some(crate::phase::Phase::OnBranch { sha: head, branch: "release/3.5".to_string() }), "never under Waiting for work");
         assert!(branch_exists(&dir, "billing") && told.borrow().is_empty(), "on another branch only, it stays open");
         on_main(&dir, &slot, &upstream);
         let gone = Seen2 { workspaces: Vec::new(), agents: Vec::new() };
-        pass(&state, &world(&repos, &gone, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, text| told.borrow_mut().push(text.to_string()));
+        pass(&state, &world(&repos, &gone, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, text| told.borrow_mut().push(text.to_string()));
         assert!(!branch_exists(&dir, "billing"), "closed once its commits reached main");
         assert_eq!(told.borrow().as_slice(), [format!("kebbie closed {address} as done: its commits on release/3.5 reached {}.", upstream.trim_start_matches("origin/"))]);
         cleanup(dir, origin, &slot);
@@ -681,7 +693,7 @@ mod tests {
         let state = state_of(&dir);
         let address = peers::address("billing", &name_of(&dir));
         let repos = [dir.clone()];
-        let round = |seen: &Seen2, log: &[Message]| { pass(&state, &world(&repos, seen, log, "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _| {}); };
+        let round = |seen: &Seen2, log: &[Message]| { pass(&state, &world(&repos, seen, log, "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, _| {}); };
         by_hand_to(&dir, &slot, "release/3.5");
         crate::phase::record(&state, &address, "report", &crate::phase::Event::Started { prompted: true });
         round(&herdr(&slot, "working"), &[]);
@@ -712,7 +724,7 @@ mod tests {
         let told = RefCell::new(Vec::new());
         let repos = [dir.clone()];
         let seen = herdr(&slot, "idle");
-        let notes = pass(&state, &world(&repos, &seen, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, text| told.borrow_mut().push(text.to_string()));
+        let notes = pass(&state, &world(&repos, &seen, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, text| told.borrow_mut().push(text.to_string()));
         assert!(!branch_exists(&dir, "billing"), "closed as done: {notes:?}");
         assert_eq!(told.borrow().as_slice(), [format!("kebbie closed {address} as done, after its push to {}.", upstream.trim_start_matches("origin/"))]);
         cleanup(dir, origin, &slot);
@@ -820,13 +832,13 @@ mod tests {
         let seen = herdr(&slot, "idle");
         let working = |_: &Path| Some("working".to_string());
         let rechecked = World { fresh: Some(&working), ..world(&repos, &seen, &[], "false") };
-        pass(&state, &rechecked, &mut |_, _| panic!("its Claude started a turn before the close"), &mut |_, _| {});
+        pass(&state, &rechecked, &mut |_, _| panic!("its Claude started a turn before the close"), &mut |_, _, _| {});
         let address = peers::address("billing", &name_of(&dir));
         let turns = crate::lead::state_dir().unwrap().join("turns");
         std::fs::create_dir_all(&turns).unwrap();
         std::fs::write(turns.join(&address), messages::now().to_string()).unwrap();
         let turned = World { began: messages::now() - 5, ..world(&repos, &seen, &[], "false") };
-        pass(&state, &turned, &mut |_, _| panic!("a turn began while the round ran"), &mut |_, _| {});
+        pass(&state, &turned, &mut |_, _| panic!("a turn began while the round ran"), &mut |_, _, _| {});
         let _ = std::fs::remove_file(turns.join(&address));
         assert!(branch_exists(&dir, "billing"));
         cleanup(dir, origin, &slot);
@@ -848,7 +860,7 @@ mod tests {
         let repos = [dir.clone()];
         let seen = herdr(&slot, "idle");
         let told = RefCell::new(0);
-        pass(&state, &world(&repos, &seen, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _| *told.borrow_mut() += 1);
+        pass(&state, &world(&repos, &seen, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, _| *told.borrow_mut() += 1);
         assert!(branch_exists(&dir, "fresh") && branch_exists(&dir, "billing") && *told.borrow() == 0);
         git(&dir, &["worktree", "remove", "--force", &fresh.path.to_string_lossy()]).unwrap();
         cleanup(dir, origin, &slot);
@@ -864,7 +876,7 @@ mod tests {
         }
         let repos = [dir.clone()];
         let away = Seen2 { workspaces: Vec::new(), agents: Vec::new() };
-        pass(&state, &world(&repos, &away, &[], "false"), &mut |_, _| panic!("never closed while herdr cannot say what its Claude does"), &mut |_, _| {});
+        pass(&state, &world(&repos, &away, &[], "false"), &mut |_, _| panic!("never closed while herdr cannot say what its Claude does"), &mut |_, _, _| {});
         assert_eq!(mark(&state, &peers::address("billing", &name_of(&dir)), &slot.path), None, "no row text either");
         cleanup(dir, origin, &slot);
     }
@@ -883,14 +895,14 @@ mod tests {
         assert_eq!(verdict(&state, &slot, &address, &upstream, &idle(), &mut never).unwrap(), Verdict::Unsure(Unsure::Uncommitted));
         let repos = [dir.clone()];
         let told = RefCell::new(0);
-        pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _| *told.borrow_mut() += 1);
+        pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, _| *told.borrow_mut() += 1);
         assert_eq!(mark(&state, &address, &slot.path), Some(Unsure::Uncommitted), "the row says the work landed and the worktree has changes");
         assert_eq!(std::fs::read_to_string(slot.path.join("d")).unwrap(), "edited", "nothing is discarded");
         git(&slot.path, &["checkout", "--", "d"]).unwrap();
-        pass(&state, &world(&repos, &herdr(&slot, "working"), &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _| *told.borrow_mut() += 1);
+        pass(&state, &world(&repos, &herdr(&slot, "working"), &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, _| *told.borrow_mut() += 1);
         assert_eq!(mark(&state, &address, &slot.path), Some(Unsure::Turn));
         assert!(branch_exists(&dir, "billing") && *told.borrow() == 0, "never closed mid-turn");
-        pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _| *told.borrow_mut() += 1);
+        pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, _| *told.borrow_mut() += 1);
         assert!(!branch_exists(&dir, "billing") && *told.borrow() == 1, "the turn over, it closes");
         assert_eq!(mark(&state, &address, &slot.path), None);
         cleanup(dir, origin, &slot);
@@ -906,26 +918,26 @@ mod tests {
         let repos = [dir.clone()];
         let asked = || crate::kebbie_questions::load(&state).into_iter().filter(|asked| asked.address == address).map(|asked| asked.kind).collect::<Vec<_>>();
         let mut never_closed = |_: &Path, _: &str| -> Result<Notice> { panic!("only the user's Verified closes it") };
-        pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut never_closed, &mut |_, _| ());
+        pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut never_closed, &mut |_, _, _| ());
         assert_eq!(asked(), [crate::kebbie_questions::Kind::Solved], "landed on main, kebbie asks the user instead of closing");
         let question = Seen { status: Some("done".to_string()), question: true };
         assert_eq!(verdict(&state, &slot, &address, &upstream, &question, &mut never).unwrap(), Verdict::Open, "nor asks whether to close it beside the task's own question");
-        pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut never_closed, &mut |_, _| ());
+        pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut never_closed, &mut |_, _, _| ());
         assert_eq!(asked().len(), 1, "asked once");
         let waiting = crate::kebbie_questions::load(&state).into_iter().find(|asked| asked.address == address).unwrap();
         crate::kebbie_questions::answer_in(&state, &crate::permit::Caller::User, &waiting.id, Some(2), "the totals are off", &|_| panic!("Something is wrong never closes")).unwrap();
         assert!(asked().is_empty());
-        pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut never_closed, &mut |_, _| ());
+        pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut never_closed, &mut |_, _, _| ());
         assert_eq!(verdict(&state, &slot, &address, &upstream, &question, &mut never).unwrap(), Verdict::Open);
         assert!(asked().is_empty(), "after Something is wrong nothing is asked again before the fix is pushed");
         git(&dir, &["merge", "--quiet", "--ff-only", &upstream]).unwrap();
         upstream_commit(&dir, "other", "another task's work", "Another task lands");
         git(&slot.path, &["rebase", "--quiet", &upstream]).unwrap();
-        pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut never_closed, &mut |_, _| ());
+        pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut never_closed, &mut |_, _, _| ());
         assert!(asked().is_empty(), "rebased onto a main that moved on, the head is another task's commit and no fix");
         commit(&slot.path, "d", "Fix the totals");
         on_main(&dir, &slot, &upstream);
-        pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut never_closed, &mut |_, _| ());
+        pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut never_closed, &mut |_, _, _| ());
         assert_eq!(asked(), [crate::kebbie_questions::Kind::Solved], "the fix on main, however it got there, asks again");
         assert!(crate::verify_after::load(&state, &address).and_then(|held| held.landed).is_some_and(|landed| landed.ends_with("Fix the totals")));
         crate::verify_after::forget(&state, &address);
@@ -962,12 +974,34 @@ mod tests {
         let repos = [dir.clone()];
         let seen = herdr(&slot, "idle");
         let asks = [report("needs-you")];
-        pass(&state, &world(&repos, &seen, &asks, "false"), &mut |_, _| panic!("a task that asks the user is not closed"), &mut |_, _| {});
+        pass(&state, &world(&repos, &seen, &asks, "false"), &mut |_, _| panic!("a task that asks the user is not closed"), &mut |_, _, _| {});
         assert_eq!(mark(&state, &address, &slot.path), Some(Unsure::Question), "the row keeps the ask and offers done");
         let mut answered = report("needs-you");
         answered.at = git(&slot.path, &["log", "-1", "--format=%ct", "HEAD"]).unwrap().parse::<u64>().unwrap() - 60;
-        pass(&state, &world(&repos, &seen, &[answered], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _| {});
+        pass(&state, &world(&repos, &seen, &[answered], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, _| {});
         assert!(!branch_exists(&dir, "billing"), "a needs-you from before the work landed asked for the push the landing was: it closes");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_landed_task_with_its_own_question_open_goes_to_the_lead_and_puts_no_close_card_to_the_user() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        on_main(&dir, &slot, &upstream);
+        let address = peers::address("billing", &name_of(&dir));
+        let asked = Message {
+            id: "r1".to_string(), at: messages::now(), from: address.clone(), to: crate::status::LEAD_LABEL.to_string(), text: "pick one".to_string(), held: false,
+            report: Some(crate::messages::Report { state: "needs-you".to_string(), next: "choose the wording".to_string(), head: None, after: Vec::new() }), ended: false, question: None, about: None, kind: None, landed: None, why: None, forced: false, fyi: false,
+        };
+        let repos = [dir.clone()];
+        let told = RefCell::new(Vec::new());
+        for status in ["idle", "working", "idle", "blocked", "idle"] {
+            pass(&state, &world(&repos, &herdr(&slot, status), std::slice::from_ref(&asked), "false"), &mut |_, _| panic!("a task that asks the user is not closed"), &mut |to, _, text| told.borrow_mut().push((to.to_string(), text.to_string())));
+        }
+        assert!(crate::kebbie_questions::load(&state).iter().all(|card| card.address != address), "the user gets no card about closing it: {:?}", crate::kebbie_questions::load(&state));
+        let told = told.into_inner();
+        assert_eq!(told.len(), 1, "the lead hears it once for the same head, though the task turns and prompts between rounds: {told:?}");
+        assert!(told[0].0 == address && told[0].1.contains("still waits on a question of its own") && told[0].1.contains("kebbie done billing"), "{told:?}");
         cleanup(dir, origin, &slot);
     }
 
@@ -1023,12 +1057,12 @@ mod tests {
         let repos = [dir.clone()];
         let seen = herdr(&slot, "idle");
         let told = RefCell::new(0);
-        let notes = pass(&state, &world(&repos, &seen, &[], "false"), &mut close_for_real, &mut |_, _| *told.borrow_mut() += 1);
+        let notes = pass(&state, &world(&repos, &seen, &[], "false"), &mut close_for_real, &mut |_, _, _| *told.borrow_mut() += 1);
         assert!(notes.iter().any(|note| note.contains("being closed already")), "{notes:?}");
         assert!(branch_exists(&dir, "billing") && *told.borrow() == 0, "the user's done owns the close");
         finish(&dir, &slot, &upstream, &state, None).unwrap();
         drop(held);
-        let notes = pass(&state, &world(&repos, &seen, &[], "false"), &mut close_for_real, &mut |_, _| *told.borrow_mut() += 1);
+        let notes = pass(&state, &world(&repos, &seen, &[], "false"), &mut close_for_real, &mut |_, _, _| *told.borrow_mut() += 1);
         assert!(notes.is_empty() && *told.borrow() == 0, "closed once: {notes:?}");
         cleanup(dir, origin, &slot);
     }
@@ -1116,7 +1150,7 @@ mod tests {
         let green = fake_gh(&dir, &format!("[{}]", run(&later, "deploy", "success", "push")));
         let repos = [dir.clone()];
         let seen = herdr(&slot, "idle");
-        pass(&state, &world(&repos, &seen, &[], &green), &mut closing_by_finish(&state, &upstream), &mut |_, _| {});
+        pass(&state, &world(&repos, &seen, &[], &green), &mut closing_by_finish(&state, &upstream), &mut |_, _, _| {});
         assert!(!branch_exists(&dir, "billing"), "landed and its deploy green later: it closes");
         assert!(crate::ci::load(&state, &address).is_none() && intent::pending(&state, &address).is_none(), "the red watch and the push waiting for its fix go");
         assert!(crate::ci::holding(&state, &dir, "copy@app").is_none(), "a red task closed as done holds no other push");
@@ -1150,7 +1184,7 @@ mod tests {
         let green = fake_gh(&dir, &format!("[{}]", run(&later, "deploy", "success", "push")));
         let repos = [dir.clone()];
         let seen = herdr(&slot, "idle");
-        pass(&state, &world(&repos, &seen, &[], &green), &mut closing_as_done(&state, &upstream), &mut |_, _| {});
+        pass(&state, &world(&repos, &seen, &[], &green), &mut closing_as_done(&state, &upstream), &mut |_, _, _| {});
         assert!(!branch_exists(&dir, "billing"), "landed and green later: it closes");
         assert!(crate::ci::holding(&state, &dir, "copy@app").is_none(), "main is green over the red run, so no other push waits on it");
         let fixer = messages::load().into_iter().filter(|message| message.to == crate::status::LEAD_LABEL && message.text.contains(&format!("kebbie ci fixer {address}"))).count();
@@ -1176,7 +1210,7 @@ mod tests {
         let green = fake_gh(&dir, &format!("[{}]", run(&later, "deploy", "success", "push")));
         let repos = [dir.clone()];
         let seen = herdr(&slot, "idle");
-        pass(&state, &world(&repos, &seen, &[], &green), &mut closing_by_finish(&state, &upstream), &mut |_, _| {});
+        pass(&state, &world(&repos, &seen, &[], &green), &mut closing_by_finish(&state, &upstream), &mut |_, _, _| {});
         assert!(!branch_exists(&dir, "billing"), "a later run of the cancelled workflow passed: it closes without the user");
         assert!(crate::ci::load(&state, &address).is_none());
         cleanup(dir, origin, &slot);
@@ -1196,7 +1230,7 @@ mod tests {
         let green = fake_gh(&dir, &format!("[{}]", run(&later, "deploy", "success", "push")));
         let repos = [dir.clone()];
         let seen = herdr(&slot, "idle");
-        pass(&state, &world(&repos, &seen, &[], &green), &mut |_, _| Err("no".to_string()), &mut |_, _| {});
+        pass(&state, &world(&repos, &seen, &[], &green), &mut |_, _| Err("no".to_string()), &mut |_, _, _| {});
         assert!(crate::ci::load(&state, &address).is_some(), "the red stays on the row until the task really closes");
         cleanup(dir, origin, &slot);
     }
@@ -1216,10 +1250,10 @@ mod tests {
         messages::log_report(&peers::address("copy", &name_of(&dir)), &blocked, "waiting for main").unwrap();
         let repos = [dir.clone()];
         let seen = Seen2 { workspaces: Vec::new(), agents: Vec::new() };
-        pass(&state, &world(&repos, &seen, &[], &fake_gh(&dir, &format!("[{}]", run(&landing, "deploy", "failure", "push")))), &mut closing_by_finish(&state, &upstream), &mut |_, _| {});
+        pass(&state, &world(&repos, &seen, &[], &fake_gh(&dir, &format!("[{}]", run(&landing, "deploy", "failure", "push")))), &mut closing_by_finish(&state, &upstream), &mut |_, _, _| {});
         assert!(crate::ci::holding(&state, &dir, "copy@app").is_some(), "still red: the hold stays without its watch");
         let lead = RefCell::new(Vec::new());
-        pass(&state, &world(&repos, &seen, &[], &fake_gh(&dir, &format!("[{}]", run(&later, "deploy", "success", "push")))), &mut closing_by_finish(&state, &upstream), &mut |_, text| lead.borrow_mut().push(text.to_string()));
+        pass(&state, &world(&repos, &seen, &[], &fake_gh(&dir, &format!("[{}]", run(&later, "deploy", "success", "push")))), &mut closing_by_finish(&state, &upstream), &mut |_, _, text| lead.borrow_mut().push(text.to_string()));
         assert!(crate::ci::holding(&state, &dir, "copy@app").is_none(), "green over the red commit ends the hold its dropped task left");
         assert!(lead.borrow().len() == 1 && lead.borrow()[0].contains("needs no fix task"), "the lead, asked for a fix task, hears none is needed: {:?}", lead.borrow());
         let told: Vec<String> = messages::load().into_iter().filter(|message| message.to == peers::address("copy", &name_of(&dir))).map(|message| message.text).collect();
@@ -1254,7 +1288,7 @@ mod tests {
         let repos = [dir.clone()];
         let green = fake_gh(&dir, &format!("[{}]", run(&later, "deploy", "success", "push")));
         let seen = Seen2 { workspaces: Vec::new(), agents: Vec::new() };
-        pass(&state, &world(&repos, &seen, &[], &green), &mut closing_by_finish(&state, &upstream), &mut |_, _| {});
+        pass(&state, &world(&repos, &seen, &[], &green), &mut closing_by_finish(&state, &upstream), &mut |_, _, _| {});
         assert!(crate::ci::load(&state, &address).is_none(), "the red watch goes, so the wait reads the task as done");
         assert!(crate::ci::holding(&state, &dir, "copy@app").is_none(), "a later commit green over the red run holds no other push");
         assert_eq!(super::super::after::load(&state, &wait.address()).unwrap().blocked, None, "and the wait blocked only by that red waits again");
