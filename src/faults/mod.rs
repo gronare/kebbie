@@ -225,6 +225,9 @@ pub fn report_as(state: &Path, caller: &crate::permit::Caller, words: &str, now:
     if !matches!(caller, Caller::User | Caller::Lead) {
         return Err(format!("kebbie fault is the lead's: it reports a fault the user pointed out; {} cannot. Tell the lead what kebbie did, with kebbie tell lead \"<text>\"", crate::permit::describe(caller)));
     }
+    if reads_as_command(words) {
+        return Err(format!("kebbie fault files the user's words as a fault in kebbie, and \"{}\" reads as a command, so nothing was filed. kebbie faults lists the cases waiting for the fault watcher and the issues it follows, kebbie issue show <id> shows one issue, and kebbie fault withdraw <case> withdraws a case filed by mistake", words.trim()));
+    }
     let id = add_pointed(state, words, now)?;
     if *caller == Caller::Lead {
         crate::word::take_cause(state, now);
@@ -277,6 +280,21 @@ pub fn pending_lines(state: &Path) -> String {
         format!("{}  from {}{pointed}  {}", case.id, case.from, clipped(&flat(&case.words), 100))
     }));
     lines.join("\n")
+}
+const COMMAND_WORDS: &[&str] = &["list", "ls", "show", "help", "status", "cases", "case", "withdraw", "answer", "pending", "watch"];
+
+// A command word followed only by ids, flags or more command words, or a bare id, is the lead reaching for a command, never the user's words.
+fn reads_as_command(words: &str) -> bool {
+    let flat = flat(words);
+    let words: Vec<&str> = flat.split(' ').filter(|word| !word.is_empty()).collect();
+    let digits = |rest: &str| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit());
+    let id = |word: &str| word.strip_prefix('c').is_some_and(digits) || word.strip_prefix('r').is_some_and(digits) || (word.len() == 6 && word.chars().all(|c| c.is_ascii_hexdigit()) && word.chars().any(|c| c.is_ascii_digit()));
+    let command = |word: &str| COMMAND_WORDS.contains(&word.trim_start_matches('-'));
+    match words.as_slice() {
+        [only] => command(only) || id(only) || only.starts_with('-'),
+        [first, rest @ ..] => command(first) && rest.iter().all(|word| id(word) || word.starts_with('-') || command(word)),
+        [] => false,
+    }
 }
 
 pub fn pending(state: &Path) -> Vec<Case> {

@@ -673,3 +673,18 @@ fn the_lead_withdraws_a_case_it_filed_by_mistake_and_kebbie_faults_lists_what_wa
     assert_eq!(cases(&state).iter().find(|case| case.id == running).and_then(|case| case.settled.clone()).as_deref(), Some(WITHDRAWN));
     fs::remove_dir_all(state).unwrap();
 }
+
+#[test]
+fn words_that_read_as_a_command_are_refused_and_never_queued_as_a_fault() {
+    let state = state("command-words");
+    let lead = crate::permit::Caller::Lead;
+    for words in ["list", "show c3", "help", "c12", "withdraw", "Show  C3", "status", "cases", "list --all --json", "show c3 c4", "withdraw c1 c2", "show 3054ef", "--help", "list cases"] {
+        let refused = report_as(&state, &lead, words, 10).unwrap_err();
+        assert!(refused.contains("kebbie faults") && refused.contains("kebbie fault withdraw"), "{words}: {refused}");
+    }
+    assert!(pending(&state).is_empty(), "no command word became a case");
+    for words in ["show me why the board froze after the push", "status wrong", "watch broken"] {
+        assert!(report_as(&state, &lead, words, 10).is_ok(), "a real fault opening with a command word still goes through: {words}");
+    }
+    fs::remove_dir_all(state).unwrap();
+}

@@ -1349,7 +1349,7 @@ On kebbie's development machine, with its fault watcher on, the lead reports a f
 
 | Command | What it does |
 | --- | --- |
-| `kebbie fault "<your words>"` / `kebbie fault -` | File your words, verbatim, as a case the watcher weighs ahead of every other. `-` reads them from stdin. |
+| `kebbie fault "<your words>"` / `kebbie fault -` | File your words, verbatim, as a case the watcher weighs ahead of every other. `-` reads them from stdin. Words that read as a command (`list`, `show <case>`, `help`, a bare id such as `c12`, a command word followed only by ids or flags) are refused and point at `kebbie faults`. |
 | `kebbie fault answer <case> "<your answer>"` | Pass your answer to the watcher's question on that case back to it. |
 | `kebbie fault withdraw <case>` | Withdraw a case the lead filed by mistake, while it still waits: the watcher never weighs it. A case the watcher found itself stays with it. |
 | `kebbie faults [--all] [--json]` | The cases waiting for the watcher, those the lead filed marked `pointed out`, then the issues it follows, as `kebbie issues` lists them. `--json` prints the issues alone. |
