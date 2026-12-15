@@ -498,10 +498,14 @@ pub fn save_card(state: &Path, address: &str, sha: &str, text: &str) -> Result<(
     crate::state::write(&file, format!("card: {sha}\n\n{text}\n"))
 }
 
-// The user's answers to questions a card leaves out that the task was not told of at its last report; plan approvals and the lead's calls on method stay off the card.
+// The user's answers to questions and the decisions on obstacles a card leaves out that the task was not told of at its last report; plan approvals and the lead's calls on method stay off the card.
 fn unnamed_answers(left_out: &[crate::card::Decision], before: Option<&crate::card::Data>) -> Vec<String> {
     let told = |decision: &crate::card::Decision| before.is_some_and(|before| before.recorded.iter().any(|seen| seen.text == decision.text && seen.at == decision.at));
-    left_out.iter().filter(|decision| decision.source == Some(crate::card::Source::Question) && !told(decision)).map(|decision| decision.text.clone()).collect()
+    left_out.iter().filter(|decision| !told(decision)).filter_map(|decision| match (decision.source, &decision.obstacle) {
+        (Some(crate::card::Source::Question), _) => Some(decision.text.clone()),
+        (Some(crate::card::Source::Obstacle), Some(id)) => Some(format!("obstacle {id}, decided by the {}: {}", decision.by.word(), decision.text)),
+        _ => None,
+    }).collect()
 }
 
 // An untracked card left in the worktree would count as an uncommitted change and stop the push, so kebbie keeps the card and removes the file; its Also noticed lines are filed as it is taken, and a sign-off card is kept as data with who took each decision from kebbie's own records.
@@ -530,7 +534,7 @@ fn take_card(cwd: &Path, file: &Path, state: &Path, address: &str, text: &str, s
             said.push_str(&format!(" kebbie has no record of anyone but you taking these, so it keeps them as yours (task): {}. A choice that is the user's is asked with kebbie ask; a question of method goes to the lead.", unbacked.join("; ")));
         }
         if !missing.is_empty() {
-            said.push_str(&format!(" Your card leaves out what these settled: {}. Each the user would weigh is one line under Decisions:, the decision in your own words by the skill kebbie:write-decision-line, never the question and its answer; report ready again with it.", missing.join("; ")));
+            said.push_str(&format!(" Your card leaves out what these settled: {}. Each the user would weigh is one line under Decisions:, the decision in your own words by the skill kebbie:write-decision-line, never the question and its answer, ending with who took it; report ready again with it.", missing.join("; ")));
         }
     } else {
         crate::card::forget(state, address);
@@ -1181,11 +1185,13 @@ mod tests {
     }
 
     #[test]
-    fn the_card_is_told_once_of_each_answer_to_a_question_it_leaves_out_and_never_of_a_plan_or_a_method_call() {
+    fn the_card_is_told_once_of_each_answer_and_obstacle_decision_it_leaves_out_and_never_of_a_plan_or_a_method_call() {
         use crate::card::{By, Decision, Source};
-        let left = |text: &str, by: By, source: Source, at: u64| Decision { text: text.to_string(), by, source: Some(source), at: Some(at), replaced_by: None };
+        let left = |text: &str, by: By, source: Source, at: u64| Decision { text: text.to_string(), by, source: Some(source), at: Some(at), replaced_by: None, obstacle: None };
         let left_out = [left("Which queue? → Solid Queue", By::You, Source::Question, 20), left("Build refunds? → Approve", By::You, Source::Plan, 30), left("Split the module? → one module", By::Lead, Source::Method, 40)];
         assert_eq!(unnamed_answers(&left_out, None), ["Which queue? → Solid Queue"]);
+        let obstacle = Decision { obstacle: Some("o2".to_string()), ..left("the driver pins an old TLS: upgrade it, proven on staging", By::Lead, Source::Obstacle, 45) };
+        assert_eq!(unnamed_answers(&[obstacle], None), ["obstacle o2, decided by the lead: the driver pins an old TLS: upgrade it, proven on staging"], "a card that leaves out the lead's call on an obstacle is told who took it and which obstacle");
         let parsed = crate::card::parse("**Refunds.**\n\nBuilt:\n- x\n").unwrap();
         let reported = crate::card::next_version(&parsed, Vec::new(), left_out.to_vec(), None, 50);
         assert!(unnamed_answers(&left_out, Some(&reported)).is_empty(), "named at the last report, not again");

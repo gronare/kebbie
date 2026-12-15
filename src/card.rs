@@ -60,6 +60,8 @@ pub struct Decision {
     pub at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced_by: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obstacle: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,7 +303,7 @@ fn significant(text: &str) -> BTreeSet<String> {
     text.split(|character: char| !character.is_alphanumeric()).map(str::to_lowercase).filter(|word| word.chars().count() > 3 && word != "because").collect()
 }
 
-// A line names its record by key, or claims who took it and shares most of its words; words alone never move a line from the task to someone else, and once every line has taken the record it names, a claim with none takes the earliest answer of that decider no line named.
+// A line names its record by key, or claims who took it and shares most of its words; words alone never move a line from the task to someone else, and once every line has taken the record it names, a claim with none takes the record of that decider no line named, an obstacle's decision as much as an answer, that shares the most words with it, then an obstacle's decision or an answer before a plan or a method call, then the earliest.
 fn same_decision(line: &Claimed, record: &Record) -> bool {
     if record.key.as_ref().is_some_and(|key| line.text.split(|character: char| !character.is_alphanumeric()).any(|word| word == key)) {
         return true;
@@ -374,7 +376,9 @@ pub fn decisions(claimed: &[Claimed], records: &[Record], red: Option<&str>) -> 
         if matched[at].is_some() {
             continue;
         }
-        matched[at] = (0..records.len()).find(|&index| !used[index] && records[index].key.is_none() && line.by == Some(records[index].by) && records[index].by != By::Task);
+        let words = significant(&line.text);
+        let open = (0..records.len()).filter(|&index| !used[index] && line.by == Some(records[index].by) && records[index].by != By::Task);
+        matched[at] = open.min_by_key(|&index| std::cmp::Reverse((words.intersection(&significant(&records[index].text)).count(), matches!(records[index].source, Source::Obstacle | Source::Question))));
         if let Some(index) = matched[at] {
             used[index] = true;
         }
@@ -382,12 +386,12 @@ pub fn decisions(claimed: &[Claimed], records: &[Record], red: Option<&str>) -> 
     let mut replacements: Vec<(usize, String)> = Vec::new();
     for (line, found) in claimed.iter().zip(matched) {
         let decision = match found {
-            Some(index) => Decision { text: line.text.clone(), by: records[index].by, source: Some(records[index].source), at: Some(records[index].at), replaced_by: None },
+            Some(index) => Decision { text: line.text.clone(), by: records[index].by, source: Some(records[index].source), at: Some(records[index].at), replaced_by: None, obstacle: records[index].key.clone() },
             None => {
                 if line.by.is_some_and(|by| by != By::Task) {
                     unbacked.push(line.text.clone());
                 }
-                Decision { text: line.text.clone(), by: By::Task, source: None, at: None, replaced_by: None }
+                Decision { text: line.text.clone(), by: By::Task, source: None, at: None, replaced_by: None, obstacle: None }
             }
         };
         if let Some(replacement) = &line.replaced_by {
@@ -396,12 +400,12 @@ pub fn decisions(claimed: &[Claimed], records: &[Record], red: Option<&str>) -> 
         taken.push(decision);
     }
     if let Some(cause) = red {
-        taken.push(Decision { text: clip(&format!("The latest test run stays red: {cause}"), MAX_DECISION), by: By::Task, source: None, at: None, replaced_by: None });
+        taken.push(Decision { text: clip(&format!("The latest test run stays red: {cause}"), MAX_DECISION), by: By::Task, source: None, at: None, replaced_by: None, obstacle: None });
     }
     for (index, replacement) in replacements {
         let later = taken.iter().enumerate().skip(index + 1).find(|(_, decision)| decision.text == replacement || similar(&decision.text, &replacement)).map(|(at, _)| at);
         let at = later.unwrap_or_else(|| {
-            taken.push(Decision { text: clip(&replacement, MAX_DECISION), by: By::Task, source: None, at: None, replaced_by: None });
+            taken.push(Decision { text: clip(&replacement, MAX_DECISION), by: By::Task, source: None, at: None, replaced_by: None, obstacle: None });
             taken.len() - 1
         });
         taken[index].replaced_by = Some(at);
@@ -411,7 +415,7 @@ pub fn decisions(claimed: &[Claimed], records: &[Record], red: Option<&str>) -> 
     for decision in &mut taken {
         decision.replaced_by = decision.replaced_by.filter(|at| *at < len);
     }
-    let left_out = records.iter().enumerate().filter(|(index, _)| !used[*index]).map(|(_, record)| Decision { text: record.text.clone(), by: record.by, source: Some(record.source), at: Some(record.at), replaced_by: None }).collect();
+    let left_out = records.iter().enumerate().filter(|(index, _)| !used[*index]).map(|(_, record)| Decision { text: record.text.clone(), by: record.by, source: Some(record.source), at: Some(record.at), replaced_by: None, obstacle: record.key.clone() }).collect();
     Taken { decisions: taken, unbacked, left_out }
 }
 
@@ -684,6 +688,34 @@ mod tests {
         assert_eq!(taken.unbacked, ["Keep the old endpoint a week"]);
     }
 
+    #[test]
+    fn a_reworded_line_claiming_the_lead_takes_the_obstacle_the_lead_decided_and_carries_its_id() {
+        let records = [
+            record("Which queue should retries use? → Solid Queue", By::You, Source::Question, 10, None),
+            record("the driver pins an old TLS: the driver upgrade goes in this task, proven by your check on staging after the push", By::Lead, Source::Obstacle, 20, Some("o2")),
+            record("Split the module? → keep it in one module", By::Lead, Source::Method, 30, None),
+        ];
+        let claimed = parse("**Drivrutinen.**\n\nBuilt:\n- x\n\nDecisions:\n- Databasdrivrutinen uppgraderas nu och bevisas av din kontroll på staging efter pushen (lead)\n").unwrap().decisions;
+        let Taken { decisions: lines, unbacked, left_out } = decisions(&claimed, &records, None);
+        assert_eq!(lines.iter().map(|decision| (decision.by, decision.source, decision.obstacle.as_deref())).collect::<Vec<_>>(), [(By::Lead, Some(Source::Obstacle), Some("o2"))], "the line is the lead's call on obstacle o2, not the task's own");
+        assert!(unbacked.is_empty(), "kebbie has the lead's record: {unbacked:?}");
+        assert_eq!(left_out.iter().map(|decision| (decision.source, decision.obstacle.as_deref())).collect::<Vec<_>>(), [(Some(Source::Question), None), (Some(Source::Method), None)], "the obstacle's decision is on the card, not kept apart");
+        let forgot = decisions(&parse("**Drivrutinen.**\n\nBuilt:\n- x\n\nDecisions:\n- Drivrutinen byts i samma task (task)\n").unwrap().decisions, &records, None);
+        assert_eq!(forgot.decisions[0].by, By::Task, "a line the task claims stays its own");
+        assert!(forgot.left_out.iter().any(|decision| decision.obstacle.as_deref() == Some("o2") && decision.by == By::Lead), "left out, the lead's call keeps who took it and its obstacle");
+        let reworded = parse("**Drivrutinen.**\n\nBuilt:\n- x\n\nDecisions:\n- Vi byter drivrutin direkt (lead)\n").unwrap().decisions;
+        for alone in [&records[1..2], &records[1..]] {
+            let taken = decisions(&reworded, alone, None);
+            assert_eq!(taken.decisions.iter().map(|decision| (decision.by, decision.source, decision.obstacle.as_deref())).collect::<Vec<_>>(), [(By::Lead, Some(Source::Obstacle), Some("o2"))], "a line sharing no word still takes the lead's obstacle decision, also beside a later method call");
+            assert!(taken.unbacked.is_empty());
+        }
+        let earlier = [record("Split the module? → keep it in one module", By::Lead, Source::Method, 5, None), records[1].clone()];
+        assert_eq!(decisions(&reworded, &earlier, None).decisions[0].obstacle.as_deref(), Some("o2"), "on a tie the obstacle's decision goes before an earlier method call, which stays off the card");
+        let wrong = decisions(&parse("**Drivrutinen.**\n\nBuilt:\n- x\n\nDecisions:\n- Vi byter drivrutin direkt (investigator)\n").unwrap().decisions, &records[1..2], None);
+        assert_eq!((wrong.decisions[0].by, wrong.unbacked.len()), (By::Task, 1), "a claim of the wrong decider is the task's, and the task is told");
+        assert_eq!(wrong.left_out.iter().map(|decision| (decision.by, decision.obstacle.as_deref())).collect::<Vec<_>>(), [(By::Lead, Some("o2"))], "the lead's call stays the lead's, kept with its obstacle");
+    }
+
     fn decisions_left(records: &[Record]) -> Vec<Decision> {
         decisions(&[], records, None).left_out
     }
@@ -719,7 +751,7 @@ mod tests {
 
     fn data(built: &str, noticed: &[&str]) -> Data {
         let parsed = parse(&format!("**Refunds.**\n\nBuilt:\n- {built}\n\nAlso noticed:\n{}\n", noticed.iter().map(|line| format!("- {line}")).collect::<Vec<_>>().join("\n"))).unwrap();
-        next_version(&parsed, vec![Decision { text: "Per invoice".to_string(), by: By::You, source: Some(Source::Question), at: Some(5), replaced_by: None }], Vec::new(), None, 10)
+        next_version(&parsed, vec![Decision { text: "Per invoice".to_string(), by: By::You, source: Some(Source::Question), at: Some(5), replaced_by: None, obstacle: None }], Vec::new(), None, 10)
     }
 
     #[test]
