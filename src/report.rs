@@ -13,7 +13,7 @@ use crate::tasks;
 
 pub const STATES: [&str; 4] = ["needs-you", "ready", "working", "blocked"];
 
-const USAGE: &str = "kebbie report --state needs-you|ready|working|blocked --next \"<what the user should do next, or nothing>\" [--card <file>, with ready] [--after <task[@repo]>, with ready] [--after-push \"<what you verify once the push lands>\", with ready] [--verify-after-push \"<what the user checks once the change is out, and where>\", with ready] [--red-cause \"<the line that fails and why>\", with ready] [--test-url <the page to test, http://… or /path on the dev server>] \"<where the task stands>\"";
+const USAGE: &str = "kebbie report --state needs-you|ready|working|blocked --next \"<what the user should do next, or nothing>\" [--card <file>, with ready] [--after <task[@repo]>, with ready or blocked] [--after-push \"<what you verify once the push lands>\", with ready] [--verify-after-push \"<what the user checks once the change is out, and where>\", with ready] [--red-cause \"<the line that fails and why>\", with ready] [--test-url <the page to test, http://… or /path on the dev server>] \"<where the task stands>\"";
 const CHECK_LIMIT: usize = 300;
 
 pub fn parse(state: Option<&str>, next: Option<&str>, card: bool, summary: &str) -> Result<(Report, String)> {
@@ -382,10 +382,10 @@ fn subtasks_to_accept(cwd: &Path, state: &Path) -> Option<usize> {
     subtasks.listed().then(|| subtasks.items.iter().filter(|subtask| subtask.state == crate::tasks::SubtaskState::Ready).count())
 }
 
-// The tasks a ready task must be pushed after, each as task@repo; a bare name is a task in its own repo.
+// The tasks a ready task must be pushed after, or a blocked one waits for and hears of once they land, each as task@repo; a bare name is a task in its own repo.
 pub fn push_after(state: &str, me: &str, after: &[&str]) -> Result<Vec<String>> {
-    if !after.is_empty() && state != "ready" {
-        return Err(format!("--after goes with --state ready: it names a task to push before this one. {USAGE}"));
+    if !after.is_empty() && state != "ready" && state != "blocked" {
+        return Err(format!("--after goes with --state ready, where it names a task to push before this one, or --state blocked, where it names a task you wait for. {USAGE}"));
     }
     let repo = me.split_once('@').map_or("", |(_, repo)| repo);
     after.iter().map(|named| {
@@ -804,6 +804,7 @@ mod tests {
     #[test]
     fn a_ready_report_names_the_tasks_to_push_before_it_and_keeps_them_in_the_log() {
         assert_eq!(push_after("ready", "payload-v2@web", &["payload-v2@api", "rounding"]), Ok(vec!["payload-v2@api".to_string(), "rounding@web".to_string()]), "a bare name is a task in its own repo");
+        assert_eq!(push_after("blocked", "payload-v2@web", &["payload-v2@api"]), Ok(vec!["payload-v2@api".to_string()]), "a blocked report names what it waits for, so only that landing tells it to go on");
         assert!(push_after("working", "payload-v2@web", &["payload-v2@api"]).unwrap_err().contains("--after goes with --state ready"));
         assert!(push_after("ready", "payload-v2@web", &["payload-v2"]).unwrap_err().contains("not this one"));
         assert!(push_after("ready", "payload-v2@web", &["a b@api"]).unwrap_err().contains("--after takes a task"));

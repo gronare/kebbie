@@ -636,21 +636,22 @@ fn red_left(state: &Path, repo: &Path, ending: &[Watch]) -> bool {
     holds(state).iter().any(|red| red.repo == repo && !ending.iter().any(|end| end.address == red.address))
 }
 
-// The blocked tasks of the repo hear it once the last red run over main ends.
-fn tell_green(state: &Path, green: &Watch, ended: &[Watch]) -> Vec<String> {
+// The blocked tasks of the repo hear it once the last red run over main ends, but the ones told already.
+fn tell_green(state: &Path, green: &Watch, ended: &[Watch], heard: &[String]) -> Vec<String> {
     if ended.is_empty() || red_left(state, &green.repo, ended) {
         return Vec::new();
     }
-    crate::tasks::unblocked::tell(&green.repo, &green.address, &crate::tasks::unblocked::main_green(green, ended))
+    let except: Vec<String> = heard.iter().cloned().chain([green.address.clone()]).collect();
+    crate::tasks::unblocked::tell(&green.repo, &except, &crate::tasks::unblocked::main_green(green, ended))
 }
 
-// A green push that ended no red run is news of its own, to a task blocked waiting for it.
+// A green push is news to the tasks blocked waiting for it, and, when it ends main's last red run, to the repo's other blocked tasks.
 fn tell_landed(state: &Path, green: &Watch, ended: &[Watch], ci: crate::tasks::unblocked::Ci) -> Vec<String> {
-    if !ended.is_empty() && !red_left(state, &green.repo, ended) {
-        return tell_green(state, green, ended);
-    }
     let target = if green.pushed.target.is_empty() { "the default branch" } else { &green.pushed.target };
-    crate::tasks::unblocked::tell(&green.repo, &green.address, &crate::tasks::unblocked::landed(&green.address, &green.sha, target, ci))
+    let mut told = crate::tasks::unblocked::tell_waiting(&green.address, &crate::tasks::unblocked::landed(&green.address, &green.sha, target, ci));
+    told.extend(tell_green(state, green, ended, &told));
+    told.sort();
+    told
 }
 
 fn pushing_file(state: &Path, address: &str) -> PathBuf {
@@ -1482,14 +1483,14 @@ mod tests {
     }
 
     #[test]
-    fn a_staged_push_in_a_repo_without_workflows_tells_the_blocked_tasks_it_landed() {
+    fn a_staged_push_in_a_repo_without_workflows_tells_the_tasks_blocked_on_it_that_it_landed() {
         let dir = crate::sh::test_dir("ci-staged-unseen");
         let gh = dir.join("gh");
         crate::executable::write(&gh, "#!/bin/sh\ncase \"$*\" in\n*\"workflow list\"*) echo '[]' ;;\n*) echo '[]' ;;\nesac\n").unwrap();
         let at = |task: &str| crate::peers::address(task, &crate::repo::name_of(&dir));
         let watch = Watch { address: at("billing"), repo: dir.clone(), slug: "acme/app".to_string(), sha: "abcdef0".to_string(), started_at: 0, checked_at: None, close: false, runs: Vec::new(), state: State::Running, error: None, erring_since: None, following: None, pushed: Pushed { target: "main".to_string(), stages: vec!["add the column".to_string()], ..Pushed::default() } };
         save(&dir, &watch).unwrap();
-        let blocked = messages::Report { state: "blocked".to_string(), next: "nothing".to_string(), head: None, after: Vec::new() };
+        let blocked = messages::Report { state: "blocked".to_string(), next: "nothing".to_string(), head: None, after: vec![at("billing")] };
         messages::log_report(&at("copy"), &blocked, "waiting for billing's first stage").unwrap();
         tick_with(&dir, &gh.to_string_lossy(), APPEAR_SECONDS + 1);
         let told: Vec<String> = messages::load().into_iter().filter(|message| message.to == at("copy")).map(|message| message.text).collect();
@@ -1498,11 +1499,11 @@ mod tests {
     }
 
     #[test]
-    fn a_push_green_but_for_a_deploy_that_never_ran_tells_the_blocked_tasks_it_landed() {
+    fn a_push_green_but_for_a_deploy_that_never_ran_tells_the_tasks_blocked_on_it_that_it_landed() {
         let dir = crate::sh::test_dir("ci-undeployed-told");
         let at = |task: &str| crate::peers::address(task, &crate::repo::name_of(&dir));
         let watch = Watch { address: at("billing"), repo: dir.clone(), slug: "acme/app".to_string(), sha: "abcdef0".to_string(), started_at: 0, checked_at: None, close: false, runs: Vec::new(), state: State::Running, error: None, erring_since: None, following: None, pushed: Pushed { target: "main".to_string(), deploy: Some("deploy".to_string()), ..Pushed::default() } };
-        let blocked = messages::Report { state: "blocked".to_string(), next: "nothing".to_string(), head: None, after: Vec::new() };
+        let blocked = messages::Report { state: "blocked".to_string(), next: "nothing".to_string(), head: None, after: vec![at("billing")] };
         messages::log_report(&at("copy"), &blocked, "waiting for billing's push").unwrap();
         undeployed(&dir, &watch);
         let told: Vec<String> = messages::load().into_iter().filter(|message| message.to == at("copy")).map(|message| message.text).collect();
@@ -2168,33 +2169,38 @@ esac
             hold_red(&state, &watch(task, sha, failed.clone()));
         }
         let green = watch("billing", &fixed, State::Running);
-        assert!(tell_green(&state, &green, &release_red(&state, &green)).is_empty() && told().is_empty(), "ledger's red run, which the fix is not on top of, holds main red");
+        assert!(tell_green(&state, &green, &release_red(&state, &green), &[]).is_empty() && told().is_empty(), "ledger's red run, which the fix is not on top of, holds main red");
         messages::log_report(&at("ledger"), &blocked, "fixing its own red run").unwrap();
         let fix = watch("ledger", &elsewhere, State::Running);
         let ended = release_red(&state, &fix);
-        assert_eq!(tell_green(&state, &fix, &ended), [at("copy")], "ledger itself pushed the last fix, so only the blocked copy hears");
+        assert_eq!(tell_green(&state, &fix, &ended, &[]), [at("copy")], "ledger itself pushed the last fix, so only the blocked copy hears");
         let text = told();
         assert!(text.len() == 1 && text[0].contains(&elsewhere[..7]) && text[0].contains(&format!("{} ({})", at("ledger"), &elsewhere[..7])) && text[0].contains("rebase onto the default branch"), "{text:?}");
-        assert!(tell_green(&state, &fix, &release_red(&state, &fix)).is_empty() && told().len() == 1, "the hold is gone, so a second green says nothing");
+        assert!(tell_green(&state, &fix, &release_red(&state, &fix), &[]).is_empty() && told().len() == 1, "the hold is gone, so a second green says nothing");
         crate::tasks::test_support::cleanup(dir, origin, &slot);
     }
 
     #[test]
-    fn a_green_push_that_ends_no_red_run_tells_the_blocked_tasks_it_landed() {
+    fn a_green_push_tells_only_the_blocked_tasks_that_wait_for_it_that_it_landed() {
         let (dir, origin, slot, _) = crate::tasks::test_support::task_with_a_commit("billing");
         let state = crate::tasks::test_support::state_of(&dir);
         let at = |task: &str| crate::peers::address(task, &crate::repo::name_of(&dir));
-        let blocked = messages::Report { state: "blocked".to_string(), next: "nothing".to_string(), head: None, after: Vec::new() };
-        messages::log_report(&at("copy"), &blocked, "waiting for billing's push").unwrap();
+        let blocked = |after: &[String]| messages::Report { state: "blocked".to_string(), next: "nothing".to_string(), head: None, after: after.to_vec() };
+        messages::log_report(&at("copy"), &blocked(&[]), "waiting for billing's push and a deploy").unwrap();
+        messages::log_report(&at("totals"), &blocked(&[at("billing")]), "waiting for billing's push").unwrap();
         let green = Watch { address: at("billing"), repo: dir.clone(), slug: "acme/app".to_string(), sha: "abcdef0123".to_string(), started_at: 1, checked_at: None, close: false, runs: Vec::new(), state: State::Running, error: None, erring_since: None, following: None, pushed: Pushed { target: "main".to_string(), ..Pushed::default() } };
-        let told = || messages::load().into_iter().filter(|message| message.to == at("copy")).map(|message| message.text).collect::<Vec<_>>();
-        assert_eq!(tell_landed(&state, &green, &[], crate::tasks::unblocked::Ci::Green), [at("copy")]);
-        assert!(told().len() == 1 && told()[0].starts_with(&format!("{} landed on main (abcdef0), and its CI is green", at("billing"))), "{:?}", told());
+        let told = |task: &str| messages::load().into_iter().filter(|message| message.to == at(task)).map(|message| message.text).collect::<Vec<_>>();
+        assert_eq!(tell_landed(&state, &green, &[], crate::tasks::unblocked::Ci::Green), [at("totals")], "a blocked report that names no task waits on nothing kebbie can match");
+        assert!(told("copy").is_empty(), "{:?}", told("copy"));
+        assert!(told("totals").len() == 1 && told("totals")[0].starts_with(&format!("{} landed on main (abcdef0), and its CI is green", at("billing"))), "{:?}", told("totals"));
+        let other = Watch { address: at("receipts"), ..green.clone() };
+        assert!(tell_landed(&state, &other, &[], crate::tasks::unblocked::Ci::Green).is_empty() && told("totals").len() == 1, "an unrelated push tells no one");
         tell_landed(&state, &green, &[], crate::tasks::unblocked::Ci::NoneRan);
-        assert!(told().len() == 2 && told()[1].starts_with(&format!("{} landed on main (abcdef0); no CI ran for it", at("billing"))), "a repo without workflows is never called green: {:?}", told());
+        assert!(told("totals").len() == 2 && told("totals")[1].starts_with(&format!("{} landed on main (abcdef0); no CI ran for it", at("billing"))), "a repo without workflows is never called green: {:?}", told("totals"));
         let red = Watch { address: at("ledger"), state: State::Failed { at: 2, what: "ci · clippy".to_string(), url: String::new() }, ..green.clone() };
-        tell_landed(&state, &green, std::slice::from_ref(&red), crate::tasks::unblocked::Ci::Green);
-        assert!(told().len() == 3 && told()[2].starts_with("main is green again"), "a push that ends main's last red run says so once, not that it landed as well: {:?}", told());
+        assert_eq!(tell_landed(&state, &green, std::slice::from_ref(&red), crate::tasks::unblocked::Ci::Green), [at("copy"), at("totals")]);
+        assert!(told("copy").len() == 1 && told("copy")[0].starts_with("main is green again"), "main's red CI held every push of the repo, so each blocked task hears it cleared: {:?}", told("copy"));
+        assert!(told("totals").len() == 3 && told("totals")[2].contains("landed on main"), "the task waiting for billing hears once, that it landed: {:?}", told("totals"));
         crate::tasks::test_support::cleanup(dir, origin, &slot);
     }
 

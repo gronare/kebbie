@@ -232,6 +232,7 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
   kebbie report --state <state> --next <step> [--after <task[@repo]>] [--after-push <check>] [--verify-after-push <check>] [--red-cause <cause>] <summary>
                                   run by a task's Claude at the end of a turn: where it stands (needs-you, ready,
                                   working, blocked) and what you should do next, for the board and the lead;
+                                  with blocked, --after names a task you wait for: only its landing tells you to go on;
                                   with ready, --card <file> is the sign-off card the push dialog shows above the commits:
                                   a headline, Built:, Decisions: and Also noticed:, refused with any other part, and kept
                                   as data with who took each decision from kebbie's own records; ready while the latest

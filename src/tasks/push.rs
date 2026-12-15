@@ -880,7 +880,7 @@ pub(super) fn deliver(repo: &Path, slot: &Slot, upstream: &str, through: Through
     if matches!(watch, crate::ci::Begin::Watching) {
         crate::ci::arm(state, &address, log.as_ref().map(|log| matches!(log, Ok(Some(_)))));
     } else {
-        super::unblocked::tell(repo, &address, &super::unblocked::landed(&address, &sha, &target, super::unblocked::Ci::Unwatched));
+        super::unblocked::tell_waiting(&address, &super::unblocked::landed(&address, &sha, &target, super::unblocked::Ci::Unwatched));
         crate::push_then::after(state, repo, &task, &sha);
     }
     let ci = match &watch {
@@ -1584,17 +1584,19 @@ mod tests {
     }
 
     #[test]
-    fn a_push_without_ci_tells_the_blocked_tasks_of_its_repo_it_landed() {
+    fn a_push_without_ci_tells_the_tasks_blocked_on_it_that_it_landed() {
         let (dir, origin, slot, upstream) = task_with_a_commit("billing");
         let state = state_of(&dir);
         let at = |task: &str| peers::address(task, &name_of(&dir));
-        let blocked = messages::Report { state: "blocked".to_string(), next: "nothing".to_string(), head: None, after: Vec::new() };
-        messages::log_report(&at("copy"), &blocked, "waiting for billing's push").unwrap();
+        let blocked = |after: Vec<String>| messages::Report { state: "blocked".to_string(), next: "nothing".to_string(), head: None, after };
+        messages::log_report(&at("copy"), &blocked(vec![at("billing")]), "waiting for billing's push").unwrap();
+        messages::log_report(&at("totals"), &blocked(Vec::new()), "waiting for a deploy").unwrap();
         let head = git(&slot.path, &["rev-parse", "HEAD"]).unwrap();
         let unwatched = |_: &Path, _: &Path, _: &str, _: &str, _: bool, _: crate::ci::Pushed| crate::ci::Begin::Off;
         deliver(&dir, &slot, &upstream, Through::All, &Out { sha: head.clone(), rebased: false, to: None }, "the user", &state, &unwatched).unwrap();
         let told: Vec<String> = messages::load().into_iter().filter(|message| message.to == at("copy")).map(|message| message.text).collect();
         assert!(told.len() == 1 && told[0].starts_with(&format!("{} landed on", at("billing"))) && told[0].contains(&head[..7]) && told[0].contains("watches no CI"), "{told:?}");
+        assert!(!messages::load().iter().any(|message| message.to == at("totals")), "a blocked task that named no task with --after hears nothing of the landing");
         cleanup(dir, origin, &slot);
     }
 

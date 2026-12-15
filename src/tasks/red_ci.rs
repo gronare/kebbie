@@ -119,7 +119,7 @@ pub(crate) fn dismiss_as(state: &Path, caller: &Caller, cwd: &Path, name: Option
     record["dismissed"] = json!(archived);
     crate::state::write(&file(state, &address), record.to_string())?;
     if crate::ci::held(state, &address) && crate::ci::last_red(state, &watch) {
-        super::unblocked::tell(&watch.repo, &address, &super::unblocked::dismissed(&watch));
+        super::unblocked::tell(&watch.repo, std::slice::from_ref(&address), &super::unblocked::dismissed(&watch));
     }
     over(state, &watch);
     crate::ci::forget(state, &address);

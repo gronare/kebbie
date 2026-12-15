@@ -419,7 +419,7 @@ pub(super) fn pass(state: &Path, world: &World, close: Close, tell: &mut dyn FnM
                     // Trap: the hold ends before the close, whose forgetting of the watch would otherwise tell the lead main is still red.
                     if let Some(red) = &red {
                         if crate::ci::last_red(state, red) {
-                            super::unblocked::tell(repo, &address, &super::unblocked::cleared(red));
+                            super::unblocked::tell(repo, std::slice::from_ref(&address), &super::unblocked::cleared(red));
                         }
                         crate::ci::end_red(state, &address);
                     }
@@ -488,7 +488,7 @@ pub(super) fn pass(state: &Path, world: &World, close: Close, tell: &mut dyn FnM
 fn red_over_on_main(state: &Path, red: &crate::ci::Watch, tell: &mut dyn FnMut(&str, &str)) -> String {
     if crate::ci::held(state, &red.address) {
         if crate::ci::last_red(state, red) {
-            super::unblocked::tell(&red.repo, &red.address, &super::unblocked::cleared(red));
+            super::unblocked::tell(&red.repo, std::slice::from_ref(&red.address), &super::unblocked::cleared(red));
         }
         tell(&red.address, &format!("CI is green again over the red run of {} ({}) on a later commit, so its hold on {}'s pushes ended; it needs no fix task.", red.address, red.short(), name_of(&red.repo)));
     }
