@@ -236,9 +236,9 @@ pub(crate) enum DepState {
     Gone,
 }
 
-// A task that waits only on the user's verification, after its push or of its last stage, has its whole branch on main with green CI: it is done for whoever waits on it.
+// A task that waits only on the user's verification, or tries it itself first, after its push or of its last stage, has its whole branch on main with green CI: it is done for whoever waits on it.
 pub(crate) fn out_for_the_users_check(state: &Path, address: &str) -> bool {
-    crate::verify_after::waiting(state, address) || super::rollout::out_but_verified(state, address)
+    crate::verify_after::waiting(state, address) || crate::verify_after::trying(state, address) || super::rollout::out_but_verified(state, address)
 }
 
 #[derive(Default)]
@@ -1485,13 +1485,14 @@ mod tests {
         let gh = state.join("gh-green");
         crate::executable::write(&gh, "#!/bin/sh\necho '[{\"databaseId\":1,\"name\":\"CI\",\"workflowName\":\"CI\",\"status\":\"completed\",\"conclusion\":\"success\",\"url\":\"u\"}]'\n").unwrap();
         let events = crate::ci::tick_with(&state, &gh.to_string_lossy(), 100);
-        assert!(events.iter().any(|event| event.text.contains("waits on your verification")), "{events:?}");
-        assert!(super::super::find_task(&dir, Some("billing"), &dir).is_ok() && crate::ci::load(&state, &address).is_none(), "open for the user's check, its CI watch gone");
+        assert!(events.iter().any(|event| event.text.contains("tries the check named for you itself first")), "{events:?}");
+        assert!(super::super::find_task(&dir, Some("billing"), &dir).is_ok() && crate::verify_after::trying(&state, &address), "open while the task tries the user's check");
         let waits = [wait.clone(), soft.clone()];
         let facts = Facts::read(&state, &[], &waits);
         assert_eq!(next(&wait, &facts, 500), Next::Start, "a wait the user asked for is met once the whole branch is on main with green CI");
         assert_eq!(next(&soft, &facts, 500), Next::Start, "and so is a wait for a free place");
         assert!(intro(&wait, &facts, None).contains("stays open only for the user's verification"), "{}", intro(&wait, &facts, None));
+        crate::ci::forget(&state, &address);
         crate::verify_after::reopen(&state, &address);
         assert_eq!(next(&wait, &Facts::read(&state, &[], &waits), 500), Next::Wait, "fixing what the user saw, it is open again");
         crate::verify_after::forget(&state, &address);

@@ -127,13 +127,14 @@ impl Inherited {
     }
 }
 
-// What the task named to verify once its push lands; asked is when kebbie told it to run it, passed once it reported that it held.
+// What the task named to verify once its push lands; asked is when kebbie told it to run it, passed once it reported that it held, user when it is the check named for the user, which the task tries first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Check {
     pub what: String,
     pub asked: Option<u64>,
     pub passed: bool,
     pub build: Option<Build>,
+    pub user: bool,
 }
 
 // A check of a push to kebbie's own repo on its development machine, held until the installed kebbie holds the pushed commit: since is when kebbie started the update.
@@ -148,7 +149,7 @@ const SHOWN_CHECK: usize = 200;
 
 impl Check {
     pub fn new(what: &str) -> Check {
-        Check { what: what.to_string(), asked: None, passed: false, build: None }
+        Check { what: what.to_string(), asked: None, passed: false, build: None, user: false }
     }
 
     pub fn shown(&self) -> String {
@@ -156,12 +157,12 @@ impl Check {
     }
 
     fn to_json(&self) -> Value {
-        json!({ "what": self.what, "asked": self.asked, "passed": self.passed, "build": self.build.as_ref().map(|build| json!({ "landed": build.landed, "since": build.since, "again": build.again })) })
+        json!({ "what": self.what, "asked": self.asked, "passed": self.passed, "build": self.build.as_ref().map(|build| json!({ "landed": build.landed, "since": build.since, "again": build.again })), "user": self.user })
     }
 
     fn from_json(value: &Value) -> Option<Check> {
         let build = value["build"]["landed"].as_str().map(|landed| Build { landed: landed.to_string(), since: value["build"]["since"].as_u64().unwrap_or(0), again: value["build"]["again"].as_bool().unwrap_or(false) });
-        Some(Check { what: value["what"].as_str()?.to_string(), asked: value["asked"].as_u64(), passed: value["passed"].as_bool().unwrap_or(false), build })
+        Some(Check { what: value["what"].as_str()?.to_string(), asked: value["asked"].as_u64(), passed: value["passed"].as_bool().unwrap_or(false), build, user: value["user"].as_bool().unwrap_or(false) })
     }
 }
 
@@ -216,6 +217,11 @@ impl Watch {
     // CI is green and the task runs the check it named for after the push; the rounds ask gh nothing more.
     pub fn checking(&self) -> Option<&Check> {
         self.pushed.check.as_ref().filter(|check| check.asked.is_some() && check.build.is_none() && self.running())
+    }
+
+    // The task tries the check named for the user before kebbie asks them, through the update wait too.
+    pub fn trying(&self) -> Option<&Check> {
+        self.pushed.check.as_ref().filter(|check| check.user && !check.passed && self.running())
     }
 
     // A check held for the installed kebbie to hold the push: no report counts as it holding yet.
@@ -852,6 +858,8 @@ pub fn tick_with(state: &Path, gh: &str, now: u64) -> Vec<Event> {
                 forget(state, &watch.address);
             } else if check.passed {
                 events.push(checked(state, &watch));
+            } else if check.user && check.asked.is_some_and(|asked| now.saturating_sub(asked) >= CHECK_UNREPORTED_AFTER) {
+                events.push(users_check_unreported(state, &watch));
             } else if check.asked.is_some_and(|asked| now.saturating_sub(asked) >= CHECK_UNREPORTED_AFTER) && !watch.check_unreported() {
                 events.push(check_unreported(state, &Watch { checked_at: Some(now), ..watch.clone() }));
             }
@@ -1148,6 +1156,30 @@ pub fn check_message(landed: &str, what: &str) -> String {
     )
 }
 
+pub fn users_check_message(landed: &str, what: &str) -> String {
+    format!(
+        "{landed}. Before kebbie asks the user, run the check named for them yourself, on what is live now: {what}\n\
+         Reach it however you can: a command, a page fetch, a log, the phone through the hub. \
+         When it holds, run kebbie report --state ready --next nothing \"<the command you ran and what it showed>\": kebbie then closes this task as done, and refuses the report while you have run no command since this message. \
+         When only the user's own eyes or hands can make it, run kebbie report --state ready --next nothing --verify-after-push \"<what the user checks, and where>\" \"<why only they can, and what you ran>\": kebbie asks them and shows them why. \
+         When it does not hold, change nothing and run kebbie report --state needs-you --next \"<what failed, in the user's words>\" \"<what you saw>\": the user decides what follows."
+    )
+}
+
+// The check named for the user goes to the task first, as a check of its own after the push: a watch that closes the task once it holds, whatever push or close got it here.
+pub fn hand_users_check(state: &Path, address: &str, what: &str, commits: Option<&str>, repo: Option<&Path>, now: u64) -> Result<String> {
+    let old = load(state, address);
+    let place = address.split_once('@').map_or("", |(_, place)| place);
+    let repo = old.as_ref().map(|watch| watch.repo.clone()).or_else(|| repo.map(Path::to_path_buf)).or_else(|| crate::repo::pooled_checkouts().into_iter().find(|repo| crate::repo::name_of(repo) == place)).ok_or_else(|| format!("kebbie knows no repo named {place}"))?;
+    crate::tasks::find_task(&repo, Some(crate::peers::task_part(address)), &repo)?;
+    let commits = commits.map(str::to_string).filter(|commits| !commits.is_empty());
+    let sha = old.as_ref().map(|watch| watch.sha.clone()).filter(|sha| !sha.is_empty()).or_else(|| commits.as_deref().and_then(|commits| commits.lines().last()).and_then(|line| line.split_whitespace().next()).map(str::to_string)).unwrap_or_default();
+    let base = old.as_ref().map(|watch| watch.pushed.clone()).unwrap_or_default();
+    let pushed = Pushed { commits: commits.unwrap_or(base.commits.clone()), check: Some(Check { user: true, ..Check::new(what) }), stages: Vec::new(), held: None, refused: None, inherited: None, ..base };
+    let watch = Watch { address: address.to_string(), repo, slug: old.as_ref().map(|watch| watch.slug.clone()).unwrap_or_default(), sha, started_at: now, checked_at: None, close: true, runs: old.map(|watch| watch.runs).unwrap_or_default(), state: State::Running, error: None, erring_since: None, following: None, pushed };
+    ask_check(state, &watch, &format!("{} is out", crate::status::with_titles_in(state, address)), now)
+}
+
 // The check message goes to the task before the watch says so, so a round that dies between them asks again rather than never.
 pub fn ask_check(state: &Path, watch: &Watch, landed: &str, now: u64) -> Result<String> {
     crate::dev::build::live(|builds| ask_check_with(state, watch, landed, builds, now))
@@ -1185,9 +1217,14 @@ pub fn hand_after_build(state: &Path, watch: &Watch, builds: &crate::dev::build:
 }
 
 fn hand_check(state: &Path, watch: &Watch, check: &Check, landed: &str, now: u64) -> Result<String> {
-    messages::hand_to(&watch.address, &check_message(landed, &check.what))?;
+    let message = if check.user { users_check_message(landed, &check.what) } else { check_message(landed, &check.what) };
+    messages::hand_to(&watch.address, &message)?;
     save(state, &Watch { pushed: Pushed { check: Some(Check { asked: Some(now), build: None, ..check.clone() }), ..watch.pushed.clone() }, ..watch.clone() })?;
-    let text = format!("{landed}. {} runs the check it named for after the push: {}; kebbie closes it once that holds.", watch.address, check.what);
+    let text = if check.user {
+        format!("{landed}. {} tries the check named for the user itself first: {}; kebbie closes it once that holds, and asks the user only what the task says needs their eyes or hands.", watch.address, check.what)
+    } else {
+        format!("{landed}. {} runs the check it named for after the push: {}; kebbie closes it once that holds.", watch.address, check.what)
+    };
     if let Err(error) = messages::to_lead_about(&watch.address, messages::ToLead::CiGreen, &text) {
         eprintln!("Could not tell the lead: {error}");
     }
@@ -1201,6 +1238,21 @@ fn check_unreported(state: &Path, watch: &Watch) -> Event {
     let _ = save(state, watch);
     crate::phase::record(state, &watch.address, "ci", &crate::phase::Event::CiUnseen);
     let text = format!("{} never reported its check after the push of {} in {} min: {}. It waits for the user under Needs you.", watch.address, watch.short(), CHECK_UNREPORTED_AFTER / 60, watch.checking().map_or("", |check| check.what.as_str()));
+    if let Err(error) = messages::to_lead_about(&watch.address, messages::ToLead::CiHanded, &text) {
+        eprintln!("Could not tell the lead: {error}");
+    }
+    Event { address: watch.address.clone(), kind: Kind::Failed, text }
+}
+
+// The task never reported its try of the user's check: the user is asked, and told that no agent saw it.
+fn users_check_unreported(state: &Path, watch: &Watch) -> Event {
+    forget(state, &watch.address);
+    let why = format!("the task never reported its try in {} min", CHECK_UNREPORTED_AFTER / 60);
+    crate::verify_after::needs_user(state, &watch.address, None, &why);
+    let text = match crate::verify_after::hold(state, &watch.address, Some(&watch.pushed.commits)) {
+        Some(waits) => format!("{}: {why}. {waits}", watch.address),
+        None => format!("{}: {why}, and kebbie had no check of the user's left to ask.", watch.address),
+    };
     if let Err(error) = messages::to_lead_about(&watch.address, messages::ToLead::CiHanded, &text) {
         eprintln!("Could not tell the lead: {error}");
     }
@@ -1234,7 +1286,9 @@ fn landed(state: &Path, watch: &Watch, what: String) -> Event {
         }
         text
     };
-    forget(state, &watch.address);
+    if load(state, &watch.address).is_none_or(|now| now.trying().is_none()) {
+        forget(state, &watch.address);
+    }
     crate::hub::notices::settle(crate::hub::notices::Subject::Ci, &watch.address);
     notify::send(&watch.repo, &Notice::from(NotifyEvent::CiGreen, &watch.address, format!("{named}: {text}")));
     Event { address: watch.address.clone(), kind: Kind::Green, text }
@@ -2059,7 +2113,7 @@ esac
         let mut watch = Watch {
             address: "billing@app".to_string(), repo: PathBuf::from("/src/app"), slug: "acme/app".to_string(), sha: "abcdef0123".to_string(),
             started_at: 100, checked_at: Some(130), close: true, runs: vec![run("in_progress", "")], state: State::Running, error: None, erring_since: None, following: None,
-            pushed: Pushed { pusher: "the user".to_string(), target: "main".to_string(), commits: "abc Add refunds".to_string(), note: Some("Projects/x.md".to_string()), logged: Some(true), check: Some(Check { what: "the old key gets 401".to_string(), asked: Some(120), passed: false, build: None }), stages: Vec::new(), deploy: None, window: None, held: None, refused: None, inherited: None, told: true },
+            pushed: Pushed { pusher: "the user".to_string(), target: "main".to_string(), commits: "abc Add refunds".to_string(), note: Some("Projects/x.md".to_string()), logged: Some(true), check: Some(Check { what: "the old key gets 401".to_string(), asked: Some(120), passed: false, build: None, user: false }), stages: Vec::new(), deploy: None, window: None, held: None, refused: None, inherited: None, told: true },
         };
         save(&state, &watch).unwrap();
         assert_eq!(load(&state, "billing@app").as_ref(), Some(&watch));
@@ -2195,7 +2249,7 @@ esac
         let state = crate::tasks::test_support::state_of(&dir);
         let at = |task: &str| crate::peers::address(task, &crate::repo::name_of(&dir));
         let hub = "billing@hub".to_string();
-        let check = Check { what: "the hub serves the new image".to_string(), asked: Some(10), passed: false, build: None };
+        let check = Check { what: "the hub serves the new image".to_string(), asked: Some(10), passed: false, build: None, user: false };
         let failed = Watch { address: hub.clone(), repo: dir.clone(), slug: "acme/hub".to_string(), sha: "1234567".to_string(), started_at: 1, checked_at: None, close: true, runs: Vec::new(), state: State::Running, error: None, erring_since: None, following: None, pushed: Pushed { check: Some(check.clone()), ..Pushed::default() } };
         keep_failed_check(&state, &failed);
         let told = || messages::load().into_iter().filter(|message| message.to == hub).map(|message| message.text).collect::<Vec<_>>();
@@ -2454,7 +2508,7 @@ esac
         let events = tick_with(&state, &gh.to_string_lossy(), 100);
         assert!(events.len() == 1 && events[0].text.starts_with(&format!("CI is green for abcdef0. {address} runs the check it named for after the push: the old key gets 401")), "{events:?}");
         let checking = load(&state, &address).unwrap();
-        assert_eq!(checking.checking(), Some(&Check { what: "the old key gets 401".to_string(), asked: Some(100), passed: false, build: None }));
+        assert_eq!(checking.checking(), Some(&Check { what: "the old key gets 401".to_string(), asked: Some(100), passed: false, build: None, user: false }));
         assert_eq!(checking.note(), "checking after push: the old key gets 401");
         let long = Watch { pushed: Pushed { check: Some(Check { asked: Some(100), ..Check::new(&"step ".repeat(300)) }), ..checking.pushed.clone() }, ..checking.clone() };
         assert!(long.note().chars().count() < 260 && long.note().ends_with('…'), "the board's line shows the start of a long check: {}", long.note());
@@ -2528,7 +2582,7 @@ esac
     #[test]
     fn a_check_after_the_push_nobody_reports_puts_the_task_under_needs_you_once_and_a_late_report_still_closes_it() {
         let dir = crate::sh::test_dir("ci-check-unreported");
-        let pushed = Pushed { target: "main".to_string(), check: Some(Check { what: "the old key gets 401".to_string(), asked: Some(100), passed: false, build: None }), ..Pushed::default() };
+        let pushed = Pushed { target: "main".to_string(), check: Some(Check { what: "the old key gets 401".to_string(), asked: Some(100), passed: false, build: None, user: false }), ..Pushed::default() };
         let watch = Watch { address: "billing@app".to_string(), repo: dir.clone(), slug: "acme/app".to_string(), sha: "abcdef0".to_string(), started_at: 0, checked_at: Some(100), close: true, runs: Vec::new(), state: State::Running, error: None, erring_since: None, following: None, pushed };
         save(&dir, &watch).unwrap();
         crate::phase::record(&dir, "billing@app", "push", &crate::phase::Event::PushOut { sha: "abcdef0" });

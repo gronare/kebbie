@@ -87,7 +87,7 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
     }).flatten().unwrap_or_default();
     if let Some(watch) = crate::ci::load(&state_dir()?, &me).filter(|watch| (watch.close || !watch.pushed.stages.is_empty()) && watch.checking().is_some()) {
         let ahead = ahead_of(cwd).map_err(|error| format!("kebbie cannot tell whether the check held, since git cannot count the commits left to push: {error}"))?;
-        if let Some(said) = check_reported(&state_dir()?, &me, &watch, &report, &summary, ahead)? {
+        if let Some(said) = check_reported(&state_dir()?, &me, &watch, &report, &summary, ahead, verify.as_deref())? {
             return Ok(said);
         }
     }
@@ -141,9 +141,9 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
         kept.push_str(" kebbie asks you to run your check once the push lands, and closes the task when it holds.");
     }
     if let Some(verify) = &verify {
-        crate::verify_after::name(&state, &me, verify)?;
+        crate::verify_after::name_in(&state, &me, verify, main_checkout(cwd).ok().as_deref())?;
         crate::verify_weigh::weigh(&state, &me, &crate::verify_weigh::worktree_of(cwd)?, verify, crate::verify_weigh::Entry::AfterPush)?;
-        kept.push_str(" kebbie's reader weighs whether only the user can make that check, and tells you when it is yours; if it is theirs, kebbie asks them once the push is out and CI is green, and closes the task on Verified.");
+        kept.push_str(" kebbie's reader weighs whether only the user can make that check, and tells you when it is yours; once the push is out and CI is green, kebbie hands it to you to try yourself first, closes the task when it holds, and asks the user only when you report that it needs their eyes or hands, with your reason.");
     }
     kept.push_str(&settle_open_check(cwd, &state, &me, &report.state));
     kept.push_str(&waits);
@@ -177,10 +177,18 @@ fn ahead_of(cwd: &Path) -> Result<usize> {
     main_checkout(cwd).and_then(|repo| default_branch(&repo)).and_then(|upstream| crate::repo::ahead_behind(cwd, &upstream)).map(|(ahead, _)| ahead)
 }
 
-// While its check after the push runs, a task's report is the check's outcome: ready with nothing left to push is that it held, needs-you that it did not.
-fn check_reported(state: &Path, me: &str, watch: &crate::ci::Watch, report: &Report, summary: &str, ahead: usize) -> Result<Option<String>> {
+// While its check after the push runs, a task's report is the check's outcome: ready with nothing left to push is that it held, needs-you that it did not; ready naming a check for the user, on the check named for them, is that only they can make it, for the reason its summary gives.
+fn check_reported(state: &Path, me: &str, watch: &crate::ci::Watch, report: &Report, summary: &str, ahead: usize, verify: Option<&str>) -> Result<Option<String>> {
     let check = watch.checking().map(|check| check.what.clone()).unwrap_or_default();
     let staged = !watch.pushed.stages.is_empty();
+    if let Some(verify) = verify.filter(|_| report.state == "ready" && watch.trying().is_some()) {
+        crate::verify_after::needs_user(state, me, Some(verify), summary);
+        crate::ci::forget(state, me);
+        messages::log_report(me, report, summary)?;
+        show_in_sidebar(report);
+        let waits = crate::verify_after::hold(state, me, Some(&watch.pushed.commits)).unwrap_or_default();
+        return Ok(Some(format!("Reported that only the user can make the check; kebbie asks them, with your reason. {waits}")));
+    }
     match report.state.as_str() {
         "ready" if ahead == 0 || staged => {
             if !crate::evidence::ran_since(&crate::evidence::seen_in(state, me), watch.checking().and_then(|check| check.asked)) {
@@ -949,24 +957,24 @@ mod tests {
         use crate::ci::{Check, Pushed, State, Watch};
         let state = crate::sh::test_dir("report-unrun-check");
         let me = format!("unrun-{}@app", std::process::id());
-        let check = Check { what: "the old key gets 401".to_string(), asked: Some(10), passed: false, build: None };
+        let check = Check { what: "the old key gets 401".to_string(), asked: Some(10), passed: false, build: None, user: false };
         let watch = Watch { address: me.clone(), repo: PathBuf::from("/src/app"), slug: String::new(), sha: "abcdef0".to_string(), started_at: 0, checked_at: None, close: true, runs: Vec::new(), state: State::Running, error: None, erring_since: None, following: None, pushed: Pushed { check: Some(check), ..Pushed::default() } };
         let ready = Report { state: "ready".to_string(), next: "nothing".to_string(), head: None, after: Vec::new() };
         let passed = || crate::ci::load(&state, &me).and_then(|watch| watch.pushed.check).map(|check| check.passed);
         crate::ci::save(&state, &watch).unwrap();
         crate::evidence::note_seen(&state, &me, "cargo build", None, 5);
-        let refused = check_reported(&state, &me, &watch, &ready, "the old key gets 401", 0).unwrap_err();
+        let refused = check_reported(&state, &me, &watch, &ready, "the old key gets 401", 0, None).unwrap_err();
         assert!(refused.contains("no command since it asked you to run your check") && refused.contains("the old key gets 401"), "{refused}");
         assert_eq!(passed(), Some(false), "the task stays open");
         for (at, command) in [(11, "kebbie report --state ready --next nothing \"held; 401\""), (12, "'/opt/kebbie/kebbie' tell lead \"checked\" && echo done"), (13, "cd /src/wt1.app")] {
             crate::evidence::note_seen(&state, &me, command, None, at);
-            assert!(check_reported(&state, &me, &watch, &ready, "held", 0).is_err(), "{command} checks nothing");
+            assert!(check_reported(&state, &me, &watch, &ready, "held", 0, None).is_err(), "{command} checks nothing");
         }
         crate::evidence::note_seen(&state, &me, "cd /src/wt1.app; K=/opt/kebbie/kebbie; $K report --state ready --next nothing \"held\"", None, 14);
-        assert!(check_reported(&state, &me, &watch, &ready, "held", 0).is_err(), "the refused report's own hook firing is not the check, however the report is spelled");
+        assert!(check_reported(&state, &me, &watch, &ready, "held", 0, None).is_err(), "the refused report's own hook firing is not the check, however the report is spelled");
         crate::evidence::note_seen(&state, &me, "cd /src/wt1.app; K=/opt/kebbie/kebbie; $K report --state ready --next nothing \"held\"", None, 15);
         crate::evidence::note_seen(&state, &me, "curl -s -o /dev/null -w '%{http_code}' https://api.example/old-key | tail -1", None, 16);
-        assert!(check_reported(&state, &me, &watch, &ready, "curl gave 401", 0).unwrap().unwrap().contains("held"));
+        assert!(check_reported(&state, &me, &watch, &ready, "curl gave 401", 0, None).unwrap().unwrap().contains("held"));
         assert_eq!(passed(), Some(true));
         let hookless = crate::evidence::Seen::default();
         assert!(crate::evidence::ran_since(&hookless, Some(10)), "a task whose hook never ran, a Codex one, is taken at its word");
@@ -979,7 +987,7 @@ mod tests {
         use crate::phase::Phase;
         let state = crate::sh::test_dir("report-checked");
         let me = format!("checked-{}@app", std::process::id());
-        let check = Check { what: "the old key gets 401".to_string(), asked: Some(10), passed: false, build: None };
+        let check = Check { what: "the old key gets 401".to_string(), asked: Some(10), passed: false, build: None, user: false };
         let watch = Watch { address: me.clone(), repo: PathBuf::from("/src/app"), slug: String::new(), sha: "abcdef0".to_string(), started_at: 0, checked_at: None, close: true, runs: Vec::new(), state: State::Running, error: None, erring_since: None, following: None, pushed: Pushed { check: Some(check.clone()), ..Pushed::default() } };
         let report = |state: &str, next: &str| Report { state: state.to_string(), next: next.to_string(), head: Some("abc".to_string()), after: Vec::new() };
         let begin = || {
@@ -988,19 +996,19 @@ mod tests {
         };
         let phase = || crate::phase::load(&state, &me).map(|record| record.phase);
         begin();
-        assert!(check_reported(&state, &me, &watch, &report("working", "nothing"), "calling the API", 0).unwrap().is_some());
+        assert!(check_reported(&state, &me, &watch, &report("working", "nothing"), "calling the API", 0, None).unwrap().is_some());
         assert_eq!(crate::ci::load(&state, &me).and_then(|watch| watch.checking().cloned()), Some(check.clone()), "a turn under way keeps it checking");
-        assert_eq!(check_reported(&state, &me, &watch, &report("blocked", "nothing"), "waits for the deploy", 0).unwrap().map(|said| said.contains("waits for the check's outcome")), Some(true));
+        assert_eq!(check_reported(&state, &me, &watch, &report("blocked", "nothing"), "waits for the deploy", 0, None).unwrap().map(|said| said.contains("waits for the check's outcome")), Some(true));
         assert_eq!(phase(), Some(Phase::CiRunning { sha: "abcdef0".to_string() }), "and under CI running");
-        assert!(check_reported(&state, &me, &watch, &report("ready", "nothing"), "401 for the old key", 0).unwrap().unwrap().contains("held"));
+        assert!(check_reported(&state, &me, &watch, &report("ready", "nothing"), "401 for the old key", 0, None).unwrap().unwrap().contains("held"));
         assert_eq!(crate::ci::load(&state, &me).and_then(|watch| watch.pushed.check).map(|check| check.passed), Some(true), "the keeper closes it on its next round");
         begin();
-        assert_eq!(check_reported(&state, &me, &watch, &report("needs-you", "the old key still gets 200"), "200 for the old key", 0).unwrap(), None);
+        assert_eq!(check_reported(&state, &me, &watch, &report("needs-you", "the old key still gets 200"), "200 for the old key", 0, None).unwrap(), None);
         assert!(crate::ci::load(&state, &me).is_none(), "a check that failed is no longer CI running");
         let told = messages::load().into_iter().filter(|message| message.to == crate::status::LEAD_LABEL && message.text.contains(&format!("The check {me} ran after its push did not hold"))).count();
         assert_eq!(told, 1);
         begin();
-        assert_eq!(check_reported(&state, &me, &watch, &report("ready", "nothing"), "fixed the key rotation", 1).unwrap(), None, "a fix to push is a ready report as any other");
+        assert_eq!(check_reported(&state, &me, &watch, &report("ready", "nothing"), "fixed the key rotation", 1, None).unwrap(), None, "a fix to push is a ready report as any other");
         assert!(crate::ci::load(&state, &me).is_none());
         assert_eq!(phase(), Some(Phase::Ready { head: Some("abc".to_string()) }));
         fs::remove_dir_all(state).unwrap();
@@ -1027,11 +1035,11 @@ mod tests {
         let state = crate::sh::test_dir("report-check-open");
         let me = format!("staged-{}@app", std::process::id());
         crate::tasks::rollout::checking_after_push(&state, &me).unwrap();
-        let check = Check { what: "no query reads users.mail".to_string(), asked: Some(10), passed: false, build: None };
+        let check = Check { what: "no query reads users.mail".to_string(), asked: Some(10), passed: false, build: None, user: false };
         let watch = Watch { address: me.clone(), repo: PathBuf::from("/src/app"), slug: String::new(), sha: "abcdef0".to_string(), started_at: 0, checked_at: None, close: true, runs: Vec::new(), state: State::Running, error: None, erring_since: None, following: None, pushed: Pushed { check: Some(check), stages: vec!["migrate".to_string()], ..Pushed::default() } };
         crate::ci::save(&state, &watch).unwrap();
         let report = Report { state: "needs-you".to_string(), next: "a report still reads users.mail".to_string(), head: None, after: Vec::new() };
-        assert_eq!(check_reported(&state, &me, &watch, &report, "users.mail still read", 0).unwrap(), None);
+        assert_eq!(check_reported(&state, &me, &watch, &report, "users.mail still read", 0, None).unwrap(), None);
         let stages = crate::tasks::rollout::stages_in(&state, &me);
         assert_eq!((stages[0].state, stages[0].note.as_deref(), stages[1].state), (StageState::Waiting, Some("the check did not hold: a report still reads users.mail"), StageState::Locked), "pushed, green and deployed: only the check is open, and the next stage waits for it");
         fs::remove_dir_all(state).unwrap();

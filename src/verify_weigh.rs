@@ -101,7 +101,7 @@ pub fn refused(state: &Path, address: &str, text: &str) -> Option<String> {
 
 pub fn refusal(text: &str, reason: &str) -> String {
     format!(
-        "Not asked: kebbie's reader judged that \"{}\" is a check you make yourself: {reason}. Test it with a probe (your role's Probes), and ask the user only what only they can see in their own work: a real deploy, their phone on a real page.",
+        "Not asked: kebbie's reader judged that \"{}\" is a check you make yourself: {reason}. Test it with a probe (your role's Probes), and ask the user only what only they can see in their own work: their phone on a real page, their account.",
         one_line(text)
     )
 }

@@ -242,8 +242,9 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
                                   kebbie:work-rules), and the keeper then starts a read-only reviewer that checks the
                                   commits against the rules skill: a pass clears the check, a break goes to the task and a
                                   line to the lead, no verdict in 15 minutes leaves the check to the lead;
-                                  with ready, --verify-after-push names what you check once the change is out: kebbie
-                                  asks you once the push, CI and its rollout are green, and Verified closes the task
+                                  with ready, --verify-after-push names what you check once the change is out: once the
+                                  push, CI and its rollout are green the task tries it itself first, and kebbie asks you
+                                  only when the task reports why it needs your eyes or hands; Verified closes the task
   kebbie subtasks \"<subtask>\" …   run by a task's agent in its worktree, with task.steps on: its work as
                                   titled subtasks, each holding the whole commits its part needs, reviewed and accepted on its own; a
                                   list again keeps each subtask's commits under the same title. kebbie subtasks add
