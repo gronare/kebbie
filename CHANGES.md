@@ -12,6 +12,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A task that lands while its own question waits goes to the lead to settle and close, with no card for you.
 - kebbie's own questions about a task that is gone leave the inbox by themselves.
 - A card line on an obstacle's decision shows on the phone as taken by whoever decided it, also when the task rewords it.
+- A Codex task's test and lint runs are recorded as a Claude task's are, so its ready report and push no longer wait for a run kebbie never saw; a run is judged by its result line or its own echo of the exit, since Codex hands kebbie no exit code.
 
 ## 0.45.0
 

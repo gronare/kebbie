@@ -295,6 +295,7 @@ impl Exit {
             "speaks" => Exit::Speaks,
             "zero only" => Exit::ZeroOnly,
             PIPED => Exit::Silent(PIPED),
+            NO_EXIT => Exit::Silent(NO_EXIT),
             _ => Exit::Silent(OTHER),
         }
     }
@@ -317,6 +318,8 @@ pub struct Echo {
 
 const PIPED: &str = "piped, so the exit is the pipe's";
 const OTHER: &str = "the exit is another command's";
+const NO_EXIT: &str = "Codex gives its hook no exit code: end the command with ; echo exit $?";
+const CODEX_MARK: &str = "kebbie_from_codex";
 
 // What the exit of the line says about the command at `at`: whole when nothing runs after it, only a zero after &&, nothing after a pipe without pipefail or after ; || &.
 fn exit_of(pieces: &[(&str, Option<shell::Op>)], at: usize, errexit: bool, pipefail: bool) -> Exit {
@@ -858,7 +861,7 @@ pub fn outcome(input: &Value, listed: &[String]) -> Vec<Ended> {
     if found.is_empty() {
         return Vec::new();
     }
-    let Some((exit, finished, output, background)) = ending(input) else { return Vec::new() };
+    let Some(Ending { exit, finished, output, background, exit_known }) = ending(input) else { return Vec::new() };
     let found_count = found.len();
     let parts = if found_count > 1 { parts(&output, found_count).or_else(|| summary(&output).filter(|summary| summary.failed).map(|_| vec![output.clone(); found_count])) } else { Some(vec![output.clone()]) };
     found.iter().enumerate().map(|(at, one)| {
@@ -867,7 +870,7 @@ pub fn outcome(input: &Value, listed: &[String]) -> Vec<Ended> {
         let queued = own.map_or_else(|| crate::builds::queued_in(&part) || (exit == Some(i64::from(crate::builds::QUEUED_EXIT)) && one.exit == Exit::Speaks), |(code, _)| code == i64::from(crate::builds::QUEUED_EXIT));
         let (exit, finished, says) = match own {
             Some((code, says)) => (Some(code), code == 0, says),
-            None => (exit, finished, one.exit),
+            None => (exit, finished, if exit_known { one.exit } else { Exit::Silent(NO_EXIT) }),
         };
         Ended {
             command: command.to_string(), runner: one.runner.to_string(), exit, finished, says, background: background.clone(), in_line: found_count, line: found_count, queued, output: part, moved: one.moved,
@@ -884,10 +887,19 @@ fn own_exit(found: &[Found], at: usize, output: &str) -> Option<(i64, Exit)> {
     Some((codes[found[..at].iter().filter(|earlier| same(earlier)).count()], echo.exit))
 }
 
-// How the Bash call ended: its exit, whether it ran to a zero exit, its output and its background id.
-fn ending(input: &Value) -> Option<(Option<i64>, bool, String, Option<String>)> {
-    let ended = |exit, finished, output: String, background| Some((exit, finished, output, background));
+// How the Bash call ended: its exit, whether it ran to a zero exit, its output, its background id, and whether the exit is known at all.
+struct Ending {
+    exit: Option<i64>,
+    finished: bool,
+    output: String,
+    background: Option<String>,
+    exit_known: bool,
+}
+
+fn ending(input: &Value) -> Option<Ending> {
+    let ended = |exit, finished, output: String, background| Some(Ending { exit, finished, output, background, exit_known: true });
     match input["hook_event_name"].as_str()? {
+        "PostToolUse" if input[CODEX_MARK] == true => codex_ending(&input["tool_response"]),
         "PostToolUse" => {
             let response = &input["tool_response"];
             if let Some(id) = response["backgroundTaskId"].as_str() {
@@ -909,6 +921,29 @@ fn ending(input: &Value) -> Option<(Option<i64>, bool, String, Option<String>)> 
         }
         _ => None,
     }
+}
+
+// Codex runs PostToolUse after a red command too and sends only its output, so the exit is unknown and the run is judged by its result line or its own echo of $?.
+fn codex_ending(response: &Value) -> Option<Ending> {
+    let output = match response {
+        Value::Null => return None,
+        Value::String(text) => text.clone(),
+        _ => format!("{}\n{}", response["stdout"].as_str().unwrap_or_default(), response["stderr"].as_str().unwrap_or_default()),
+    };
+    let header = output.split_once("\nOutput:").map_or("", |(header, _)| header);
+    match header.lines().find_map(|line| line.strip_prefix("Process exited with code ")).and_then(|code| code.trim().parse::<i64>().ok()) {
+        Some(code) => Some(Ending { exit: Some(code), finished: code == 0, output, background: None, exit_known: true }),
+        None => Some(Ending { exit: None, finished: false, output, background: None, exit_known: false }),
+    }
+}
+
+// A Codex PostToolUse payload, marked so its run is never read as a Claude Code one, whose PostToolUse means a zero exit.
+pub fn from_codex(input: &str) -> String {
+    let mut value: Value = serde_json::from_str(input).unwrap_or_default();
+    if let Some(fields) = value.as_object_mut() {
+        fields.insert(CODEX_MARK.to_string(), Value::Bool(true));
+    }
+    value.to_string()
 }
 
 const IN_BACKGROUND: &str = "still running in the background";
@@ -1734,6 +1769,43 @@ mod tests {
             "tool_name": "Bash", "tool_input": { "command": command, "description": "Run test suite" },
             "tool_use_id": "toolu_01ABC123", "error": "Exit code 1\nError: Cannot find module 'express'", "is_interrupt": false, "duration_ms": 4187,
         })
+    }
+
+    fn codex(command: &str, output: &str) -> Value {
+        let payload = json!({
+            "session_id": "019b-codex", "transcript_path": "/r.jsonl", "cwd": "/src", "model": "gpt-5.5", "permission_mode": "default", "hook_event_name": "PostToolUse", "turn_id": "t1",
+            "tool_name": "Bash", "tool_use_id": "call_1", "tool_input": { "command": command }, "tool_response": output,
+        });
+        serde_json::from_str(&from_codex(&payload.to_string())).unwrap()
+    }
+
+    #[test]
+    fn a_codex_tasks_test_runs_are_recorded_and_judged_by_their_output_since_codex_sends_no_exit() {
+        let dir = repo();
+        let state = dir.join("state");
+        let list = listed(&["bundle exec rspec"]);
+        let green = "Finished in 2.1 seconds\n12 examples, 0 failures\n";
+        let recorded = |command: &str, output: &str, at| { let run = record_in(&state, "billing@app", &dir, &list, &codex(command, output), at); assert_eq!(run.len(), 1, "{command}"); run.into_iter().next().unwrap() };
+        let plain = recorded("bundle exec rspec", green, 1);
+        assert_eq!((plain.result, plain.exit), (Outcome::Passed, None), "a green result line passes with no exit to read");
+        assert_eq!(recorded("env -u DEVBOX bundle exec rspec", green, 2).runner, "bundle exec rspec", "an env prefix still counts as the command");
+        assert_eq!(recorded("bundle exec rspec", "12 examples, 2 failures\n", 3).result, Outcome::Failed, "Codex runs PostToolUse after a red command too, so a red result line fails");
+        let echoed = recorded("cargo test > /tmp/t.log 2>&1; echo exit $?", "exit 101\n", 4);
+        assert_eq!((echoed.result, echoed.exit), (Outcome::Failed, Some(101)), "its own echo of $? gives the exit");
+        assert_eq!(recorded("cargo test > /tmp/t.log 2>&1; echo exit $?", "exit 0\n", 5).result, Outcome::Passed);
+        let silent = recorded("cargo test > /tmp/t.log 2>&1", "", 6);
+        assert_eq!((silent.result, silent.why.as_str()), (Outcome::Unknown, NO_EXIT), "nothing to judge by is never taken for a zero exit");
+        assert!(unknown_context(&silent).contains("echo exit $?"), "the task hears how to make the run count");
+        let headed = recorded("cargo test", "Wall time: 1.2 seconds\nProcess exited with code 1\nOutput:\nerror[E0425]: cannot find value", 7);
+        assert_eq!((headed.result, headed.exit), (Outcome::Failed, Some(1)), "Codex's own exit line, where its output carries one, decides");
+        assert!(record_in(&state, "billing@app", &dir, &list, &codex("cargo test", "x"), 8).iter().all(|run| run.result != Outcome::Passed), "no result line and no exit is never a pass");
+        let mut running = codex("cargo test", "");
+        running["tool_response"] = Value::Null;
+        assert!(record_in(&state, "billing@app", &dir, &list, &running, 9).is_empty(), "a command Codex reports while it still runs is none yet");
+        let mut claude = codex("cargo test", "");
+        claude.as_object_mut().unwrap().remove(CODEX_MARK);
+        assert_eq!(record_in(&state, "billing@app", &dir, &list, &claude, 10)[0].result, Outcome::Passed, "Claude Code's PostToolUse still means a zero exit");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

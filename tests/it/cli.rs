@@ -446,6 +446,27 @@ fn codexs_guard_holds_a_task_to_the_cluster_its_profile_and_sandbox_give_it_and_
 }
 
 #[test]
+fn a_codex_tasks_test_run_reaches_kebbie_evidence_through_its_post_tool_use_hook() {
+    let lab = Lab::new("codex-evidence");
+    let (_, slot) = lab.task_fixture();
+    fs::create_dir_all(lab.state.join("sessions")).unwrap();
+    fs::write(lab.state.join("sessions/billing@app"), serde_json::json!({ "session": "019b", "agent": "codex", "profile": "task" }).to_string()).unwrap();
+    let ran = |command: &str, output: &str| {
+        let payload = serde_json::json!({ "hook_event_name": "PostToolUse", "session_id": "019b", "turn_id": "t1", "model": "gpt-5.5", "permission_mode": "default", "transcript_path": null, "tool_name": "Bash", "tool_use_id": "call_1", "tool_input": { "command": command }, "tool_response": output, "cwd": slot }).to_string();
+        let answered = lab.run_with_stdin(&["hook", "codex"], &payload);
+        assert!(answered.status.success(), "{}", stderr(&answered));
+    };
+    ran("env -u DEVBOX cargo test", "running 2 tests\ntest result: ok. 2 passed; 0 failed; 0 ignored\n");
+    ran("cargo test --lib > /tmp/t.log 2>&1; echo exit $?", "exit 101\n");
+    let shown = lab.run(&["-C", slot.to_str().unwrap(), "evidence", "--json"]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    let evidence: serde_json::Value = serde_json::from_str(&stdout(&shown)).unwrap();
+    let mut runs: Vec<(String, String)> = evidence["runs"].as_array().unwrap_or_else(|| panic!("{evidence}")).iter().map(|run| (run["runner"].as_str().unwrap().to_string(), run["result"].as_str().unwrap().to_string())).collect();
+    runs.sort();
+    assert_eq!(runs, [("cargo test".to_string(), "failed".to_string()), ("cargo test".to_string(), "passed".to_string())], "a Codex task's runs are recorded, the red one by its own echo of $?: {evidence}");
+}
+
+#[test]
 fn the_review_guard_denies_every_command_but_a_plain_git_read() {
     let lab = Lab::new("guard");
     let deny = lab.run_with_stdin(&["hook", "--review"], r#"{"tool_input":{"command":"git log | sh"}}"#);

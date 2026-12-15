@@ -63,7 +63,7 @@ S3_ENDPOINT = "https://s3.example.com"
 
 ### kebbie's plugin
 
-The plugin goes in Codex's plugin cache, `$CODEX_HOME/plugins/cache/kebbie-tasks/kebbie/local/` (`CODEX_HOME` defaults to `~/.codex`), as the plugin `kebbie@kebbie-tasks`, and holds four hooks:
+The plugin goes in Codex's plugin cache, `$CODEX_HOME/plugins/cache/kebbie-tasks/kebbie/local/` (`CODEX_HOME` defaults to `~/.codex`), as the plugin `kebbie@kebbie-tasks`, and holds five hooks:
 
 | Hook | What it does in a kebbie task |
 | --- | --- |
@@ -71,11 +71,12 @@ The plugin goes in Codex's plugin cache, `$CODEX_HOME/plugins/cache/kebbie-tasks
 | `UserPromptSubmit` | Marks the start of a turn. |
 | `Stop` | Sends the turn back once when it has no `kebbie report` yet, the same as a Claude task's stop hook. |
 | `PreToolUse` | Refuses a shell command that runs `git push` in any form, the same guard a Claude task's shell has. |
+| `PostToolUse` | Records the task's test and lint runs for [`kebbie evidence`](../reference/commands.md#kebbie-evidence-name---json), the reviewer and the ready report, as a Claude task's are recorded. |
 
 Outside a kebbie task's worktree each hook does nothing.
 
 - The plugin step never edits Codex's `config.toml` or `hooks.json`.
-- Codex loads the plugin only in the sessions kebbie starts. kebbie turns it on with `-c plugins.kebbie@kebbie-tasks.enabled=true` and trusts its four hooks by their hash with `-c hooks.state=…`, for that session alone. Your own Codex sessions don't load it.
+- Codex loads the plugin only in the sessions kebbie starts. kebbie turns it on with `-c plugins.kebbie@kebbie-tasks.enabled=true` and trusts its five hooks by their hash with `-c hooks.state=…`, for that session alone. Your own Codex sessions don't load it.
 - kebbie also starts each Codex session with `-c check_for_update_on_startup=false`, so Codex's update screen never stands before the task's prompt. Your own Codex sessions still check. See [Codex updates](#codex-updates) for how kebbie offers a newer Codex.
 - Codex 0.164 and later also bind that trust to the plugin's files. kebbie writes the same files whatever its version, so Codex keeps trusting the hooks across kebbie's updates. A machine whose plugin an older kebbie wrote gets `Hooks need review` once after its first update past 0.32.0: answer it in the task's Space, and Codex trusts the hooks from then on.
 - Codex trusts the hooks by their command line, not by the launcher script they run. So kebbie starts a Codex task only when every file of the plugin is exactly what it writes, and a missing, out-of-date or changed plugin stops the start with `run kebbie setup codex`.
@@ -216,9 +217,18 @@ A task whose profile names a model Codex no longer lists starts on the model Cod
 
 Codex can compress a session file it hasn't written to for a week to `.jsonl.zst`. kebbie still finds such a session and resumes it, but can't read it. So it doesn't send the task's first prompt again and can't tell from it whether a typed message arrived.
 
+## Test runs
+
+kebbie records a Codex task's runs of the repo's test and lint commands, `env -u VAR` and other prefixes included, as it records a Claude task's. Codex hands its hook a command's output but not its exit code, so kebbie judges a Codex run by the result line in its output, such as `12 examples, 0 failures` or `test result: ok`, or by an `echo exit $?` right after the command:
+
+```bash
+cargo test > "$TMPDIR/t.log" 2>&1; echo exit $?
+```
+
+A run whose output has neither is recorded without a result, as `Codex gives its hook no exit code`, and counts as no test run; the task hears how to make it count. kebbie never takes a silent Codex run for a green one.
+
 ## What a Codex task doesn't get
 
-- The record of test runs that `kebbie evidence` and the reviewer read.
 - The vault's tools, until Codex has the vault server from [Set up Codex](#set-up-codex). Without it the lead keeps the task's note: the task's role has it send the lead a short purpose line and its decisions as it goes, with `kebbie tell lead`. Nothing waits for them.
 - Resumes after an API error. An error that stops Codex's turn puts the task under Needs you with the API's message, and the lead hears it, but kebbie does not type it going again.
 

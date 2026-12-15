@@ -32,11 +32,12 @@ struct Hook {
 }
 
 // The role arrives as SessionStart context, so its limit is 0: Codex would otherwise spill a long role to a file and show the model a preview.
-const HOOKS: [Hook; 4] = [
+const HOOKS: [Hook; 5] = [
     Hook { event: "SessionStart", label: "session_start", arg: "session-start", context_limit: Some(0) },
     Hook { event: "UserPromptSubmit", label: "user_prompt_submit", arg: "prompt", context_limit: None },
     Hook { event: "Stop", label: "stop", arg: "stop", context_limit: None },
     Hook { event: "PreToolUse", label: "pre_tool_use", arg: "pre-tool", context_limit: None },
+    Hook { event: "PostToolUse", label: "post_tool_use", arg: "post-tool", context_limit: None },
 ];
 
 pub fn home() -> Option<PathBuf> {
@@ -112,7 +113,11 @@ fn handler(hook: &Hook) -> Value {
 }
 
 pub fn hooks_json() -> String {
-    let hooks: serde_json::Map<String, Value> = HOOKS.iter().map(|hook| (hook.event.to_string(), json!([{ "hooks": [handler(hook)] }]))).collect();
+    hooks_json_of(&HOOKS)
+}
+
+fn hooks_json_of(hooks: &[Hook]) -> String {
+    let hooks: serde_json::Map<String, Value> = hooks.iter().map(|hook| (hook.event.to_string(), json!([{ "hooks": [handler(hook)] }]))).collect();
     serde_json::to_string_pretty(&json!({ "description": "kebbie's hooks for the Codex sessions it runs as tasks", "hooks": hooks })).unwrap_or_default() + "\n"
 }
 
@@ -854,6 +859,7 @@ pub fn hook(input: &str) -> String {
     match payload.event() {
         Some("SessionStart") => session_start(&me, &payload, crate::lead::roles_dir().ok().as_deref()),
         Some("PreToolUse") => crate::push_guard::answer(&payload, cwd.as_deref().map_or(crate::kube_guard::Cluster::None, crate::tasks::cluster_at)).render(),
+        Some("PostToolUse") => crate::evidence::hook(&me, &crate::evidence::from_codex(input)),
         Some("UserPromptSubmit" | "Stop") => {
             let _ = crate::messages::flush();
             crate::report::answer(&payload).render()
@@ -1271,10 +1277,11 @@ mod tests {
         assert_eq!(file["hooks"]["SessionStart"][0]["hooks"][0]["additionalContextLimit"], json!(0), "a long role is passed whole");
         assert_eq!(hook_key(&HOOKS[2]), "kebbie@kebbie-tasks:hooks/hooks.json:stop:0:0");
         let reported = ["sha256:295a39bbc9d240f43c3f0b9de092ff1e0b435dc36629e69ea10b3316f3b6163d", "sha256:7a7859ef4dc3adbcfaf3e02b025e11999a6850fdd9c76dffd746561da574a189", "sha256:d777eb217913a82b5591d44ce47b1653542e40ad4164479c2c427d6ca93f3482", "sha256:8c65d9d34b88bdcaa4734912f941ba16c0a7e9c3f9947e51901789de58354c28"];
-        assert_eq!(HOOKS.iter().map(hook_hash).collect::<Vec<_>>(), reported, "the currentHash codex app-server reports in hooks/list for these hooks (0.163.0, pre_tool_use 0.166.0, the part before the / that joins the plugin's content hash); a change to a hook changes it, and kebbie's override with it");
+        assert_eq!(HOOKS[..4].iter().map(hook_hash).collect::<Vec<_>>(), reported, "the currentHash codex app-server reports in hooks/list for these hooks (0.163.0, pre_tool_use 0.166.0, the part before the / that joins the plugin's content hash); a change to a hook changes it, and kebbie's override with it");
+        assert_eq!(hook_hash(&HOOKS[4]), "sha256:79711f469362646f610f9afeced74e5d89bdfb4903fa53f123f2c1d80828e374", "post_tool_use, by the algorithm the four reported hashes pin");
         assert!(trust_override().starts_with("hooks.state={\"kebbie@kebbie-tasks:hooks/hooks.json:session_start:0:0\"={trusted_hash=\"sha256:"));
         let parsed: toml::Table = trust_override().replacen("hooks.state=", "state = ", 1).parse().unwrap();
-        assert_eq!(parsed["state"].as_table().unwrap().len(), 4, "the override parses as TOML with all four entries");
+        assert_eq!(parsed["state"].as_table().unwrap().len(), 5, "the override parses as TOML with all five entries");
     }
 
     #[test]
@@ -1290,8 +1297,11 @@ mod tests {
         let home = crate::sh::test_dir("codex-content");
         install(&home, "/opt/kebbie").unwrap();
         let root = plugin_root(&home);
+        std::fs::write(root.join(HOOKS_FILE), hooks_json_of(&HOOKS[..4])).unwrap();
+        assert_eq!(content_hash(&root).unwrap(), "sha256:30c4b10e7f3e14aa4bf668d2c709ccbf76ca7af77db0e89f0293b40f8a05d891", "the part after the / of the currentHash codex app-server 0.166.0 reports in hooks/list for this plugin with its first four hooks, installed for /opt/kebbie");
+        install(&home, "/opt/kebbie").unwrap();
         let content = content_hash(&root).unwrap();
-        assert_eq!(content, "sha256:30c4b10e7f3e14aa4bf668d2c709ccbf76ca7af77db0e89f0293b40f8a05d891", "the part after the / of the currentHash codex app-server 0.166.0 reports in hooks/list for this plugin, installed for /opt/kebbie");
+        assert_eq!(content, "sha256:16e3d15877d06be571d1e0bae27db68f83a999599291a471d869340838f83b8f", "the same with all five, by the algorithm the reported hash pins");
         let parsed: toml::Table = trust_entries(Some(&content)).replacen("hooks.state=", "state = ", 1).parse().unwrap();
         let state = parsed["state"].as_table().unwrap();
         assert_eq!(state.len(), HOOKS.len());
@@ -1658,9 +1668,18 @@ mod tests {
     }
 
     #[test]
+    fn a_codex_tasks_shell_commands_reach_the_test_run_record_marked_as_codexs() {
+        let file: Value = serde_json::from_str(&hooks_json()).unwrap();
+        assert!(file["hooks"]["PostToolUse"][0].get("matcher").is_none(), "every tool, as the trusted hash has no matcher; the record keeps only Bash");
+        let source = include_str!("codex.rs");
+        let body = &source[source.find("\npub fn hook(").unwrap()..];
+        assert!(body[..body.find("\n}\n").unwrap()].contains(r#"Some("PostToolUse") => crate::evidence::hook(&me, &crate::evidence::from_codex(input))"#), "Codex's PostToolUse goes to the record Claude's does, marked so its missing exit is never read as a zero");
+    }
+
+    #[test]
     fn a_hook_outside_a_kebbie_task_says_nothing() {
         let outside = crate::sh::test_dir("codex-outside");
-        for event in ["SessionStart", "UserPromptSubmit", "Stop"] {
+        for event in ["SessionStart", "UserPromptSubmit", "Stop", "PostToolUse"] {
             let input = json!({ "hook_event_name": event, "cwd": outside, "session_id": "s", "stop_hook_active": false }).to_string();
             assert_eq!(hook(&input), "", "{event}");
         }
