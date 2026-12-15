@@ -349,8 +349,12 @@ pub(crate) enum Next {
 
 // The tasks whose latest report is needs-you with no turn begun since: they wait on the user's answer, check or look, and build nothing meanwhile.
 fn asking(state: &Path, log: &[Message]) -> HashSet<String> {
+    reported(state, log, "needs-you")
+}
+
+fn reported(state: &Path, log: &[Message], wanted: &str) -> HashSet<String> {
     messages::latest_reports(log).into_iter()
-        .filter(|(address, message)| message.report.as_ref().is_some_and(|report| report.state == "needs-you") && crate::report::prompted_in(state, address).is_none_or(|at| at <= message.at))
+        .filter(|(address, message)| message.report.as_ref().is_some_and(|report| report.state == wanted) && crate::report::prompted_in(state, address).is_none_or(|at| at <= message.at))
         .map(|(address, _)| address).collect()
 }
 
@@ -521,9 +525,14 @@ pub(crate) fn tick_in(state: &Path, log: &[Message], now: u64, begin: Begin, tel
     }
     let Some(_lock) = Lock::take(state, false) else { return Vec::new() };
     let mut notes = sweep_claims(state, tell);
-    let waits = all(state);
+    let mut waits = all(state);
+    waits.sort_by_key(|wait| wait.at);
     let facts = Facts::read(state, log, &waits);
+    let fixes = crate::faults::started_fixes(state);
+    let fix = |task: &str| fixes.iter().any(|fix| fix == task);
+    let mut fixing = fixes_building(&facts, &fix, &reported(state, log, "ready"));
     for wait in waits {
+        let wait = if fix(&wait.task) { unchained(state, wait, &fix) } else { wait };
         let address = wait.address();
         if facts.open.contains(&address) && wait.blocked.is_none() {
             forget(state, &address);
@@ -546,10 +555,12 @@ pub(crate) fn tick_in(state: &Path, log: &[Message], now: u64, begin: Begin, tel
                 tell(Told::Blocked { address: address.clone(), repo: wait.repo.clone(), text: blocked_text(&wait, &reason) });
                 notes.push(format!("after: {address}: {reason}"));
             }
+            Next::Start if fix(&wait.task) && fixing >= crate::faults::watch::AT_ONCE => {}
             Next::Start => {
                 if !claim(state, &address) {
                     continue;
                 }
+                fixing += usize::from(fix(&wait.task));
                 let names: Vec<&str> = wait.after.iter().map(|dep| dep.address.as_str()).collect();
                 let said = match launch(state, &wait, &intro(&wait, &facts, None), begin, tell) {
                     Ok(said) => {
@@ -564,6 +575,25 @@ pub(crate) fn tick_in(state: &Path, log: &[Message], now: u64, begin: Begin, tel
         }
     }
     notes
+}
+
+// The fault watcher's fixes that take one of its AT_ONCE places: open, and waiting neither on the user's answer, nor on their push of a ready fix, nor on their verification after the push.
+fn fixes_building(facts: &Facts, fix: &dyn Fn(&str) -> bool, ready: &HashSet<String>) -> usize {
+    facts.open.iter().filter(|address| fix(task_part(address)) && !facts.asking.contains(*address) && !ready.contains(*address) && !facts.verifying(address)).count()
+}
+
+// A fix queued behind the newest fix for its place, before places were counted at each start, waits for no fix any more; one queued behind a task on its files, its why naming the files, keeps its wait.
+fn unchained(state: &Path, wait: Wait, fix: &dyn Fn(&str) -> bool) -> Wait {
+    let for_a_place = wait.why.as_deref().is_some_and(|why| why.starts_with("the fault watcher: fixes kebbie issue") && !why.contains(';'));
+    let chained = |address: &str| for_a_place && fix(task_part(address)) && wait.out_of_the_way.iter().any(|soft| soft == address);
+    if !wait.after.iter().any(|dep| chained(&dep.address)) {
+        return wait;
+    }
+    let kept = Wait { after: wait.after.iter().filter(|dep| !chained(&dep.address)).cloned().collect(), out_of_the_way: wait.out_of_the_way.iter().filter(|soft| !chained(soft)).cloned().collect(), starts_at: wait.starts_at.or(Some(wait.at)), ..wait.clone() };
+    match save(state, &kept) {
+        Ok(()) => kept,
+        Err(_) => wait,
+    }
 }
 
 fn tell_for_real(told: Told) {
@@ -1219,6 +1249,51 @@ mod tests {
         let working = [reported("fault-r90@kebbie", 200, "needs-you"), reported("fault-r90@kebbie", 260, "working")];
         facts.asking = asking(&state, &working);
         assert_eq!(next(&soft, &facts, 300), Next::Wait, "a later working report is building");
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn queued_fixes_fill_every_free_place_oldest_first_and_a_fix_waiting_on_the_user_takes_none() {
+        let state = crate::sh::test_dir("after-fix-places");
+        for task in ["fault-aa0003", "fault-aa0001", "fault-aa0004", "fault-aa0002"] {
+            crate::faults::started_fix(&state, task).unwrap();
+            let at = 100 + task[task.len() - 1..].parse::<u64>().unwrap();
+            save(&state, &Wait { at, starts_at: Some(at), after: Vec::new(), ..wait_for(task, "kebbie", &[]) }).unwrap();
+        }
+        save(&state, &Wait { starts_at: Some(100), after: Vec::new(), ..wait_for("docs", "kebbie", &[]) }).unwrap();
+        let (started, _) = ticked(&state, &[], 300);
+        let mut names: Vec<&str> = started.iter().map(|launched| launched.task.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["docs", "fault-aa0001", "fault-aa0002"], "with no fix building both places fill at once, the oldest fixes first, and a task that is no fix takes none");
+        assert_eq!(all(&state).iter().map(|wait| wait.task.as_str()).collect::<HashSet<_>>(), HashSet::from(["fault-aa0003", "fault-aa0004"]), "the rest wait for a free place, chained to no fix");
+        let row = waiting_line(&[], Some("the fault watcher: fixes kebbie issue aa0003; it starts once fewer than 2 fix tasks build"), None);
+        assert!(row.starts_with("Waits: the fault watcher: fixes kebbie issue aa0003; it starts once fewer than 2 fix tasks build."), "its Queued row says what it waits for: {row}");
+        let fix = |task: &str| task.starts_with("fault-");
+        let mut facts = Facts { state: Some(state.clone()), ..facts(&[], &["fault-aa0001@kebbie", "fault-aa0002@kebbie", "docs@kebbie"]) };
+        let none = HashSet::new();
+        assert_eq!(fixes_building(&facts, &fix, &none), 2);
+        facts.asking = HashSet::from(["fault-aa0001@kebbie".to_string()]);
+        assert_eq!(fixes_building(&facts, &fix, &none), 1, "a fix waiting on the user's answer holds no place");
+        assert_eq!(fixes_building(&facts, &fix, &HashSet::from(["fault-aa0002@kebbie".to_string()])), 0, "nor one ready and waiting on the user's push");
+        crate::verify_after::name(&state, "fault-aa0002@kebbie", "the queue starts").unwrap();
+        assert!(crate::verify_after::hold(&state, "fault-aa0002@kebbie", Some("abc Fix the queue")).is_some());
+        assert_eq!(fixes_building(&facts, &fix, &none), 0, "nor one out and waiting on the user's verification");
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn a_fix_queued_behind_the_newest_fix_before_places_were_counted_at_start_is_unchained_and_one_behind_its_files_is_not() {
+        let state = crate::sh::test_dir("after-unchained");
+        for task in ["fault-aa0001", "fault-aa0002", "fault-aa0003", "fault-aa0004"] {
+            crate::faults::started_fix(&state, task).unwrap();
+        }
+        let chained = |task: &str, ahead: &str, why: &str| Wait { why: Some(why.to_string()), starts_at: Some(100), out_of_the_way: vec![format!("{ahead}@kebbie")], ..wait_for(task, "kebbie", &[&format!("{ahead}@kebbie")]) };
+        save(&state, &chained("fault-aa0003", "fault-aa0002", "the fault watcher: fixes kebbie issue aa0003")).unwrap();
+        save(&state, &chained("fault-aa0004", "fault-aa0003", "the fault watcher: fixes kebbie issue aa0004; both change src/status.rs")).unwrap();
+        let (started, _) = ticked(&state, &[], 300);
+        assert_eq!(started.iter().map(|launched| launched.task.as_str()).collect::<Vec<_>>(), ["fault-aa0003"], "the fix that waited only for its place starts in the free one");
+        let behind = load(&state, "fault-aa0004@kebbie").unwrap();
+        assert_eq!(behind.out_of_the_way, ["fault-aa0003@kebbie"], "one behind a task on its own files keeps waiting for it");
         fs::remove_dir_all(state).unwrap();
     }
 

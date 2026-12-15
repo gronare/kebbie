@@ -586,11 +586,6 @@ fn active(state: &Path, task: &str) -> Option<String> {
         .or_else(|| crate::tasks::queued_addresses(state).into_iter().find(|address| named(address)))
 }
 
-// A fix whose push is out and waits only on the user's verification builds nothing, so it holds no place among the AT_ONCE; it stays among the started ones, since the user's Something is wrong sets it building again.
-pub fn building(state: &Path, live: impl Fn(&str) -> Option<String>) -> Result<Vec<String>> {
-    Ok(super::in_flight(state, |task| live(task).is_some())?.into_iter().filter(|task| live(task).is_some_and(|address| !crate::tasks::out_for_the_users_check(state, &address))).collect())
-}
-
 fn fix_name(issue: &Issue) -> String {
     let earlier = issue.history.iter().filter(|line| line.starts_with("fix task ")).count();
     if earlier == 0 { format!("fault-{}", issue.id) } else { format!("fault-{}-{}", issue.id, earlier + 1) }
@@ -646,35 +641,26 @@ fn tell_task(address: &str, text: &str) -> Result<()> {
     }
 }
 
+// The fix tasks the queue builds at once; it starts a queued fix whenever fewer build, so a free place is always taken.
 pub const AT_ONCE: usize = 2;
-
-// Past AT_ONCE fix tasks in flight the next waits for the newest, so the waiting ones form one line and no more than AT_ONCE build; a fix never gets a start time later than now.
-pub fn waits_for(fixing: &[String]) -> Vec<String> {
-    if fixing.len() >= AT_ONCE { fixing.last().cloned().into_iter().collect() } else { Vec::new() }
-}
 
 pub fn queue_fix(state: &Path, issue: &Issue, came_back: bool, pointed: bool, checkout: Option<&Path>, now: u64) -> Result<String> {
     let Some(repo) = checkout.map(Path::to_path_buf) else {
         return Ok("no checkout of kebbie's repo on this machine, so the issue waits for kebbie's maintainers".to_string());
     };
     let name = fix_name(issue);
-    let fixing = building(state, |task| active(state, task))?;
-    let waits = waits_for(&fixing);
+    super::in_flight(state, |task| active(state, task).is_some())?;
     let quotes: Vec<String> = super::occurrences(state, &issue.id).into_iter().rev().take(5).map(|occurrence| format!("{} ({})", occurrence.quote, occurrence.from)).collect();
     let prompt = fix_prompt(issue, came_back, &quotes);
-    let why = format!("the fault watcher: fixes kebbie issue {}", issue.id);
-    let after: Vec<&str> = waits.iter().map(String::as_str).collect();
-    crate::tasks::queue_as(&Caller::Lead, &[repo], &crate::tasks::QueueAsked { name: &name, prompt: &prompt, after: &after, mode: None, profile: None, backlog: None, title: Some(&issue.title), why: Some(&why), starts_at: Some(now), overlap: !pointed, after_out_of_the_way: true })?;
+    let why = format!("the fault watcher: fixes kebbie issue {}; it starts once fewer than {AT_ONCE} fix tasks build", issue.id);
     super::started_fix(state, &name)?;
+    crate::tasks::queue_as(&Caller::Lead, &[repo], &crate::tasks::QueueAsked { name: &name, prompt: &prompt, after: &[], mode: None, profile: None, backlog: None, title: Some(&issue.title), why: Some(&why), starts_at: Some(now), overlap: !pointed, after_out_of_the_way: true })?;
     let dir = issues::dir(state);
     let mut kept = issues::find(&dir, &issue.id)?;
     kept.fix = Some(name.clone());
     kept.history.push(format!("fix task {name} queued by the fault watcher"));
     issues::save(&dir, &kept)?;
-    let when = match waits.first() {
-        Some(before) => format!(" It starts once {before} has pushed or ends, however it ends, as {AT_ONCE} fix tasks build at a time at most."),
-        None => String::new(),
-    };
+    let when = format!(" It starts once fewer than {AT_ONCE} fix tasks build, a fix waiting on the user's answer, push or verification taking no place, and waits only for tasks that change the same files.");
     if !pointed {
         tell_lead(&format!("The fault watcher queued {name} ({}) for kebbie issue {}: {}.{when} Give it its recipe with kebbie recipe {name} \"<recipe>: <why>\"; it fixes the cause, so start no fix task of your own for it.", issue.title, issue.id, issue.cause.as_deref().unwrap_or("its cause")));
     }

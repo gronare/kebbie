@@ -503,45 +503,21 @@ fn only_the_lead_or_the_user_reports_a_fault_and_the_lead_may_only_where_the_wat
 }
 
 #[test]
-fn two_fix_tasks_build_at_a_time_and_the_rest_wait_in_one_line() {
-    let none: [String; 0] = [];
-    assert!(watch::waits_for(&none).is_empty(), "the first fix starts at once");
-    let one = ["fault-aa0001".to_string()];
-    assert!(watch::waits_for(&one).is_empty(), "a second fix builds beside the first");
-    let two = ["fault-aa0001".to_string(), "fault-aa0002".to_string()];
-    assert_eq!(watch::waits_for(&two), ["fault-aa0002"], "a third waits behind the newest, so the waiting ones form one line");
+fn a_fix_task_waits_for_a_free_place_and_tasks_on_its_files_never_for_the_fix_queued_before_it() {
     let state = state("in-flight");
     for task in ["fault-aa0001", "fault-aa0002", "fault-aa0003"] {
         started_fix(&state, task).unwrap();
     }
-    assert_eq!(in_flight(&state, |_| true).unwrap(), ["fault-aa0001", "fault-aa0002", "fault-aa0003"], "queued ones count, in the order they were started");
-    assert_eq!(watch::waits_for(&in_flight(&state, |_| true).unwrap()), ["fault-aa0003"], "a fourth waits behind the third, never beside it");
+    assert_eq!(in_flight(&state, |_| true).unwrap(), ["fault-aa0001", "fault-aa0002", "fault-aa0003"], "queued ones are kept, in the order they were started");
+    assert_eq!(crate::faults::started_fixes(&state), ["fault-aa0001", "fault-aa0002", "fault-aa0003"], "the queue reads them to know which waits are fixes");
     assert_eq!(in_flight(&state, |task| task != "fault-aa0001").unwrap(), ["fault-aa0002", "fault-aa0003"], "an ended one is let go");
-    assert_eq!(in_flight(&state, |_| true).unwrap(), ["fault-aa0002", "fault-aa0003"]);
     fs::remove_dir_all(state).unwrap();
     let source = include_str!("watch.rs");
     let queue_fix = &source[source.find("\npub fn queue_fix(").unwrap()..];
     let queue_fix = &queue_fix[..queue_fix.find("\n}\n").unwrap()];
-    assert!(queue_fix.contains("after: &after,") && queue_fix.contains("after_out_of_the_way: true"), "a fix waits for the one ahead only for its place, so it starts however that one ends");
-    assert!(queue_fix.contains("let fixing = building(state, |task| active(state, task))?;"), "the place in line counts only the fixes that build");
-}
-
-#[test]
-fn a_fix_out_and_waiting_only_on_the_users_verification_holds_no_place_in_line() {
-    let state = state("verifying");
-    for task in ["fault-aa0001", "fault-aa0002"] {
-        started_fix(&state, task).unwrap();
-    }
-    let live = |task: &str| Some(format!("{task}@kebbie"));
-    assert_eq!(watch::waits_for(&watch::building(&state, live).unwrap()), ["fault-aa0002"], "two fixes building: the next one waits");
-    crate::verify_after::name(&state, "fault-aa0002@kebbie", "the queue starts").unwrap();
-    assert!(crate::verify_after::hold(&state, "fault-aa0002@kebbie", Some("abc Fix the queue")).is_some());
-    assert_eq!(watch::building(&state, live).unwrap(), ["fault-aa0001"], "the one waiting on the user's verification builds nothing");
-    assert!(watch::waits_for(&watch::building(&state, live).unwrap()).is_empty(), "so the next fix starts at once");
-    assert_eq!(in_flight(&state, |_| true).unwrap(), ["fault-aa0001", "fault-aa0002"], "it stays among the started ones, for the user's Something is wrong sets it building again");
-    crate::verify_after::reopen(&state, "fault-aa0002@kebbie");
-    assert_eq!(watch::building(&state, live).unwrap(), ["fault-aa0001", "fault-aa0002"], "fixing what the user saw, it builds again");
-    fs::remove_dir_all(state).unwrap();
+    assert!(queue_fix.contains("after: &[],") && queue_fix.contains("overlap: !pointed"), "a fix names no fix to wait for: the queue gives it the next free place, and the overlap check holds it behind tasks on the same files");
+    assert!(queue_fix.find("super::started_fix(state, &name)?;") < queue_fix.find("crate::tasks::queue_as("), "the queue knows it for a fix before its wait, due at once, can be read");
+    assert!(queue_fix.contains("fixes kebbie issue {}; it starts once fewer than {AT_ONCE} fix tasks build"), "its Queued row says what it waits for");
 }
 
 #[test]

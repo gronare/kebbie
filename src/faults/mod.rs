@@ -348,6 +348,10 @@ pub fn in_flight(state: &Path, open: impl Fn(&str) -> bool) -> Result<Vec<String
     })
 }
 
+pub fn started_fixes(state: &Path) -> Vec<String> {
+    load(state).started
+}
+
 pub fn started_fix(state: &Path, task: &str) -> Result<()> {
     change(state, |store| if !store.started.iter().any(|known| known == task) { store.started.push(task.to_string()) })
 }
