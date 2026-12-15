@@ -361,10 +361,17 @@ fn commit_roots(git_dir: Option<&Path>) -> Vec<PathBuf> {
     roots
 }
 
+// Git deletes any ref under packed-refs.lock, created and renamed at the top of the shared .git, so the profile writes all of it but what git_run_as_user carves out.
+fn profile_git_writes(git_dir: Option<&Path>) -> Vec<PathBuf> {
+    let Some(dirs) = git_dir.map(|git_dir| crate::sandbox::TaskDirs::new(Path::new(""), git_dir, Path::new(""))) else { return Vec::new() };
+    let (own, common) = (dirs.git_dir(), dirs.common_dir());
+    if own == common { vec![common] } else { vec![common, own] }
+}
+
 fn git_run_as_user(git_dir: Option<&Path>) -> Vec<PathBuf> {
     let Some(dirs) = git_dir.map(|git_dir| crate::sandbox::TaskDirs::new(Path::new(""), git_dir, Path::new(""))) else { return Vec::new() };
     let (own, common) = (dirs.git_dir(), dirs.common_dir());
-    let mut paths: Vec<PathBuf> = ["config", "config.worktree", "hooks", "modules"].iter().map(|name| common.join(name)).collect();
+    let mut paths: Vec<PathBuf> = ["config", "config.worktree", "hooks", "modules", "worktrees"].iter().map(|name| common.join(name)).collect();
     if own != common {
         paths.extend(["config.worktree", "commondir", "gitdir"].iter().map(|name| own.join(name)));
     }
@@ -389,7 +396,7 @@ fn permission_profile(policy: &crate::sandbox::Policy, git_dir: Option<&Path>, m
     let access = |path: String, mode: &str| format!("{}={}", toml_string(&path), toml_string(mode));
     let mut entries = vec![access(":root".to_string(), "read"), access(":tmpdir".to_string(), "write"), access(":slash_tmp".to_string(), "write"), format!("{}={{\".\"=\"write\"}}", toml_string(":workspace_roots"))];
     entries.extend(policy.writes().into_iter().filter(|path| path.starts_with('/') || path.starts_with("~/")).map(|path| access(path, "write")));
-    entries.extend(commit_roots(git_dir).iter().map(|root| access(root.to_string_lossy().to_string(), "write")));
+    entries.extend(profile_git_writes(git_dir).iter().map(|root| access(root.to_string_lossy().to_string(), "write")));
     entries.extend(git_run_as_user(git_dir).iter().map(|path| access(path.to_string_lossy().to_string(), "read")));
     entries.extend(crate::sandbox::Protected::here().secrets().into_iter().chain(policy.kubeconfig_file().map(|file| file.to_string_lossy().to_string())).map(|path| access(path, "deny")));
     let domains: Vec<String> = policy.domains().iter().map(|domain| access(domain.clone(), "allow")).collect();
@@ -1033,16 +1040,16 @@ mod tests {
         let written = toml_value(permissions);
         let filesystem = written["filesystem"].as_table().unwrap();
         let access = |path: &str| filesystem.get(path).and_then(toml::Value::as_str);
-        for root in ["/src/app/.git/objects", "/src/app/.git/refs", "/src/app/.git/logs", "/src/app/.git/worktrees/1"] {
-            assert_eq!(access(root), Some("write"), "{root}: a commit writes there: {filesystem:?}");
+        for root in ["/src/app/.git", "/src/app/.git/worktrees/1"] {
+            assert_eq!(access(root), Some("write"), "{root}: a commit writes there, and a ref deletion takes packed-refs.lock at the top: {filesystem:?}");
         }
-        for kept in ["/src/app/.git/config", "/src/app/.git/hooks", "/src/app/.git/modules", "/src/app/.git/worktrees/1/config.worktree", "/src/app/.git/worktrees/1/kebbie-hooks", "/src/app/.git/worktrees/1/commondir", "/src/app/.git/worktrees/1/gitdir"] {
+        for kept in ["/src/app/.git/config", "/src/app/.git/config.worktree", "/src/app/.git/hooks", "/src/app/.git/modules", "/src/app/.git/worktrees", "/src/app/.git/worktrees/1/config.worktree", "/src/app/.git/worktrees/1/kebbie-hooks", "/src/app/.git/worktrees/1/commondir", "/src/app/.git/worktrees/1/gitdir"] {
             assert_eq!(access(kept), Some("read"), "{kept}: git runs or follows it as the user, the push block among it: {filesystem:?}");
         }
         assert_eq!(access(":root"), Some("read"));
         assert_eq!(filesystem[":workspace_roots"]["."].as_str(), Some("write"));
         assert_eq!(access("~/.npm"), Some("write"), "the sandbox's writes, as Claude's sandbox has them");
-        assert!(access("/src/app/.git").is_none() && access("/src/app/.git/worktrees").is_none() && access("/elsewhere").is_none(), "never the whole git dir, another slot's or the user's legacy roots: {filesystem:?}");
+        assert!(access("/elsewhere").is_none(), "never the user's legacy roots: {filesystem:?}");
         let domains: Vec<&str> = written["network"]["domains"].as_table().unwrap().iter().map(|(domain, rule)| { assert_eq!(rule.as_str(), Some("allow")); domain.as_str() }).collect();
         let mut wanted = crate::sandbox::DOMAINS.to_vec();
         wanted.sort();
@@ -1130,6 +1137,59 @@ mod tests {
     }
 
     #[test]
+    fn a_sandboxed_codex_task_deletes_refs_and_a_stale_cherry_pick_marker_but_never_writes_what_git_runs_as_the_user() {
+        let path: Vec<PathBuf> = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
+        let Some(codex) = crate::doctor::which("codex", &path) else {
+            eprintln!("skipped: no codex on PATH to run its sandbox");
+            return;
+        };
+        let target = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        if target.starts_with(&temp) || target.starts_with("/tmp") {
+            eprintln!("skipped: the build folder is under a temp folder, which the profile writes whole");
+            return;
+        }
+        let base = target.join(format!("codex-ref-deletes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let main = base.join("app");
+        std::fs::create_dir_all(&main).unwrap();
+        std::fs::create_dir_all(base.join("home")).unwrap();
+        let git = |dir: &Path, args: &[&str]| assert!(std::process::Command::new("git").current_dir(dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap().status.success(), "git {args:?}");
+        git(&main, &["init", "-q", "-b", "main"]);
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        git(&main, &["worktree", "add", "-q", "../wt1.app", "-b", "task"]);
+        git(&main, &["worktree", "add", "-q", "../wt2.app", "-b", "other"]);
+        let worktree = base.join("wt1.app");
+        let git_dir = crate::sandbox::git_dir_of(&worktree);
+        let common = main.join(".git").canonicalize().unwrap();
+        git(&worktree, &["update-ref", "CHERRY_PICK_HEAD", "HEAD"]);
+        let profile = permission_profile(&crate::sandbox::Policy::default(), Some(&git_dir), cfg!(target_os = "macos"));
+        // The sealed HOME lies under /tmp, which the profile writes, and there Codex's bwrap fails to mask a missing ~/.cargo.
+        let run = |script: &str| {
+            let run = std::process::Command::new(&codex).current_dir(&worktree).env("HOME", base.join("home")).args(["sandbox", "-c", &format!("default_permissions={}", toml_string(PERMISSIONS)), "-c", &profile, "-c", "features.network_proxy=true", "--", "sh", "-c", script]).output().unwrap();
+            (run.status.success(), String::from_utf8_lossy(&run.stderr).to_string())
+        };
+        for script in ["echo x > a.rs && git add a.rs && git -c user.name=t -c user.email=t@t commit -qm a && echo y > a.rs && git stash -q && git stash drop -q", "git update-ref refs/heads/x HEAD && git update-ref -d refs/heads/x", "git branch y && git branch -d y", "git tag t && git tag -d t", "git cherry-pick --quit"] {
+            let (done, said) = run(script);
+            assert!(done, "{script} runs inside the sandbox, a ref deletion taking packed-refs.lock at the top of the shared .git: {said}");
+        }
+        assert!(!git_dir.join("CHERRY_PICK_HEAD").exists(), "the stale marker is gone without rm inside .git");
+        let config = std::fs::read_to_string(common.join("config")).unwrap();
+        let sibling = crate::sandbox::git_dir_of(&base.join("wt2.app"));
+        let kept = [common.join("config"), common.join("config.worktree"), common.join("hooks/pre-commit"), common.join("modules/lib/config"), sibling.join("HEAD"), sibling.join("config.worktree"), git_dir.join("config.worktree"), git_dir.join("commondir"), git_dir.join("kebbie-hooks/pre-push"), common.join("worktrees/wt3.app/gitdir")];
+        for file in &kept {
+            let (written, _) = run(&format!("mkdir -p '{0}' && echo x >> '{1}'", file.parent().unwrap().display(), file.display()));
+            assert!(!written, "{} stays read-only: git runs or follows it as the user", file.display());
+        }
+        assert_eq!(std::fs::read_to_string(common.join("config")).unwrap(), config);
+        for missing in ["config.worktree", "modules", "worktrees/wt3.app"] {
+            assert!(!common.join(missing).exists(), "the sandbox leaves no placeholder for {missing} in the real .git");
+        }
+        assert!(!git_dir.join("kebbie-hooks").exists());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn a_tasks_role_runs_git_in_the_sandbox_and_never_asks_to_leave_it_for_git() {
         let role = include_str!("../../roles/task.md");
         assert!(role.contains("Git in your worktree runs inside the sandbox") && role.contains("run `git add`, `git commit`, `git rebase`, `git restore` and the like as they are, and never ask to run them outside the sandbox"), "a role that only says .git is the user's reads to Codex as asking before every git add");
@@ -1204,7 +1264,7 @@ mod tests {
     }
 
     #[test]
-    fn a_codex_tasks_git_dirs_take_its_commit_while_the_push_block_stays_read_only_and_refuses_its_push() {
+    fn a_codex_tasks_git_dirs_take_its_commit_and_ref_deletions_while_what_git_runs_as_the_user_stays_read_only() {
         let base = crate::sh::test_dir("codex-git-dirs");
         let (main, slot, origin, state) = (base.join("app"), base.join("wt1.app"), base.join("origin.git"), base.join("state"));
         std::fs::create_dir_all(&main).unwrap();
@@ -1216,21 +1276,30 @@ mod tests {
         git(&main, &["worktree", "add", "--quiet", "-b", "billing", &slot.to_string_lossy()]);
         assert_eq!(crate::push_block::install(&slot, &state).unwrap(), crate::push_block::Block::On);
         let git_dir = PathBuf::from(git(&slot, &["rev-parse", "--absolute-git-dir"]));
-        let (writes, kept) = (commit_roots(Some(&git_dir)), git_run_as_user(Some(&git_dir)));
-        let read_only = |path: &Path| kept.iter().any(|entry| path.starts_with(entry));
-        let writable = |path: &Path| !read_only(path) && writes.iter().any(|root| path.starts_with(root));
-        for written in ["index", "HEAD", "logs/HEAD", "ORIG_HEAD"] {
-            assert!(writable(&PathBuf::from(git(&slot, &["rev-parse", "--absolute-git-dir"])).join(written)), "{written}");
+        git(&main, &["worktree", "add", "--quiet", "-b", "other", &base.join("wt2.app").to_string_lossy()]);
+        let profile: Vec<(PathBuf, bool)> = profile_git_writes(Some(&git_dir)).into_iter().map(|root| (root, true)).chain(git_run_as_user(Some(&git_dir)).into_iter().map(|path| (path, false))).collect();
+        let sandboxed = |path: &Path| profile.iter().filter(|(entry, _)| path.starts_with(entry)).max_by_key(|(entry, _)| entry.components().count()).is_some_and(|(_, write)| *write);
+        let roots = commit_roots(Some(&git_dir));
+        let unsandboxed = |path: &Path| roots.iter().any(|root| path.starts_with(root));
+        let own = PathBuf::from(git(&slot, &["rev-parse", "--absolute-git-dir"]));
+        let common = PathBuf::from(git(&slot, &["rev-parse", "--path-format=absolute", "--git-common-dir"]));
+        for written in ["index", "HEAD", "logs/HEAD", "ORIG_HEAD", "CHERRY_PICK_HEAD"] {
+            assert!(sandboxed(&own.join(written)) && unsandboxed(&own.join(written)), "{written}");
         }
         for written in ["refs/heads/billing", "logs/refs/heads/billing", "objects/ab", "refs/stash"] {
             let path = PathBuf::from(git(&slot, &["rev-parse", "--path-format=absolute", "--git-path", written]));
-            assert!(writable(&path), "a commit writes {}", path.display());
+            assert!(sandboxed(&path) && unsandboxed(&path), "a commit writes {}", path.display());
+        }
+        for lock in ["packed-refs.lock", "packed-refs"] {
+            assert!(sandboxed(&common.join(lock)), "git update-ref -d, git branch -d and git cherry-pick --quit create and rename {lock} at the top of the shared .git");
+            assert!(!unsandboxed(&common.join(lock)), "Codex's legacy writable_roots cannot carve config and hooks out of the shared .git, so with the sandbox off its top stays the user's own sandbox's");
         }
         let hooks = PathBuf::from(git(&slot, &["config", "--worktree", "core.hooksPath"]));
-        let worktree_config = PathBuf::from(git(&slot, &["rev-parse", "--path-format=absolute", "--git-path", "config.worktree"]));
-        let common_config = PathBuf::from(git(&slot, &["rev-parse", "--path-format=absolute", "--git-common-dir"])).join("config");
-        for block in [&hooks.join("pre-push"), &worktree_config, &common_config] {
-            assert!(read_only(block) && !writable(block), "the push block's {} stays read-only to the task", block.display());
+        let sibling = PathBuf::from(git(&base.join("wt2.app"), &["rev-parse", "--absolute-git-dir"]));
+        let kept = [hooks.join("pre-push"), own.join("config.worktree"), own.join("commondir"), own.join("gitdir"), common.join("config"), common.join("config.worktree"), common.join("hooks/pre-commit"), common.join("modules/lib/config"), sibling.join("config.worktree"), sibling.join("HEAD"), common.join("worktrees/wt3.app/config.worktree")];
+        for block in &kept {
+            assert!(!sandboxed(block), "{} is what git runs or follows as the user, so it stays read-only to the task", block.display());
+            assert!(block.starts_with(&own) || !unsandboxed(block), "with the sandbox off, kebbie opens nothing of the shared .git but its objects, refs and logs: {}", block.display());
         }
         let env = crate::push_block::env_vars(true);
         let output = std::process::Command::new("git").args(["push", "--no-verify", "origin", "HEAD:main"]).current_dir(&slot).env_remove(crate::push_block::TOKEN_VAR).envs(env.iter().map(|(name, value)| (name, value))).output().unwrap();
