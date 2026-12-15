@@ -41,7 +41,7 @@ impl Waiting {
 
     fn from_json(value: &Value) -> Option<Waiting> {
         let on = value["on"].as_array()?.iter().map(|dep| Some(Dep { address: dep["address"].as_str()?.to_string(), repo: PathBuf::from(dep["repo"].as_str()?) })).collect::<Option<Vec<_>>>()?;
-        let by = value["by"].as_str().filter(|by| matches!(*by, "user" | "lead"))?.to_string();
+        let by = value["by"].as_str().filter(|by| matches!(*by, "user" | "lead" | TASK))?.to_string();
         Some(Waiting {
             address: value["address"].as_str().filter(|address| address.contains('@'))?.to_string(),
             repo: PathBuf::from(value["repo"].as_str()?),
@@ -108,7 +108,53 @@ fn waiter(caller: &Caller) -> Result<&'static str> {
 }
 
 fn who(by: &str) -> &'static str {
-    if by == "lead" { "The lead" } else { "The user" }
+    match by {
+        "lead" => "The lead",
+        TASK => "This task's blocked report",
+        _ => "The user",
+    }
+}
+
+const TASK: &str = "task";
+
+pub(crate) fn own(state: &Path, me: &str, repo: &Path, report: &messages::Report) -> Result<String> {
+    own_in(state, me, repo, report, &|| after::known(state, &[repo.to_path_buf()]), messages::now())
+}
+
+// A task's blocked report that names tasks with --after records its wait, so kebbie rebases it and tells it and the lead once they are done; a wait the user or the lead set stands, and a later report that is not blocked ends the task's own.
+pub(crate) fn own_in(state: &Path, me: &str, repo: &Path, report: &messages::Report, known: &dyn Fn() -> Known, now: u64) -> Result<String> {
+    let _lock = Lock::in_dir(&dir(state), true);
+    let held = load(state, me);
+    if let Some(wait) = held.as_ref().filter(|wait| wait.by != TASK) {
+        return Ok(if report.after.is_empty() { String::new() } else { format!(" {} recorded that this task waits for {}; that wait stands.", who(&wait.by), wait.names()) });
+    }
+    if report.state != "blocked" {
+        if let Some(wait) = &held {
+            forget(state, wait);
+            return Ok(format!(" This task no longer waits for {}.", wait.names()));
+        }
+        return Ok(String::new());
+    }
+    if report.after.is_empty() {
+        return Ok(held.map_or(String::new(), |wait| format!(" This task still waits for {}.", wait.names())));
+    }
+    let on: Vec<&str> = report.after.iter().map(String::as_str).collect();
+    let known = known();
+    let deps = after::resolve(me, &on, &known)?;
+    if deps.is_empty() {
+        if let Some(wait) = &held {
+            forget(state, wait);
+        }
+        return Ok(format!(" {} {} done already: go on with the work that waited for {}.", and_list(&report.after), if report.after.len() == 1 { "is" } else { "are" }, if report.after.len() == 1 { "it" } else { "them" }));
+    }
+    if let Some(path) = circle(me, &deps, &known, &all(state)) {
+        return Err(format!("Not reported: {me} cannot wait in a circle: {}", path.join(" → ")));
+    }
+    let at = held.as_ref().filter(|held| held.on == deps).map_or(now, |held| held.at);
+    let wait = Waiting { address: me.to_string(), repo: repo.to_path_buf(), on: deps, then: None, by: TASK.to_string(), at, gone_since: None, unlisted_since: None, unlisted_told: false };
+    save(state, &wait)?;
+    let push = cancel_push(state, &wait).map_or(String::new(), |push| format!(" {push}."));
+    Ok(format!(" kebbie recorded that this task waits for {}: once {} {} done, pushed with green CI and any check after the push held, kebbie rebases this task and tells you and the lead.{push}", wait.names(), wait.names(), wait.is_are()))
 }
 
 // Running waits and queued tasks both wait, so a circle through either would leave every task in it waiting for good.
@@ -532,6 +578,35 @@ mod tests {
             Told::Lead { text, asks } => lead.borrow_mut().push((text, asks)),
         });
         (notes, tasks.into_inner(), lead.into_inner())
+    }
+
+    #[test]
+    fn a_task_blocked_on_another_repos_task_records_its_wait_and_hears_with_the_lead_once_it_is_done() {
+        let state = crate::sh::test_dir("waiting-own");
+        let repo = Path::new("/repos/web");
+        let report = |state: &str, after: &[&str]| messages::Report { state: state.to_string(), next: "nothing".to_string(), head: None, after: after.iter().map(|after| after.to_string()).collect() };
+        let open = || known(&["billing@web", "deploy@gitops"], Vec::new(), &[]);
+        let said = own_in(&state, "billing@web", repo, &report("blocked", &["deploy@gitops"]), &open, 100).unwrap();
+        assert!(said.contains("kebbie recorded that this task waits for deploy@gitops"), "{said}");
+        assert_eq!(load(&state, "billing@web").map(|wait| (wait.on, wait.by)), Some((vec![dep("deploy@gitops")], TASK.to_string())), "read back as the keeper reads it");
+        assert!(super::super::unblocked::tell_waiting(&state, "deploy@gitops", "deploy@gitops landed").is_empty(), "the recorded wait tells it once deploy is done, not at the landing too");
+        let (_, tasks, lead) = told(&state, &facts(&[], &["billing@web", "deploy@gitops"]), 200, Some("kebbie rebased this task onto origin/main."));
+        assert!(tasks.is_empty() && lead.is_empty(), "deploy is still open");
+        let (notes, tasks, lead) = told(&state, &facts(&[end("deploy@gitops", 300, "done", Some("Roll out the hub image"))], &["billing@web"]), 400, Some("kebbie rebased this task onto origin/main."));
+        assert_eq!(notes, ["waiting: billing@web goes on"]);
+        assert!(tasks.len() == 1 && tasks[0].0 == "billing@web" && tasks[0].1.contains("deploy@gitops, which is done") && tasks[0].1.contains("kebbie rebased this task"), "{tasks:?}");
+        assert!(lead.len() == 1 && lead[0].0.starts_with("deploy@gitops is done, so kebbie told billing@web to go on"), "{lead:?}");
+        own_in(&state, "billing@web", repo, &report("blocked", &["deploy@gitops"]), &open, 500).unwrap();
+        assert!(own_in(&state, "billing@web", repo, &report("blocked", &[]), &open, 510).unwrap().contains("still waits for deploy@gitops"), "a blocked report that names nothing keeps the wait");
+        assert!(own_in(&state, "billing@web", repo, &report("working", &[]), &open, 520).unwrap().contains("no longer waits") && load(&state, "billing@web").is_none(), "a report that is not blocked ends its own wait");
+        assert!(own_in(&state, "billing@web", repo, &report("blocked", &["nope@gitops"]), &open, 530).unwrap_err().contains("no task, queued task or task done by that name"), "a blocked report must name a task kebbie knows");
+        let done = || known(&["billing@web"], Vec::new(), &[end("deploy@gitops", 300, "done", None)]);
+        assert!(own_in(&state, "billing@web", repo, &report("blocked", &["deploy@gitops"]), &done, 540).unwrap().contains("done already") && load(&state, "billing@web").is_none(), "a task done already is said so, not waited for in silence");
+        save(&state, &Waiting { address: "billing@web".to_string(), repo: repo.to_path_buf(), on: vec![dep("rounding@api")], then: None, by: "lead".to_string(), at: 100, gone_since: None, unlisted_since: None, unlisted_told: false }).unwrap();
+        assert!(own_in(&state, "billing@web", repo, &report("blocked", &["deploy@gitops"]), &open, 550).unwrap().contains("The lead recorded that this task waits for rounding@api; that wait stands"));
+        own_in(&state, "billing@web", repo, &report("working", &[]), &open, 560).unwrap();
+        assert_eq!(load(&state, "billing@web").map(|wait| wait.by), Some("lead".to_string()), "the lead's wait outlives the task's reports");
+        fs::remove_dir_all(state).unwrap();
     }
 
     #[test]

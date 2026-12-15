@@ -29,9 +29,9 @@ pub(crate) fn tell(repo: &Path, except: &[String], text: &str) -> Vec<String> {
     hand(blocked_in(&messages::load(), &name_of(repo), except), text)
 }
 
-// A landing is news only to the tasks blocked waiting for it.
-pub(crate) fn tell_waiting(landed: &str, text: &str) -> Vec<String> {
-    hand(waiting_for(&messages::load(), landed), text)
+// A landing is news only to the tasks blocked waiting for it; one with its wait recorded hears once what it waits for is done, as its wait tells it.
+pub(crate) fn tell_waiting(state: &Path, landed: &str, text: &str) -> Vec<String> {
+    hand(waiting_for(&messages::load(), landed).into_iter().filter(|address| super::waiting::load(state, address).is_none()).collect(), text)
 }
 
 fn hand(told: Vec<String>, text: &str) -> Vec<String> {

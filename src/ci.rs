@@ -648,7 +648,7 @@ fn tell_green(state: &Path, green: &Watch, ended: &[Watch], heard: &[String]) ->
 // A green push is news to the tasks blocked waiting for it, and, when it ends main's last red run, to the repo's other blocked tasks.
 fn tell_landed(state: &Path, green: &Watch, ended: &[Watch], ci: crate::tasks::unblocked::Ci) -> Vec<String> {
     let target = if green.pushed.target.is_empty() { "the default branch" } else { &green.pushed.target };
-    let mut told = crate::tasks::unblocked::tell_waiting(&green.address, &crate::tasks::unblocked::landed(&green.address, &green.sha, target, ci));
+    let mut told = crate::tasks::unblocked::tell_waiting(state, &green.address, &crate::tasks::unblocked::landed(&green.address, &green.sha, target, ci));
     told.extend(tell_green(state, green, ended, &told));
     told.sort();
     told

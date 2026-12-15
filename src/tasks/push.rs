@@ -880,7 +880,7 @@ pub(super) fn deliver(repo: &Path, slot: &Slot, upstream: &str, through: Through
     if matches!(watch, crate::ci::Begin::Watching) {
         crate::ci::arm(state, &address, log.as_ref().map(|log| matches!(log, Ok(Some(_)))));
     } else {
-        super::unblocked::tell_waiting(&address, &super::unblocked::landed(&address, &sha, &target, super::unblocked::Ci::Unwatched));
+        super::unblocked::tell_waiting(state, &address, &super::unblocked::landed(&address, &sha, &target, super::unblocked::Ci::Unwatched));
         crate::push_then::after(state, repo, &task, &sha);
     }
     let ci = match &watch {

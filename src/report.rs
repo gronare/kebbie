@@ -111,6 +111,10 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
     if let Some(text) = text.as_deref().filter(|_| sign_off) {
         crate::card::parse(text)?;
     }
+    let waits = match main_checkout(cwd) {
+        Ok(repo) => tasks::own_wait(&state_dir()?, &me, &repo, &report)?,
+        Err(_) => String::new(),
+    };
     messages::log_report(&me, &report, &summary)?;
     tell_project_lead(&me, &report, &summary);
     let state = state_dir()?;
@@ -141,6 +145,7 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
         kept.push_str(" kebbie's reader weighs whether only the user can make that check, and tells you when it is yours; if it is theirs, kebbie asks them once the push is out and CI is green, and closes the task on Verified.");
     }
     kept.push_str(&settle_open_check(cwd, &state, &me, &report.state));
+    kept.push_str(&waits);
     show_in_sidebar(&report);
     if report.state == "ready" && crate::task_note::linked(&state, &me).is_some() && let Some(cli) = crate::vault_cli::detect() {
         crate::task_note::heartbeat(&cli, &state, &me);
