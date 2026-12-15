@@ -787,7 +787,7 @@ mod tests {
     fn a_pushed_tasks_check_waits_under_to_check_and_out_of_needs_you_and_the_questions() {
         let mut out = crate::status::tests::task(Some("idle"), Some("ready"), 0);
         out.phase = Some(crate::phase::Record { phase: crate::phase::Phase::NeedsYou(crate::phase::Why::Verify), since: crate::messages::now() - 2 * 86_400, by: "verify".to_string(), from: None });
-        out.check = Some(crate::verify_after::Held { what: "send the lead a message from the phone".to_string(), why: Some("only your paired phone reaches the hub".to_string()), landed: Some("3f2a91c Let a phone message wait".to_string()), asked: Some("k1".to_string()), ..Default::default() });
+        out.check = Some(crate::verify_after::Held { what: "send the lead a message from the phone".to_string(), why: Some("only your paired phone reaches the hub".to_string()), landed: Some("3f2a91c Let a phone message wait".to_string()), asked: Some("k1".to_string()), ran: vec![crate::verify_after::Ran { command: "kebbie hub status".to_string(), exit: Some(0) }, crate::verify_after::Ran { command: "curl -s hub/board".to_string(), exit: Some(7) }], ..Default::default() });
         let verify = format!(r#"{{"id":"k1","at":30,"from":"billing@web","to":"you","kind":"{}","text":"billing is out. Check: send the lead a message from the phone.","state":"asked","question":{{"options":[{{"label":"Verified","meaning":"closes it"}},{{"label":"Not yet","meaning":"later"}}],"recommend":0}}}}"#, crate::kebbie_questions::VERIFY_KIND);
         assert_eq!((out.group(), out.wanted("enter")), (Group::ToCheck, None), "nothing is wanted of the user now");
         for selected in [9, 0] {
@@ -800,7 +800,7 @@ mod tests {
             assert_eq!(app.s_question(&out), Some(0), "s on the row opens the check to answer it");
             assert!(screen.contains("check: send the lead a message from the phone") && screen.contains("out 2 d"), "{screen}");
             assert!(screen.contains("◌ 1 to check") && screen.contains("● 0 need you") && !screen.contains("? 1 question") && !screen.contains("question waits on you"), "the header counts the check apart from what needs an answer now: {screen}");
-            assert_eq!(screen.contains("why you") && screen.contains("only your paired phone reaches the hub") && screen.contains("3f2a91c Let a phone message wait") && screen.contains("Verified closes it · Not yet · Something is wrong"), selected == 0, "the selected row says why only the user can make it, what landed and how to answer: {screen}");
+            assert_eq!(screen.contains("why you") && screen.contains("only your paired phone reaches the hub") && screen.contains("3f2a91c Let a phone message wait") && screen.contains("it ran") && screen.contains("kebbie hub status ✓ · curl -s hub/board ✗ 7") && screen.contains("Verified closes it · Not yet · Something is wrong"), selected == 0, "the selected row says why only the user can make it, what the task ran and what landed: {screen}");
         }
     }
 

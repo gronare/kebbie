@@ -1117,6 +1117,9 @@ pub fn hook(address: &str, input: &str) -> String {
         let missed = unrecorded(command, &listed);
         said.extend(missed.as_deref().map(unrecorded_context));
         note_seen(&state, address, command, missed, crate::messages::now());
+        if checks_something(command) {
+            crate::verify_after::note_ran(&state, address, command, ending(input).and_then(|ended| ended.exit));
+        }
     }
     let settled: Vec<Run> = state_dir().map(|state| settle(&state, address, &listed, crate::messages::now())).unwrap_or_default().into_iter().filter(|run| !run.lint).collect();
     let mut passed = passed_in(address, &settled);

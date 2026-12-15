@@ -1161,7 +1161,7 @@ pub fn users_check_message(landed: &str, what: &str) -> String {
         "{landed}. Before kebbie asks the user, run the check named for them yourself, on what is live now: {what}\n\
          Reach it however you can: a command, a page fetch, a log, the phone through the hub. \
          When it holds, run kebbie report --state ready --next nothing \"<the command you ran and what it showed>\": kebbie then closes this task as done, and refuses the report while you have run no command since this message. \
-         When only the user's own eyes or hands can make it, run kebbie report --state ready --next nothing --verify-after-push \"<what the user checks, and where>\" \"<why only they can, and what you ran>\": kebbie asks them and shows them why. \
+         When only the user's own eyes or hands can make it, run kebbie report --state ready --next nothing --verify-after-push \"<what the user checks, and where>\" \"<why only they can>\": kebbie asks them and shows them why, beside the commands you ran since this message. \
          When it does not hold, change nothing and run kebbie report --state needs-you --next \"<what failed, in the user's words>\" \"<what you saw>\": the user decides what follows."
     )
 }

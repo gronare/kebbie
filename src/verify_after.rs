@@ -15,7 +15,18 @@ pub struct Held {
     pub fixing: Option<u64>,
     pub why: Option<String>,
     pub repo: Option<PathBuf>,
+    pub ran: Vec<Ran>,
 }
+
+// A command the task ran while it tried the check, and how it ended; exit is none for one left in the background.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ran {
+    pub command: String,
+    pub exit: Option<i64>,
+}
+
+pub const RAN_KEPT: usize = 5;
+pub const RAN_CHARS: usize = 200;
 
 pub const FLAG: &str = "--verify-after-push";
 
@@ -41,7 +52,8 @@ pub fn goes_with(state: &str, verify: Option<&str>, usage: &str, limit: usize) -
 
 pub fn load(state: &Path, address: &str) -> Option<Held> {
     let value: Value = serde_json::from_str(&fs::read_to_string(file(state, address)).ok()?).ok()?;
-    Some(Held { what: value["what"].as_str()?.to_string(), asked: value["asked"].as_str().map(str::to_string), landed: value["landed"].as_str().map(str::to_string), fixing: value["fixing"].as_u64(), why: value["why"].as_str().map(str::to_string), repo: value["repo"].as_str().map(PathBuf::from) })
+    let ran = value["ran"].as_array().into_iter().flatten().filter_map(|ran| Some(Ran { command: ran["command"].as_str()?.to_string(), exit: ran["exit"].as_i64() })).collect();
+    Some(Held { what: value["what"].as_str()?.to_string(), asked: value["asked"].as_str().map(str::to_string), landed: value["landed"].as_str().map(str::to_string), fixing: value["fixing"].as_u64(), why: value["why"].as_str().map(str::to_string), repo: value["repo"].as_str().map(PathBuf::from), ran })
 }
 
 // Held across each read, change and write of the file, which the report, the push or CI watch and the user's answer each rewrite from their own process.
@@ -50,7 +62,8 @@ fn locked(state: &Path, address: &str) -> Result<crate::state::Locked> {
 }
 
 fn save(state: &Path, address: &str, held: &Held) -> Result<()> {
-    crate::state::write(&file(state, address), json!({ "what": held.what, "asked": held.asked, "landed": held.landed, "fixing": held.fixing, "why": held.why, "repo": held.repo }).to_string())
+    let ran: Vec<Value> = held.ran.iter().map(|ran| json!({ "command": ran.command, "exit": ran.exit })).collect();
+    crate::state::write(&file(state, address), json!({ "what": held.what, "asked": held.asked, "landed": held.landed, "fixing": held.fixing, "why": held.why, "repo": held.repo, "ran": ran }).to_string())
 }
 
 // A later ready report names the check anew, withdrawing a question about the old one; the commits of a push already out and a fix still to push stay.
@@ -67,7 +80,7 @@ pub fn name_in(state: &Path, address: &str, what: &str, repo: Option<&Path>) -> 
         crate::kebbie_questions::withdraw(state, id);
     }
     let repo = repo.map(Path::to_path_buf).or(held.repo.clone());
-    save(state, address, &Held { what: what.to_string(), asked: None, why: None, repo, ..held })
+    save(state, address, &Held { what: what.to_string(), asked: None, why: None, repo, ran: Vec::new(), ..held })
 }
 
 // An agent tried the check and only the user can make it: what, when given, is the check as the agent words it for the user.
@@ -86,6 +99,23 @@ pub fn needs_user(state: &Path, address: &str, what: Option<&str>, why: &str) {
 // The task tries the user's check itself, and kebbie's watch closes it once that holds.
 pub fn trying(state: &Path, address: &str) -> bool {
     crate::ci::load(state, address).is_some_and(|watch| watch.trying().is_some())
+}
+
+// A command the task ran while it tries the user's check, kept to show the user beside the check; the last few only.
+pub fn note_ran(state: &Path, address: &str, command: &str, exit: Option<i64>) {
+    if !trying(state, address) {
+        return;
+    }
+    let _held = locked(state, address).map_err(|error| eprintln!("kebbie keeps what {address} ran for its check without its lock: {error}")).ok();
+    let Some(mut held) = load(state, address) else { return };
+    let line = command.split_whitespace().collect::<Vec<_>>().join(" ");
+    let command = if line.chars().count() > RAN_CHARS { format!("{}…", line.chars().take(RAN_CHARS - 1).collect::<String>()) } else { line };
+    held.ran.push(Ran { command, exit });
+    let start = held.ran.len().saturating_sub(RAN_KEPT);
+    held.ran.drain(..start);
+    if let Err(error) = save(state, address, &held) {
+        eprintln!("kebbie could not keep what {address} ran for its check: {error}");
+    }
 }
 
 // kebbie's question waits for the user's answer.
@@ -158,7 +188,7 @@ fn waits(what: &str) -> String {
 pub fn reopen(state: &Path, address: &str) {
     let _held = locked(state, address).map_err(|error| eprintln!("kebbie reopens {address}'s verification without its lock: {error}")).ok();
     if let Some(held) = load(state, address) {
-        let _ = save(state, address, &Held { asked: None, fixing: Some(messages::now()), why: None, ..held });
+        let _ = save(state, address, &Held { asked: None, fixing: Some(messages::now()), why: None, ran: Vec::new(), ..held });
     }
 }
 
@@ -218,9 +248,9 @@ mod tests {
         let state = crate::sh::test_dir("verify-after-name");
         assert_eq!(load(&state, "billing@app"), None);
         name(&state, "billing@app", "the invoice page loads").unwrap();
-        save(&state, "billing@app", &Held { what: "the invoice page loads".to_string(), asked: Some("kq-1".to_string()), landed: Some("abc fix".to_string()), fixing: Some(5), why: Some("only the user's phone shows it".to_string()), repo: None }).unwrap();
+        save(&state, "billing@app", &Held { what: "the invoice page loads".to_string(), asked: Some("kq-1".to_string()), landed: Some("abc fix".to_string()), fixing: Some(5), why: Some("only the user's phone shows it".to_string()), repo: None, ran: Vec::new() }).unwrap();
         name(&state, "billing@app", "the refund page loads").unwrap();
-        assert_eq!(load(&state, "billing@app"), Some(Held { what: "the refund page loads".to_string(), asked: None, landed: Some("abc fix".to_string()), fixing: Some(5), why: None, repo: None }), "a check named anew is tried anew");
+        assert_eq!(load(&state, "billing@app"), Some(Held { what: "the refund page loads".to_string(), asked: None, landed: Some("abc fix".to_string()), fixing: Some(5), why: None, repo: None, ran: Vec::new() }), "a check named anew is tried anew");
         forget(&state, "billing@app");
         assert_eq!(load(&state, "billing@app"), None);
         fs::remove_dir_all(state).unwrap();
@@ -250,6 +280,8 @@ mod tests {
         };
         let solved = || crate::kebbie_questions::load(&state).into_iter().find(|asked| asked.address == address && asked.kind == Kind::Solved);
         let handed = || crate::messages::load().into_iter().filter(|message| message.to == address && message.text.contains("Before kebbie asks the user")).count();
+        note_ran(&state, &address, "cargo test", Some(0));
+        assert!(load(&state, &address).is_some_and(|held| held.ran.is_empty()), "nothing is kept before the task tries the check");
         let events = push("abcdef0123", "abcdef0 Add refunds");
         assert!(events.len() == 1 && events[0].text.contains("tries the check named for you itself first (the refunds page loads)"), "{events:?}");
         assert!(solved().is_none(), "green CI asks the user nothing before the task tried the check");
@@ -258,12 +290,22 @@ mod tests {
         assert!(crate::tasks::find_task(&dir, Some("billing"), &dir).is_ok() && holds_open(&state, &address), "the task stays open while it tries");
         assert!(crate::ci::load(&state, &address).is_some_and(|watch| watch.trying().is_some()), "the watch waits for the task's word");
         assert!(hold(&state, &address, None).is_some_and(|said| said.contains("tries")) && handed() == 1 && solved().is_none(), "a second close hands nothing again and asks nothing");
+        note_ran(&state, &address, &format!("curl -s https://app.example/{}", "x".repeat(300)), Some(0));
+        for at in 0..RAN_KEPT as i64 {
+            note_ran(&state, &address, &format!("curl -s\n https://app.example/refunds?try={at}"), Some(at));
+        }
+        let ran = load(&state, &address).map(|held| held.ran).unwrap_or_default();
+        assert_eq!(ran.first(), Some(&Ran { command: "curl -s https://app.example/refunds?try=0".to_string(), exit: Some(0) }), "the last few, each on one line: {ran:?}");
+        assert_eq!((ran.len(), ran.last().and_then(|ran| ran.exit)), (RAN_KEPT, Some(RAN_KEPT as i64 - 1)));
+        note_ran(&state, &address, &format!("curl -s https://app.example/{}", "x".repeat(300)), Some(0));
+        assert!(load(&state, &address).and_then(|held| held.ran.last().cloned()).is_some_and(|ran| ran.command.chars().count() == RAN_CHARS && ran.command.ends_with('…')), "a long command is cut");
         let asked = crate::report::report(&slot.path, Some("ready"), Some("nothing"), None, &[], None, Some("the refunds page shows totals on your phone"), None, None, "curl shows the page; only the user's iPhone renders the totals").unwrap();
         assert!(asked.contains("only the user can make the check"), "{asked}");
         let asked = solved().expect("the task's word asks the user");
         assert!(asked.text.contains("is out. Check: the refunds page shows totals on your phone. Asked of you because curl shows the page; only the user's iPhone renders the totals"), "{}", asked.text);
         assert_eq!(crate::phase::load(&state, &address).map(|record| record.phase), Some(Phase::NeedsYou(Why::Verify)));
         assert_eq!(load(&state, &address).and_then(|held| held.landed).as_deref(), Some("abcdef0 Add refunds"), "the done record keeps what the push named");
+        assert_eq!(load(&state, &address).map(|held| held.ran.len()), Some(RAN_KEPT), "what the task ran stays beside the check the user is asked");
         let never = |_: &str| -> std::result::Result<String, String> { panic!("Something is wrong never closes the task") };
         assert!(answer_in(&state, &Caller::User, &asked.id, Some(1), "", &never).unwrap().contains("waits"), "Not yet keeps the question");
         let told = answer_in(&state, &Caller::User, &asked.id, Some(2), "the totals are off by one", &never).unwrap();
