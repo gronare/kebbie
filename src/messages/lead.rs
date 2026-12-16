@@ -108,6 +108,11 @@ impl ToLead {
         }
     }
 
+    // The main lead's own business, whatever task it names: its promises, the user's menu and away word, the backlog and kebbie's faults.
+    pub fn is_the_main_leads(self) -> bool {
+        matches!(self, ToLead::Promise | ToLead::Prompt | ToLead::Away | ToLead::BacklogItem | ToLead::FaultVerdict)
+    }
+
     pub fn class(self) -> Class {
         self.route().0
     }
@@ -123,7 +128,54 @@ pub fn to_lead(what: ToLead, text: &str) -> Result<()> {
     if what == ToLead::RulesCheck {
         return ask_lead(text).map(|_| ());
     }
+    if let Some((lead, about)) = project_lead_named_in(&dir, what, text) {
+        return to_project_lead_about(&dir, &lead, &about, what, text);
+    }
     to_lead_in(&dir, what, &crate::status::with_titles_in(&dir, text), &mut tell_lead)
+}
+
+// The main lead's word about itself (its role, its restart), whatever task it names.
+pub fn to_main_lead(what: ToLead, text: &str) -> Result<()> {
+    let dir = state_dir()?;
+    to_lead_in(&dir, what, &crate::status::with_titles_in(&dir, text), &mut tell_lead)
+}
+
+// The task addresses a text names, as task@repo.
+fn addresses_in(text: &str) -> Vec<&str> {
+    let name_char = |character: char| character.is_ascii_alphanumeric() || matches!(character, '-' | '_');
+    let mut found = Vec::new();
+    for (at, _) in text.match_indices('@') {
+        let start = text[..at].rfind(|character: char| !name_char(character)).map_or(0, |index| index + 1);
+        let end = text[at + 1..].find(|character: char| !(name_char(character) || character == '.')).map_or(text.len(), |index| at + 1 + index);
+        let end = at + 1 + text[at + 1..end].trim_end_matches('.').len();
+        if start < at && end > at + 1 && !found.contains(&&text[start..end]) {
+            found.push(&text[start..end]);
+        }
+    }
+    found
+}
+
+// A word that names only tasks of one open project is that project's lead's, whoever sent it; one naming a task outside it stays the main lead's.
+pub(super) fn project_lead_named_in(dir: &Path, what: ToLead, text: &str) -> Option<(String, String)> {
+    if what.is_the_main_leads() {
+        return None;
+    }
+    let addresses = addresses_in(text);
+    let first = addresses.first()?;
+    let lead = lead_for_in(dir, first);
+    (lead != LEAD_LABEL && addresses.iter().all(|address| lead_for_in(dir, address) == lead)).then(|| (lead, first.to_string()))
+}
+
+fn to_project_lead_about(dir: &Path, lead: &str, about: &str, what: ToLead, text: &str) -> Result<()> {
+    let text = crate::status::with_titles_in(dir, text);
+    let sessions = peers::sessions().unwrap_or_default();
+    let _lock = Lock::take(true)?;
+    to_project_lead_in(dir, lead, about, what, &text, &sessions, &mut crate::inbox::prompt)
+}
+
+// The main lead's whole word on a project's task: whose it is, and no event it could act on.
+pub(super) fn left_to(lead: &str, about: &str) -> String {
+    format!("kebbie's word on {about} went to {lead}: that project is its lead's, so leave it to {lead}.")
 }
 
 pub(super) fn to_lead_in(dir: &Path, what: ToLead, text: &str, ask: &mut dyn FnMut(&str, Option<&str>) -> Result<()>) -> Result<()> {
@@ -148,16 +200,12 @@ pub fn to_lead_about(task: &str, what: ToLead, text: &str) -> Result<()> {
     if lead == LEAD_LABEL {
         return to_lead(what, text);
     }
-    let text = crate::status::with_titles_in(&dir, text);
-    let sessions = peers::sessions().unwrap_or_default();
-    let _lock = Lock::take(true)?;
-    to_project_lead_in(&dir, &lead, what, &text, &sessions, &mut crate::inbox::prompt)
+    to_project_lead_about(&dir, &lead, task, what, text)
 }
 
-pub(super) fn to_project_lead_in(dir: &Path, lead: &str, what: ToLead, text: &str, sessions: &[Session], type_into: TypeInto) -> Result<()> {
+pub(super) fn to_project_lead_in(dir: &Path, lead: &str, about: &str, what: ToLead, text: &str, sessions: &[Session], type_into: TypeInto) -> Result<()> {
     reach_project_lead_in(dir, lead, text, what.kind(), sessions, type_into)?;
-    let copy = format!("{lead} has it: {}", text.lines().next().unwrap_or_default());
-    log_for_lead_in(dir, &copy, None)
+    log_for_lead_in(dir, &left_to(lead, about), None)
 }
 
 // A project lead hears its tasks' word live, so no timer polls for it; with no session it waits until the lead runs.
@@ -272,12 +320,13 @@ pub fn announce(task: &str, repo: &str) -> Result<()> {
 // From kebbie itself, to the task's lead, held like any message that lead cannot take yet; the lead is asked once about a task at a sha.
 pub fn ask_lead(text: &str) -> Result<String> {
     let dir = state_dir()?;
-    let lead = crate::tasks::rules_check_task(text).map_or_else(|| LEAD_LABEL.to_string(), |task| lead_for_in(&dir, task));
+    let task = crate::tasks::rules_check_task(text);
+    let lead = task.map_or_else(|| LEAD_LABEL.to_string(), |task| lead_for_in(&dir, task));
     let sessions = peers::sessions()?;
     let _lock = Lock::take(true)?;
     let asked = ask_lead_in(&dir, &lead, text, &sessions, &mut crate::inbox::prompt, &|message, lead| lead.pane.as_deref().is_some_and(|pane| crate::typing::taken_by(pane, &part(message), message.at * 1000)))?;
     if lead != LEAD_LABEL && !asked.starts_with(&format!("{lead} already has")) {
-        log_for_lead_in(&dir, &format!("{lead} has it: {}", text.lines().next().unwrap_or_default()), None)?;
+        log_for_lead_in(&dir, &left_to(&lead, task.unwrap_or_default()), None)?;
     }
     Ok(asked)
 }

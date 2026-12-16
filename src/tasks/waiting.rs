@@ -302,7 +302,7 @@ pub(crate) fn next(wait: &Waiting, facts: &Facts, now: u64) -> Next {
 
 pub(crate) enum Told {
     Task { address: String, text: String },
-    Lead { text: String, asks: bool },
+    Lead { address: String, text: String, asks: bool },
 }
 
 // None leaves the wait for the next round: the waiter's Claude is mid-turn, so a rebase would move the code under it.
@@ -342,7 +342,7 @@ pub(crate) fn tick_in(state: &Path, facts: &Facts, now: u64, resume: Resume, tel
                 let what = and_list(&lost.iter().map(|(dep, how)| format!("{}, which {how}", dep.address)).collect::<Vec<_>>());
                 let rest = if left.is_empty() { "waits for nothing now".to_string() } else { format!("waits only for {} now", and_list(&left.iter().map(|dep| dep.address.clone()).collect::<Vec<_>>())) };
                 tell(Told::Task { address: wait.address.clone(), text: format!("This task waited for {what}. That will not land as this task needs, so this task {rest}. Decide how it goes on without it, and ask the user with kebbie ask when that is theirs to choose.") });
-                tell(Told::Lead { text: format!("{} waited for {what}; kebbie told it, and it {rest}.", wait.address), asks: true });
+                tell(Told::Lead { address: wait.address.clone(), text: format!("{} waited for {what}; kebbie told it, and it {rest}.", wait.address), asks: true });
                 notes.push(format!("waiting: {}: {what}", wait.address));
                 if left.is_empty() {
                     forget(state, &wait);
@@ -356,7 +356,7 @@ pub(crate) fn tick_in(state: &Path, facts: &Facts, now: u64, resume: Resume, tel
                 let landed: Vec<String> = wait.on.iter().map(|dep| after::landed_lines(&dep.address, facts.ends.get(&dep.address))).collect();
                 let then = wait.then.as_deref().map_or("Go on with the work that waited for it.".to_string(), |then| format!("What to do now: {then}"));
                 tell(Told::Task { address: wait.address.clone(), text: format!("{}\n\n{rebased} {then}", landed.join("\n")) });
-                tell(Told::Lead { text: format!("{} {} done, so kebbie told {} to go on: {rebased}", wait.names(), wait.is_are(), wait.address), asks: false });
+                tell(Told::Lead { address: wait.address.clone(), text: format!("{} {} done, so kebbie told {} to go on: {rebased}", wait.names(), wait.is_are(), wait.address), asks: false });
                 notes.push(format!("waiting: {} goes on", wait.address));
                 forget(state, &wait);
             }
@@ -372,7 +372,7 @@ fn unlisted(state: &Path, wait: Waiting, now: u64, tell: &mut dyn FnMut(Told), n
             let _ = save(state, &Waiting { unlisted_since: Some(now), ..wait });
         }
         Some(since) if !wait.unlisted_told && now.saturating_sub(since) >= after::GRACE => {
-            tell(Told::Lead { text: format!("kebbie has not been able to list the worktrees of {} for {} seconds, so it cannot tell whether {} is still open. It keeps its wait for {} until it can; `git worktree list` in that repo shows what fails.", wait.repo.display(), now.saturating_sub(since), wait.address, wait.names()), asks: true });
+            tell(Told::Lead { address: wait.address.clone(), text: format!("kebbie has not been able to list the worktrees of {} for {} seconds, so it cannot tell whether {} is still open. It keeps its wait for {} until it can; `git worktree list` in that repo shows what fails.", wait.repo.display(), now.saturating_sub(since), wait.address, wait.names()), asks: true });
             notes.push(format!("waiting: {}: its repo cannot be listed", wait.address));
             let _ = save(state, &Waiting { unlisted_told: true, ..wait });
         }
@@ -419,8 +419,8 @@ fn tell_for_real(told: Told) {
                 eprintln!("Could not tell {address} what it waited for: {error}");
             }
         }
-        Told::Lead { text, asks } => {
-            if let Err(error) = messages::to_lead(if asks { messages::ToLead::ChainBlocked } else { messages::ToLead::TaskStarted }, &text) {
+        Told::Lead { address, text, asks } => {
+            if let Err(error) = messages::to_lead_about(&address, if asks { messages::ToLead::ChainBlocked } else { messages::ToLead::TaskStarted }, &text) {
                 eprintln!("Could not tell the lead: {error}");
             }
         }
@@ -584,7 +584,7 @@ mod tests {
         let (tasks, lead) = (RefCell::new(Vec::new()), RefCell::new(Vec::new()));
         let notes = tick_in(state, facts, now, &mut |_| resumed.map(str::to_string), &mut |told| match told {
             Told::Task { address, text } => tasks.borrow_mut().push((address, text)),
-            Told::Lead { text, asks } => lead.borrow_mut().push((text, asks)),
+            Told::Lead { text, asks, .. } => lead.borrow_mut().push((text, asks)),
         });
         (notes, tasks.into_inner(), lead.into_inner())
     }

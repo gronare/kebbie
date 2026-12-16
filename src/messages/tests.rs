@@ -1272,19 +1272,62 @@ fn a_project_tasks_word_is_typed_into_its_project_lead_and_the_main_lead_keeps_o
     let sessions = [lead_session(LEAD_LABEL, "w0:p1"), lead_session("shop.lead", "w5:p2")];
     let typed = std::cell::RefCell::new(Vec::new());
     let mut type_into = |pane: &str, text: &str, _: &str| { typed.borrow_mut().push((pane.to_string(), text.to_string())); Ok(Via::Typed) };
-    to_project_lead_in(&dir, "shop.lead", ToLead::ReviewPassed, "cart@api's review passes.\nIts points are kept.", &sessions, &mut type_into).unwrap();
+    to_project_lead_in(&dir, "shop.lead", "cart@api", ToLead::ReviewPassed, "cart@api's review passes.\nIts points are kept.", &sessions, &mut type_into).unwrap();
     assert_eq!(typed.borrow().as_slice(), [("w5:p2".to_string(), "[from kebbie] cart@api's review passes.\n  Its points are kept.".to_string())], "an inform wakes the project lead in its own pane, where the main lead's would wait in its digest");
     let messages = load_in(&dir);
     let copy = messages.iter().find(|message| message.to == LEAD_LABEL).unwrap();
-    assert_eq!((copy.text.as_str(), copy.held), ("shop.lead has it: cart@api's review passes.", false), "the main lead keeps one line, untyped");
+    assert_eq!((copy.text.as_str(), copy.held), ("kebbie's word on cart@api went to shop.lead: that project is its lead's, so leave it to shop.lead.", false), "the main lead keeps one line, untyped, with nothing in it to act on");
     assert!(messages.iter().any(|message| message.to == "shop.lead" && !message.held));
-    to_project_lead_in(&dir, "shop.lead", ToLead::Findings, "cart@api's review found 2 points.", &sessions[..1], &mut |_, _, _| panic!("no project lead runs to type into")).unwrap();
+    to_project_lead_in(&dir, "shop.lead", "cart@api", ToLead::Findings, "cart@api's review found 2 points.", &sessions[..1], &mut |_, _, _| panic!("no project lead runs to type into")).unwrap();
     assert!(load_in(&dir).iter().any(|message| message.to == "shop.lead" && message.held && message.text.contains("2 points")), "with no project lead running it waits for one, never for the main lead");
     crate::projects::leave(&dir, "cart@api");
     assert_eq!(lead_for_in(&dir, "cart@api"), "shop.lead", "what kebbie says once the task closed, as that it landed, still reaches its project lead");
     crate::projects::close(&dir, "shop").unwrap();
     assert_eq!(lead_for_in(&dir, "cart@api"), LEAD_LABEL, "a closed project's tasks answer to the main lead");
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_main_lead_gets_no_word_of_a_projects_task_it_could_act_on() {
+    let dir = state("project-lead-no-echo");
+    shop_project(&dir);
+    let sessions = [lead_session(LEAD_LABEL, "w0:p1"), lead_session("shop.lead", "w5:p2")];
+    let event = "cart@api's second opinion from codex at abc1234: 2 points. Pass the points to the task with kebbie tell.";
+    for what in ToLead::ALL.into_iter().filter(|what| *what != ToLead::RulesCheck) {
+        to_project_lead_in(&dir, "shop.lead", "cart@api", what, event, &sessions, &mut |_, _, _| Ok(Via::Typed)).unwrap();
+    }
+    let main: Vec<Message> = load_in(&dir).into_iter().filter(|message| message.to == LEAD_LABEL).collect();
+    assert!(!main.is_empty() && main.iter().all(|message| !message.text.contains("second opinion") && !message.text.contains("kebbie tell") && !message.held), "the main lead learns only whose it is: {main:?}");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_word_naming_only_a_projects_tasks_goes_to_its_project_lead_whoever_sends_it() {
+    let dir = state("project-lead-by-text");
+    shop_project(&dir);
+    crate::projects::join(&dir, "checkout@api", "shop").unwrap();
+    let dropped = "checkout@api waited for cart@api, which was dropped; kebbie told it, and it waits for nothing now.";
+    assert_eq!(project_lead_named_in(&dir, ToLead::ChainBlocked, dropped), Some(("shop.lead".to_string(), "checkout@api".to_string())), "a queued task behind one its project lead dropped is that lead's");
+    crate::projects::leave(&dir, "cart@api");
+    assert_eq!(project_lead_named_in(&dir, ToLead::TaskEnded, "cart@api ended (dropped); its other halves stay open: cart@web."), None, "a half outside the project keeps the word with the main lead");
+    assert_eq!(project_lead_named_in(&dir, ToLead::Findings, "cart@api's review found 2 points."), Some(("shop.lead".to_string(), "cart@api".to_string())), "a task that left its project still answers to its lead");
+    assert_eq!(project_lead_named_in(&dir, ToLead::ChainBlocked, "pay@api waited for cart@api, which was dropped."), None, "a word about a task outside the project stays the main lead's");
+    assert_eq!(project_lead_named_in(&dir, ToLead::Notice, "kebbie updated itself."), None, "a word naming no task is the main lead's");
+    assert_eq!(project_lead_named_in(&dir, ToLead::Promise, "You promised to check cart@api by noon."), None, "the main lead's own promise stays its own");
+    crate::projects::close(&dir, "shop").unwrap();
+    assert_eq!(project_lead_named_in(&dir, ToLead::Findings, "cart@api's review found 2 points."), None, "a closed project's tasks are the main lead's again");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn every_word_to_the_lead_passes_the_project_check() {
+    let source = include_str!("lead.rs");
+    let body = &source[source.find("\npub fn to_lead(").unwrap()..];
+    assert!(body[..body.find("\n}\n").unwrap()].contains("project_lead_named_in(&dir, what, text)"), "to_lead hands a word naming only a project's tasks to that project's lead");
+    for (file, text) in [("tasks/waiting.rs", include_str!("../tasks/waiting.rs")), ("tasks/after.rs", include_str!("../tasks/after.rs")), ("tasks/finish.rs", include_str!("../tasks/finish.rs")), ("kebbie_questions.rs", include_str!("../kebbie_questions.rs"))] {
+        assert!(!text.contains("messages::to_lead(") && !text.contains("messages::to_main_lead("), "{file} tells the lead about a task by its address, with to_lead_about");
+    }
+    assert!(include_str!("../known.rs").contains("messages::to_main_lead(messages::ToLead::Notice, notice)"), "the main lead's own resume notice stays its own, whatever task it names");
 }
 
 #[test]

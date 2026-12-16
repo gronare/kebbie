@@ -209,7 +209,7 @@ pub fn began_untold(address: &str, role: &str, resumed: bool) -> Option<String> 
 }
 
 pub fn tell_resumed(address: &str, notice: &str) {
-    let held = if address == LEAD_LABEL { messages::to_lead(messages::ToLead::Notice, notice) } else { messages::hold_for(FROM, address, notice, None, Some(messages::NOTICE_KIND)) };
+    let held = if address == LEAD_LABEL { messages::to_main_lead(messages::ToLead::Notice, notice) } else { messages::hold_for(FROM, address, notice, None, Some(messages::NOTICE_KIND)) };
     if let Err(error) = held {
         eprintln!("Could not hold what kebbie tells {address} on its resume: {error}");
     }

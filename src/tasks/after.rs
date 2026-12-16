@@ -443,7 +443,7 @@ pub(crate) fn intro(wait: &Wait, facts: &Facts, anyway: Option<&By>) -> String {
 pub(crate) enum Told {
     Started { address: String, repo: PathBuf, text: String },
     Blocked { address: String, repo: PathBuf, text: String },
-    Dropped { text: String },
+    Dropped { address: String, text: String },
 }
 
 pub(crate) type Begin<'a> = &'a mut dyn FnMut(&Path, &str, &Start) -> Result<Begun>;
@@ -537,7 +537,7 @@ pub(crate) fn tick_in(state: &Path, log: &[Message], now: u64, begin: Begin, tel
         if facts.open.contains(&address) && wait.blocked.is_none() {
             forget(state, &address);
             let text = format!("{address} was started while it was queued, so kebbie dropped its wait; it runs as it was started.");
-            tell(Told::Dropped { text: text.clone() });
+            tell(Told::Dropped { address: address.clone(), text: text.clone() });
             notes.push(format!("after: {text}"));
             continue;
         }
@@ -598,16 +598,12 @@ fn unchained(state: &Path, wait: Wait, fix: &dyn Fn(&str) -> bool) -> Wait {
 
 fn tell_for_real(told: Told) {
     let (about, notice, text, live) = match told {
-        Told::Started { address, repo, text } => (Some(address.clone()), crate::permit::away_since().map(|_| (crate::notify::Event::Summary, address, repo)), text, false),
-        Told::Blocked { address, repo, text } => (Some(address.clone()), Some((crate::notify::Event::NeedsYou, address, repo)), text, true),
-        Told::Dropped { text } => (None, None, text, true),
+        Told::Started { address, repo, text } => (address.clone(), crate::permit::away_since().map(|_| (crate::notify::Event::Summary, address, repo)), text, false),
+        Told::Blocked { address, repo, text } => (address.clone(), Some((crate::notify::Event::NeedsYou, address, repo)), text, true),
+        Told::Dropped { address, text } => (address, None, text, true),
     };
     let what = if live { messages::ToLead::ChainBlocked } else { messages::ToLead::TaskStarted };
-    let told = match &about {
-        Some(address) => messages::to_lead_about(address, what, &text),
-        None => messages::to_lead(what, &text),
-    };
-    if let Err(error) = told {
+    if let Err(error) = messages::to_lead_about(&about, what, &text) {
         eprintln!("Could not tell the lead: {error}");
     }
     if let Some((event, address, repo)) = notice {
@@ -1538,7 +1534,7 @@ mod tests {
         let source = include_str!("after.rs");
         let real = &source[source.find("\nfn tell_for_real(").unwrap()..];
         let real = &real[..real.find("\n}\n").unwrap()];
-        assert!(real.contains("Told::Started { address, repo, text } => (Some(address.clone()), crate::permit::away_since().map(|_| (crate::notify::Event::Summary, address, repo)), text, false)") && real.contains("if live { messages::ToLead::ChainBlocked } else { messages::ToLead::TaskStarted }"), "a blocked or dropped chain asks the lead; a start is a notice for its digest, not a turn");
+        assert!(real.contains("Told::Started { address, repo, text } => (address.clone(), crate::permit::away_since().map(|_| (crate::notify::Event::Summary, address, repo)), text, false)") && real.contains("if live { messages::ToLead::ChainBlocked } else { messages::ToLead::TaskStarted }"), "a blocked or dropped chain asks the lead; a start is a notice for its digest, not a turn");
         fs::remove_dir_all(state).unwrap();
     }
 
@@ -1827,7 +1823,7 @@ mod tests {
         assert_eq!((first.len(), second.len()), (1, 0));
         let source = include_str!("after.rs");
         let real = &source[source.find("\nfn tell_for_real(").unwrap()..];
-        assert!(real[..real.find("\n}\n").unwrap()].contains("Told::Blocked { address, repo, text } => (Some(address.clone()), Some((crate::notify::Event::NeedsYou, address, repo)), text, true)"), "the user hears it as needs-you, and the lead live");
+        assert!(real[..real.find("\n}\n").unwrap()].contains("Told::Blocked { address, repo, text } => (address.clone(), Some((crate::notify::Event::NeedsYou, address, repo)), text, true)"), "the user hears it as needs-you, and the lead live");
         fs::remove_dir_all(state).unwrap();
     }
 
@@ -1919,7 +1915,7 @@ mod tests {
         tick_in(&state, &[end("other@web", 200, "done", None)], 210, &mut |_, _, _| panic!("a task that runs is never launched again"), &mut |said| told.push(said));
         let address = peers::address("billing", &name_of(&dir));
         assert!(load(&state, &address).is_none(), "its wait is dropped");
-        assert!(told.iter().any(|said| matches!(said, Told::Dropped { text } if text.starts_with(&format!("{address} was started while it was queued")))));
+        assert!(told.iter().any(|said| matches!(said, Told::Dropped { text, .. } if text.starts_with(&format!("{address} was started while it was queued")))));
         cleanup(dir, origin, &slot);
     }
 

@@ -194,15 +194,15 @@ pub(super) fn finish_landed(repo: &Path, slot: &Slot, upstream: &str, state: &Pa
             Some(cli) => match crate::task_note::release_at_done(cli, state, &item, task, &name_of(repo)) {
                 crate::vault_cli::Released::Held(claim) => {
                     said.push(crate::task_note::held_text(&item, &claim, crate::backlog::today()));
-                    messages::to_lead(messages::ToLead::NoteUnsettled, &format!("{task} is done and {outcome}, but {} on {} has taken over its note {item}, so kebbie left the note open: settle it with the user.", claim.task, claim.machine))
+                    messages::to_lead_about(&address, messages::ToLead::NoteUnsettled, &format!("{task} is done and {outcome}, but {} on {} has taken over its note {item}, so kebbie left the note open: settle it with the user.", claim.task, claim.machine))
                 }
                 crate::vault_cli::Released::Gone => {
                     said.push(crate::task_note::gone_text(&item));
-                    messages::to_lead(messages::ToLead::TaskEnded, &format!("{task} is done and {outcome}; its note {item} is gone from the vault, so there was nothing to close."))
+                    messages::to_lead_about(&address, messages::ToLead::TaskEnded, &format!("{task} is done and {outcome}; its note {item} is gone from the vault, so there was nothing to close."))
                 }
-                crate::vault_cli::Released::Done => close_note(cli, task, outcome, &item, &mut said),
+                crate::vault_cli::Released::Done => close_note(cli, task, &address, outcome, &item, &mut said),
             },
-            None => messages::to_lead(messages::ToLead::NoteUnsettled, &crate::backlog::done_notice(task, &item)),
+            None => messages::to_lead_about(&address, messages::ToLead::NoteUnsettled, &crate::backlog::done_notice(task, &item)),
         };
         if let Err(error) = told {
             eprintln!("Could not tell the lead: {error}");
@@ -245,15 +245,15 @@ fn discard_unbuilt(slot: &Slot, upstream: &str, built: bool, seen: Option<&[Stri
     }
 }
 
-fn close_note(cli: &crate::vault_cli::Cli, task: &str, outcome: &str, item: &str, said: &mut Vec<String>) -> Result<()> {
+fn close_note(cli: &crate::vault_cli::Cli, task: &str, address: &str, outcome: &str, item: &str, said: &mut Vec<String>) -> Result<()> {
     match crate::task_note::close(cli, item) {
         Ok(path) => {
             said.push(format!("closed ({path})"));
-            messages::to_lead(messages::ToLead::TaskEnded, &format!("{task} is done and {outcome}; kebbie closed its note {item}."))
+            messages::to_lead_about(address, messages::ToLead::TaskEnded, &format!("{task} is done and {outcome}; kebbie closed its note {item}."))
         }
         Err(error) => {
             said.push(format!("{item} could not be closed ({error})"));
-            messages::to_lead(messages::ToLead::NoteUnsettled, &format!("{task} is done and {outcome}, but kebbie could not close its note {item} ({error}): close it with the vault tools."))
+            messages::to_lead_about(address, messages::ToLead::NoteUnsettled, &format!("{task} is done and {outcome}, but kebbie could not close its note {item} ({error}): close it with the vault tools."))
         }
     }
 }
@@ -491,7 +491,8 @@ fn name_open_halves(notice: Notice, task: &str, repo: &Path, state: &Path, how: 
         return notice;
     }
     let halves = open.join(", ");
-    if let Err(error) = messages::to_lead(messages::ToLead::TaskEnded, &format!("{} ended ({how}); its other halves stay open: {halves}. Close each with done or drop when its own work is in.", peers::address(task, &name_of(repo)))) {
+    let address = peers::address(task, &name_of(repo));
+    if let Err(error) = messages::to_lead_about(&address, messages::ToLead::TaskEnded, &format!("{address} ended ({how}); its other halves stay open: {halves}. Close each with done or drop when its own work is in.")) {
         eprintln!("Could not tell the lead about {task}'s other halves: {error}");
     }
     notice.detail("halves", format!("still open: {halves}"))
