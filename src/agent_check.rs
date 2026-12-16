@@ -20,6 +20,20 @@ pub struct Finding {
     pub fix: String,
 }
 
+// A Codex profile the board offers to move from the model it pins to the one Codex puts ahead of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Move {
+    pub profile: String,
+    pub from: String,
+    pub to: String,
+}
+
+impl Move {
+    pub fn key(&self) -> String {
+        format!("{}:{}:{}", self.profile, self.from, self.to)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
     pub checked_at: u64,
@@ -29,6 +43,7 @@ pub struct Found {
     pub default_model: Option<String>,
     pub error: Option<String>,
     pub findings: Vec<Finding>,
+    pub moves: Vec<Move>,
 }
 
 const INSTALLERS: [(Installer, &str); 5] = [(Installer::Standalone, "standalone"), (Installer::Brew, "brew"), (Installer::Npm, "npm"), (Installer::Bun, "bun"), (Installer::Pnpm, "pnpm")];
@@ -49,6 +64,7 @@ impl Found {
             "checked_at": self.checked_at, "installed": self.installed, "latest": self.latest, "installer": self.installer.map(installer_key),
             "default_model": self.default_model, "error": self.error,
             "findings": self.findings.iter().map(|finding| json!({ "key": finding.key, "text": finding.text, "fix": finding.fix })).collect::<Vec<_>>(),
+            "moves": self.moves.iter().map(|moved| json!({ "profile": moved.profile, "from": moved.from, "to": moved.to })).collect::<Vec<_>>(),
         })
     }
 
@@ -62,6 +78,7 @@ impl Found {
             default_model: text("default_model"),
             error: text("error"),
             findings: value["findings"].as_array().into_iter().flatten().filter_map(|finding| Some(Finding { key: finding["key"].as_str()?.to_string(), text: finding["text"].as_str()?.to_string(), fix: finding["fix"].as_str().unwrap_or_default().to_string() })).collect(),
+            moves: value["moves"].as_array().into_iter().flatten().filter_map(|moved| Some(Move { profile: moved["profile"].as_str()?.to_string(), from: moved["from"].as_str()?.to_string(), to: moved["to"].as_str()?.to_string() })).collect(),
         })
     }
 }
@@ -138,12 +155,17 @@ pub fn check(machine: &Machine, previous: Option<&Found>, now: u64, latest: impl
     }
     let models = crate::agent::codex::cached_models(&home).unwrap_or_default();
     found.default_model = codex_setup::default_model(&models).map(|model| model.slug.clone());
+    let switches = crate::agent::codex::offered_switches(&home);
     for profile in &machine.profiles {
         let Some(model) = pinned(profile).filter(|_| !models.is_empty()) else { continue };
         let fix = "pick one with m on the Settings page".to_string();
         match codex_setup::fate(&models, model) {
-            Fate::Listed => {}
-            Fate::Upgrade(to) => found.findings.push(Finding { key: format!("model-upgrade:{}:{model}:{to}", profile.name), text: format!("{}: Codex offers {to} in place of {model}", profile.name), fix }),
+            Fate::Listed => {
+                if let Some(to) = codex_setup::newer(&models, &switches, model) {
+                    found.findings.push(Finding { key: format!("model-upgrade:{}:{model}:{to}", profile.name), text: format!("{}: Codex offers {to}, newer than the {model} it pins", profile.name), fix: MOVE_FIX.to_string() });
+                    found.moves.push(Move { profile: profile.name.clone(), from: model.to_string(), to });
+                }
+            }
             Fate::Gone(to) => found.findings.push(Finding { key: format!("model-gone:{}:{model}", profile.name), text: format!("{}: {model} is gone from Codex's models; its tasks start on {}", profile.name, to.as_deref().unwrap_or("Codex's default")), fix }),
         }
     }
@@ -156,6 +178,53 @@ pub fn check(machine: &Machine, previous: Option<&Found>, now: u64, latest: impl
         found.findings.push(Finding { key: "vault-missing".to_string(), text: "Codex has no vault server, so the lead keeps Codex tasks' notes".to_string(), fix: "kebbie setup codex".to_string() });
     }
     found
+}
+
+pub const MOVE_FIX: &str = "Move on the board, or pick one with m on the Settings page";
+const DECLINED: &str = "agent-model-declined.json";
+
+fn declined(state: &Path) -> Vec<String> {
+    std::fs::read_to_string(state.join(DECLINED)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+// What the board offers to move: the check's moves to one model, less those the user said no to and those whose profile no longer pins the old model.
+pub fn model_offer(state: &Path, profiles: &[Profile]) -> Vec<Move> {
+    let Some(found) = read(state) else { return Vec::new() };
+    let said_no = declined(state);
+    let open: Vec<Move> = found.moves.into_iter()
+        .filter(|moved| !said_no.contains(&moved.key()) && profiles.iter().any(|profile| profile.name == moved.profile && pinned(profile) == Some(moved.from.as_str())))
+        .collect();
+    let Some(to) = open.first().map(|moved| moved.to.clone()) else { return Vec::new() };
+    open.into_iter().filter(|moved| moved.to == to).collect()
+}
+
+// "Not now" holds until Codex puts yet another model ahead, which is a move of another key.
+pub fn decline(state: &Path, moves: &[Move]) -> Result<()> {
+    let mut said_no = declined(state);
+    for key in moves.iter().map(Move::key) {
+        if !said_no.contains(&key) {
+            said_no.push(key);
+        }
+    }
+    crate::state::write(&state.join(DECLINED), serde_json::to_string(&said_no).map_err(|error| error.to_string())?)
+}
+
+// Each profile's file gets the new model; an effort the new model does not take goes, so its tasks start on the model's own default.
+pub fn move_profiles(dir: &Path, models: &[crate::agent::codex::CachedModel], moves: &[Move]) -> Vec<Result<String>> {
+    moves.iter().map(|moved| {
+        let profile = crate::profiles::load_in(dir, &moved.profile)?;
+        let efforts = models.iter().find(|cached| cached.slug == moved.to).map(|cached| cached.efforts.clone()).unwrap_or_default();
+        let dropped = profile.effort.filter(|effort| !efforts.is_empty() && !efforts.contains(effort));
+        let mut changes = vec![("model", Some(moved.to.as_str()))];
+        if dropped.is_some() {
+            changes.push(("effort", None));
+        }
+        crate::profiles::edit_in(dir, &moved.profile, &changes)?;
+        Ok(match dropped {
+            Some(effort) => format!("{}: {} → {}, without effort {effort}, which {} does not take", moved.profile, moved.from, moved.to, moved.to),
+            None => format!("{}: {} → {}", moved.profile, moved.from, moved.to),
+        })
+    }).collect()
 }
 
 // A finding goes to the board once; one the last check had already said stays quiet.
@@ -289,13 +358,52 @@ mod tests {
         assert_eq!(texts, [
             "Codex 0.164.0 is out; this machine runs 0.163.0 · U on the board, or sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh'",
             "coder: gpt-5.1-codex-max is gone from Codex's models; its tasks start on gpt-6-astra · pick one with m on the Settings page",
+            "astra: Codex offers gpt-6.1-sol, newer than the gpt-6-astra it pins · Move on the board, or pick one with m on the Settings page",
             "Codex's default model is now gpt-6.1-sol, was gpt-6-astra; Codex profiles without a model follow it · pick another with m on the Settings page",
             "Codex has no vault server, so the lead keeps Codex tasks' notes · kebbie setup codex",
-        ], "a listed model, a profile without one and kebbie's own profiles are fine");
+        ], "a listed model Codex ranks behind its default is told; a profile without one and kebbie's own profiles are fine");
+        assert_eq!(found.moves, [Move { profile: "astra".to_string(), from: "gpt-6-astra".to_string(), to: "gpt-6.1-sol".to_string() }]);
+        assert_eq!(read_back(&dir, &found).moves, found.moves, "the board reads the moves the check wrote");
         let quiet = check(&Machine { vault_on: false, ..machine }, None, 1000, |_| Err("offline".to_string()));
-        assert_eq!((quiet.error.as_deref(), quiet.newer(), quiet.findings.len()), (Some("offline"), None, 1), "{quiet:?}");
+        assert_eq!((quiet.error.as_deref(), quiet.newer(), quiet.findings.len()), (Some("offline"), None, 2), "{quiet:?}");
         let none = check(&Machine { binary: None, version: None, home: None, profiles: Vec::new(), vault_on: true, plugin: false, macos: true }, None, 1, |_| panic!("no Codex, no fetch"));
         assert_eq!(none, Found { checked_at: 1, ..Found::default() });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn read_back(dir: &Path, found: &Found) -> Found {
+        let state = dir.join("state-read-back");
+        std::fs::create_dir_all(&state).unwrap();
+        write(&state, found);
+        read(&state).unwrap()
+    }
+
+    #[test]
+    fn the_board_offers_a_move_until_the_profile_moved_or_the_user_said_no_and_the_move_keeps_only_efforts_the_model_takes() {
+        let dir = crate::sh::test_dir("agent-check-move");
+        let (state, profiles) = (dir.join("state"), dir.join("profiles"));
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&profiles).unwrap();
+        std::fs::write(profiles.join("coder.toml"), "agent = \"codex\"\nmodel = \"gpt-6-astra\"\neffort = \"high\"\n").unwrap();
+        std::fs::write(profiles.join("codex-review.toml"), "kind = \"review\"\nagent = \"codex\"\nmodel = \"gpt-6-astra\"\neffort = \"low\"\n").unwrap();
+        let moved = |profile: &str, to: &str| Move { profile: profile.to_string(), from: "gpt-6-astra".to_string(), to: to.to_string() };
+        write(&state, &Found { moves: vec![moved("coder", "gpt-6.1-terra"), moved("codex-review", "gpt-6.1-terra"), moved("gone", "gpt-6.1-terra")], ..Found::default() });
+        let listed = || crate::profiles::list_in(&profiles).0;
+        assert_eq!(model_offer(&state, &listed()), [moved("coder", "gpt-6.1-terra"), moved("codex-review", "gpt-6.1-terra")], "a profile that is no longer there is not offered");
+        let home = dir.join("codex");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("models_cache.json"), crate::agent::codex::CACHE_FIXTURE).unwrap();
+        let models = crate::agent::codex::cached_models(&home).unwrap();
+        let said: Vec<String> = move_profiles(&profiles, &models, &model_offer(&state, &listed())).into_iter().map(Result::unwrap).collect();
+        assert_eq!(said, ["coder: gpt-6-astra → gpt-6.1-terra", "codex-review: gpt-6-astra → gpt-6.1-terra, without effort low, which gpt-6.1-terra does not take"]);
+        assert_eq!(std::fs::read_to_string(profiles.join("coder.toml")).unwrap(), "agent = \"codex\"\nmodel = \"gpt-6.1-terra\"\neffort = \"high\"\n");
+        assert_eq!(std::fs::read_to_string(profiles.join("codex-review.toml")).unwrap(), "kind = \"review\"\nagent = \"codex\"\nmodel = \"gpt-6.1-terra\"\n");
+        assert!(model_offer(&state, &listed()).is_empty(), "a moved profile is not offered again");
+        std::fs::write(profiles.join("coder.toml"), "agent = \"codex\"\nmodel = \"gpt-6-astra\"\n").unwrap();
+        decline(&state, &model_offer(&state, &listed())).unwrap();
+        assert!(model_offer(&state, &listed()).is_empty(), "Not now holds for that model");
+        write(&state, &Found { moves: vec![moved("coder", "gpt-6.1-sol")], ..Found::default() });
+        assert_eq!(model_offer(&state, &listed()), [moved("coder", "gpt-6.1-sol")], "a newer model still is asked about");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -306,7 +414,7 @@ mod tests {
         std::fs::create_dir_all(&state).unwrap();
         let machine = machine(&dir);
         let told = tick_with(&state, 1000, &machine, |_| Ok("0.164.0".to_string()));
-        assert_eq!(told.len(), 3, "{told:?}");
+        assert_eq!(told.len(), 4, "{told:?}");
         let messages = std::fs::read_to_string(state.join("messages.jsonl")).unwrap();
         assert!(messages.contains("Codex 0.164.0 is out") && messages.contains("\"kind\":\"agents\"") && messages.contains("\"to\":\"you\""), "{messages}");
         assert!(tick_with(&state, 2000, &machine, |_| panic!("checked once a day")).is_empty());

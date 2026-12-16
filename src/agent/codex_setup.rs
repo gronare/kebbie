@@ -380,7 +380,6 @@ pub fn version_word(said: &str) -> Option<String> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fate {
     Listed,
-    Upgrade(String),
     Gone(Option<String>),
 }
 
@@ -388,13 +387,23 @@ pub enum Fate {
 pub fn fate(models: &[CachedModel], model: &str) -> Fate {
     let default = || default_model(models).map(|model| model.slug.clone());
     match models.iter().find(|cached| cached.slug == model) {
-        Some(cached) if cached.listed => match &cached.upgrade {
-            Some(upgrade) if upgrade != model => Fate::Upgrade(upgrade.clone()),
-            _ => Fate::Listed,
-        },
+        Some(cached) if cached.listed => Fate::Listed,
         Some(cached) => Fate::Gone(cached.upgrade.clone().filter(|upgrade| models.iter().any(|model| model.listed && &model.slug == upgrade)).or_else(default)),
         None => Fate::Gone(default()),
     }
+}
+
+// The model Codex puts ahead of a listed pin: the upgrade its entry names, the switch Codex offered for it, else its default when it ranks that above the pin.
+pub fn newer(models: &[CachedModel], switches: &[(String, String)], model: &str) -> Option<String> {
+    let listed = |slug: &str| models.iter().find(|cached| cached.listed && cached.slug == slug);
+    let rank = |cached: &CachedModel| cached.priority.unwrap_or(i64::MAX);
+    let pinned = listed(model)?;
+    let offered = pinned.upgrade.iter().chain(switches.iter().filter(|(from, _)| from == model).map(|(_, to)| to));
+    if let Some(to) = offered.filter(|to| *to != model).find_map(|to| listed(to)) {
+        return Some(to.slug.clone());
+    }
+    let newest = default_model(models)?;
+    (newest.slug != model && rank(newest) < rank(pinned)).then(|| newest.slug.clone())
 }
 
 #[cfg(test)]
@@ -577,6 +586,23 @@ mod tests {
         assert_eq!(fate(&models, "gpt-6-astra"), Fate::Listed);
         assert_eq!(fate(&models, "gpt-5.1-codex-max"), Fate::Gone(Some("gpt-6-astra".to_string())), "a hidden model with an upgrade starts on it");
         assert_eq!(fate(&models, "gpt-4.1"), Fate::Gone(Some("gpt-6.1-sol".to_string())), "an unknown model starts on Codex's default");
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_listed_pin_hears_of_the_model_codex_puts_ahead_of_it_from_its_list_or_the_switch_codex_offered() {
+        let home = crate::sh::test_dir("codex-newer");
+        std::fs::write(home.join("models_cache.json"), super::super::codex::CACHE_FIXTURE).unwrap();
+        let models = super::super::codex::cached_models(&home).unwrap();
+        assert_eq!(newer(&models, &[], "gpt-6-astra").as_deref(), Some("gpt-6.1-sol"), "a listed pin without an upgrade still hears of the default Codex ranks first");
+        assert_eq!(newer(&models, &[], "gpt-6.1-sol"), None, "the default itself is newest");
+        assert_eq!(newer(&models, &[], "gpt-5.1-codex-max"), None, "a model gone from the list is the start's to settle, not this");
+        std::fs::write(home.join("config.toml"), "model = \"gpt-6-astra\"\n[notice.model_migrations]\n\"gpt-6.1-terra\" = \"gpt-6-astra\"\n\"gpt-6.1-sol\" = \"gpt-7\"\n").unwrap();
+        let switches = super::super::codex::offered_switches(&home);
+        assert_eq!(switches, [("gpt-6.1-sol".to_string(), "gpt-7".to_string()), ("gpt-6.1-terra".to_string(), "gpt-6-astra".to_string())]);
+        assert_eq!(newer(&models, &switches, "gpt-6.1-terra").as_deref(), Some("gpt-6-astra"), "the switch Codex offered for a pin wins over its default");
+        assert_eq!(newer(&models, &switches, "gpt-6.1-sol"), None, "a switch to a model Codex does not list is not offered");
+        assert!(super::super::codex::offered_switches(&home.join("absent")).is_empty());
         let _ = std::fs::remove_dir_all(home);
     }
 }

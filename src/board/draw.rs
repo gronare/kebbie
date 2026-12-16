@@ -173,6 +173,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
         Mode::Device { id, .. } => modal_hits = super::next_window::draw_device(frame, app.devices.iter().find(|request| request.key() == *id), super::clock::now()),
         Mode::Update => super::update_window::draw(frame, app),
         Mode::AgentUpdates => super::agent_updates::draw(frame, app),
+        Mode::ModelMove => super::model_move::draw(frame, app),
         Mode::Report { id, shown, scroll, read, nudged } => {
             let drawn = super::bug_report::draw_report(frame, id, shown, *scroll, *read, *nudged);
             if let Mode::Report { scroll, read, .. } = &mut app.mode {

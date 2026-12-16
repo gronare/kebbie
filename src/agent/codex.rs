@@ -706,6 +706,13 @@ pub fn cached_models(home: &Path) -> Option<Vec<CachedModel>> {
     }).collect())
 }
 
+// The model switches Codex offered the user, old → new, in its config.toml's [notice.model_migrations]; read, never written.
+pub fn offered_switches(home: &Path) -> Vec<(String, String)> {
+    let config = std::fs::read_to_string(home.join("config.toml")).ok().and_then(|text| text.parse::<toml::Table>().ok()).unwrap_or_default();
+    let switches = config.get("notice").and_then(|notice| notice.get("model_migrations")).and_then(toml::Value::as_table);
+    switches.into_iter().flatten().filter_map(|(from, to)| Some((from.clone(), to.as_str()?.to_string()))).collect()
+}
+
 // Codex's own record of the folders the user trusted, in its config.toml's [projects] table; read, never written.
 pub fn trusted_by_user(dir: &Path) -> bool {
     let config = home().and_then(|home| std::fs::read_to_string(home.join("config.toml")).ok()).and_then(|text| text.parse::<toml::Table>().ok());

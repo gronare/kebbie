@@ -200,14 +200,18 @@ A Codex task keeps the role and hooks it started with until it restarts, and Cod
 
 ## Codex updates
 
-Codex does not update itself while it runs. Once a day kebbie checks for a newer Codex, read where Codex's own update check reads it for your kind of install, and reads Codex's model list, `~/.codex/models_cache.json`.
+Codex does not update itself while it runs. Once a day kebbie checks for a newer Codex, read where Codex's own update check reads it for your kind of install, and reads Codex's model list, `~/.codex/models_cache.json`, and the model switches Codex offered you, `[notice.model_migrations]` in its `config.toml`.
 
-- A newer Codex, a model a profile names that Codex no longer lists or offers a newer one in place of, and a change of Codex's default model each get one notice on the board and a line in `kebbie doctor`.
+- A newer Codex, a model a profile names that Codex no longer lists, a newer model than the one a profile names, and a change of Codex's default model each get one notice on the board and a line in `kebbie doctor`. A model is newer when Codex's list names it in place of the profile's, when Codex offered you the switch to it, or when it is Codex's default and Codex ranks it ahead of the profile's.
 - `update.agents = "ask"`, the default: after `U` on the board updates kebbie, an `agent updates` window offers the newer Codex, `Codex 0.163 → 0.164`, beside how it is installed. ⏎ runs Codex's own installer, the command Codex's update screen runs, such as `curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh` for a standalone install. `Skip this time` asks again on the next `U`.
 - `update.agents = "auto"`: `U` installs it without asking, and the window says so.
 - `update.agents = "notify"`: no window; the notice and doctor's line, with the installer's command as the fix, are all.
 
 Once the new Codex is installed, kebbie restarts each Codex task on it when it is idle, as under [Restarts after an update](#restarts-after-an-update). Claude Code updates itself, so it is never listed.
+
+### A newer model
+
+When Codex puts a newer model ahead of the one your profiles name, the board opens a `codex model` window on the Work or Backlog page once no other window is open: `Move to gpt-6.1-sol?`, with each profile and its model, such as `codex-review  gpt-6-astra → gpt-6.1-sol`. `Move them to gpt-6.1-sol` writes the new model in each profile's file, and drops an effort the new model does not take, so its tasks start on the model's own. `Not now` is kept until Codex puts yet another model ahead; `esc` asks again on the next board. Running tasks keep the model they started with. With `update.agents = "notify"` there is no window, only the notice, and `m` on the Settings page picks a model by hand.
 
 ### A model that is gone
 

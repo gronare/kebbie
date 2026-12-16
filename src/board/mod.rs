@@ -50,6 +50,7 @@ pub(crate) mod terminal;
 mod test_support;
 mod threads;
 mod agent_updates;
+mod model_move;
 mod update_window;
 pub(crate) mod widgets;
 
@@ -159,6 +160,7 @@ enum Mode {
     Device { id: String, back: next_window::Window },
     Update,
     AgentUpdates,
+    ModelMove,
     SubtaskCard(Box<subtasks::View>),
     NewTask(Box<new_task::NewTask>),
     Subtasks,
@@ -259,6 +261,8 @@ struct App {
     stale_at: u64,
     restart_after_update: bool,
     agent_offer: Option<agent_updates::Offer>,
+    model_offer: Option<model_move::Offer>,
+    model_later: Vec<String>,
     agent_mode: std::sync::Arc<dyn Fn() -> config::AgentUpdates + Send + Sync>,
     installer: agent_updates::Install,
     filter: Option<(Column, String)>,
@@ -666,7 +670,7 @@ impl App {
 
     // A rebuilt binary takes over only once nothing is open, and never while an update this board runs is going or its summary is unread, nor while a job's outcome waits to be shown.
     fn may_restart(&self) -> bool {
-        matches!(self.mode, Mode::Normal | Mode::Help(_) | Mode::Message(_)) && self.jobs.is_empty() && self.outcomes.is_empty() && self.update.is_none() && self.agent_offer.is_none() && self.areas.is_idle() && self.routines.is_idle() && self.settings.is_normal()
+        matches!(self.mode, Mode::Normal | Mode::Help(_) | Mode::Message(_)) && self.jobs.is_empty() && self.outcomes.is_empty() && self.update.is_none() && self.agent_offer.is_none() && self.model_offer.is_none() && self.areas.is_idle() && self.routines.is_idle() && self.settings.is_normal()
     }
 
     fn open_journeys(&mut self) {
@@ -842,6 +846,7 @@ impl App {
             Mode::Device { id, back } => self.handle_device(id, back, key, act),
             Mode::Update => self.handle_update(key),
             Mode::AgentUpdates => self.handle_agent_updates(key),
+            Mode::ModelMove => self.handle_model_move(key),
             Mode::SubtaskCard(view) => self.handle_subtask_card(view, key, act),
             Mode::NewTask(new) => self.handle_new_task(new, key),
             Mode::Subtasks => self.handle_subtasks(act, &key),
@@ -1380,7 +1385,7 @@ impl App {
             details: HashMap::new(), detail_requests: None, detail_results: None, asked_details: HashMap::new(),
             graphics: Graphics::Off, images: HashMap::new(), cell_guessed: false, viewer: None, focus_tint: background::focus_tint(None), decoded: HashMap::new(), image_requests: None, image_results: None, plans: HashMap::new(), plan_links: HashMap::new(), plan_reads: Default::default(), card_read: None, card_reader: false,
             updates: Vec::new(), updater: std::sync::Arc::new(|| update::run(&crate::doctor::Env::current().claude_dir, false, &crate::release::Request::Channel).map(|outcome| outcome.details.join("\n"))), update: None, progress_file: None, recheck: None, stale: Vec::new(), stale_at: 0, restart_after_update: false,
-            agent_offer: None, agent_mode: std::sync::Arc::new(|| config::agent_updates_in(&config::path())), installer: agent_updates::default_install(),
+            agent_offer: None, model_offer: None, model_later: Vec::new(), agent_mode: std::sync::Arc::new(|| config::agent_updates_in(&config::path())), installer: agent_updates::default_install(),
             filter: None, ctrl_c: None, go_again: None, notice: None, lead_chat: None, restart_auto: true, machine_lines: Vec::new(), overdue_promises: Vec::new(), lead_restarter: std::sync::Arc::new(crate::lead_restart::restart_now), lead_fresh_starter: std::sync::Arc::new(crate::lead_restart::fresh_now), lead_checker: std::sync::Arc::new(crate::lead::restart_refusal), lead_restarted: std::sync::Arc::default(), lead_context: None, lead_context_limit: crate::config::DEFAULT_LEAD_CONTEXT, restart_why: String::new(), devices: Vec::new(), subject: None, shown: None, toast: None, hub_paths: None, hub_banner: None,
             comments: Vec::new(), comment_panel: Default::default(), ask_focus: None, comment_dir: None, copier: comments::default_copier(), reopener: comments::default_reopener(), pusher: jobs::live_pusher(), jobs: Vec::new(), outcomes: Vec::new(), dropper: jobs::live_dropper(), lead_teller: std::sync::Arc::new(crate::backlog_file::tell_lead), telling_drafts: Default::default(),
             subtask_row: None, subtask_io: Default::default(), reads: Default::default(), loads: Default::default(), space_repos: Default::default(), new_io: Default::default(), beside: Default::default(),
@@ -1550,6 +1555,7 @@ pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
                             save_fold(app.fold_file.as_deref(), app.fold, app.seen);
                         }
                         app.follow_questions();
+                        app.offer_model_moves(snapshot.model_moves, model_move::Places::current());
                         app.hub_banner = crate::lead::state_location().ok().and_then(|state| crate::hub::relay::load(&state).not_enabled_error().map(str::to_string));
                         app.error = None;
                     }
