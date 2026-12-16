@@ -865,7 +865,7 @@ pub fn hook(input: &str) -> String {
     let Some(me) = cwd.as_deref().and_then(crate::peers::me).filter(|me| me != crate::status::LEAD_LABEL) else { return String::new() };
     match payload.event() {
         Some("SessionStart") => session_start(&me, &payload, crate::lead::roles_dir().ok().as_deref()),
-        Some("PreToolUse") => crate::push_guard::answer(&payload, cwd.as_deref().map_or(crate::kube_guard::Cluster::None, crate::tasks::cluster_at)).render(),
+        Some("PreToolUse") => crate::push_guard::answer(&payload, cwd.as_deref().map_or(crate::kube_guard::Cluster::None, crate::tasks::cluster_at), super::Agent::Codex).render(),
         Some("PostToolUse") => crate::evidence::hook(&me, &crate::evidence::from_codex(input)),
         Some("UserPromptSubmit" | "Stop") => {
             let _ = crate::messages::flush();

@@ -33,6 +33,8 @@ When what the task raised is a question of method and nothing stands in its way,
 
 ## The answer
 
+Write each command the task is to run in backticks, from the commands the brief says the task's shell hook runs: kebbie checks every one against that hook, asks you once more when one is refused, and otherwise sends the obstacle to the lead.
+
 ```
 decision: workaround | subtask | task | ask
 reason: one or two sentences, each claim with its source: file:line, a note, a URL

@@ -10,7 +10,7 @@ Everything a probe writes stays in its own temp directory under `$TMPDIR`:
 
 A probe task is a worktree `wt1.<repo>` on a branch of a scratch repo there, with an origin cloned from the repo in your temp folder too; its origin takes a plain `git push` from the probe.
 
-Done when the probe has run and the user's machine-wide state is as it was before it ran. kebbie clears your temp folder when the task ends; to remove a probe's folder sooner, name the literal path it printed, as kebbie refuses an `rm` on a path the shell computes (`$VAR`, `$(…)`, backticks).
+Done when the probe has run and the user's machine-wide state is as it was before it ran. kebbie clears your temp folder when the task ends; to remove a probe's folder sooner, name the literal path it printed, as on Claude kebbie refuses an `rm` on a path the shell computes (`$VAR`, `$(…)`, backticks).
 
 ## A dev server
 

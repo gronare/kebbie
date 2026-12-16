@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use crate::agent::Agent;
 use crate::hooks::{Answer, Payload};
 
 const REASON: &str = "A task never pushes: kebbie refuses git push in a task's shell in every form but one, a plain git push whose every destination is a repository in the task's own temp folder, such as a probe's bare origin. The user pushes from the board, or the lead with kebbie push for a task the user gave push permission; report ready when the work is done.";
@@ -299,25 +300,34 @@ pub fn types_into_pane(line: &str) -> bool {
     })
 }
 
-// The PreToolUse hook on a task's shell commands, Claude's and Codex's alike; cluster says what the task's kubectl and helm may reach.
+// The PreToolUse hook on a Claude task's shell commands; cluster says what the task's kubectl and helm may reach.
 pub fn hook(input: &str, cluster: crate::kube_guard::Cluster) -> String {
-    answer(&Payload::parse(input), cluster).render()
+    answer(&Payload::parse(input), cluster, Agent::Claude).render()
 }
 
-pub(crate) fn answer(payload: &Payload, cluster: crate::kube_guard::Cluster) -> Answer {
+pub(crate) fn answer(payload: &Payload, cluster: crate::kube_guard::Cluster, agent: Agent) -> Answer {
     let shell = payload.tool_name().is_none_or(|tool| tool == "Bash" || tool == "exec_command" || tool == "shell");
     let Some(command) = payload.command().filter(|_| shell) else { return Answer::Silent };
-    let within = crate::kube_guard::within(payload.cwd());
-    let refusal = if pushes_out(command, payload.cwd(), own_tmp().as_deref()) {
+    Answer::deny_if(refusal(command, payload.cwd(), cluster, agent))
+}
+
+// The reason a task's shell hook refuses a command line on that agent, or None when it runs it.
+pub fn refusal(command: &str, cwd: Option<&Path>, cluster: crate::kube_guard::Cluster, agent: Agent) -> Option<String> {
+    if pushes_out(command, cwd, own_tmp().as_deref()) {
         Some(REASON.to_string())
-    } else if removes_computed(command) {
+    } else if agent == Agent::Claude && removes_computed(command) {
         Some(COMPUTED_REMOVAL.to_string())
     } else if types_into_pane(command) {
         Some(PANE_COMMAND.to_string())
     } else {
-        crate::kube_guard::refusal(command, cluster, &within)
-    };
-    Answer::deny_if(refusal)
+        crate::kube_guard::refusal(command, cluster, &crate::kube_guard::within(cwd))
+    }
+}
+
+// What a task's shell hook refuses on that agent, in a line for whoever writes it commands to run.
+pub fn refused_kinds(agent: Agent) -> String {
+    let computed = if agent == Agent::Claude { ", rm, rmdir and unlink on a path the shell computes ($VAR, $(…) or backticks: name the literal path)" } else { "" };
+    format!("git push but to a repository in the task's own temp folder, herdr's pane and agent typing commands{computed}, and kubectl and helm beyond the cluster its profile gives it")
 }
 
 #[cfg(test)]
@@ -427,6 +437,16 @@ mod tests {
             assert!(!removes_computed(line), "{line:?} is refused");
         }
         assert!(include_str!("../skills/playbook/PROBES.md").contains("kebbie refuses an `rm` on a path the shell computes"), "the probes page names the refusal");
+    }
+
+    #[test]
+    fn a_codex_task_removes_a_computed_path_its_claude_rule_does_not_reach() {
+        let line = "rm \"$(git rev-parse --path-format=absolute --git-path CHERRY_PICK_HEAD)\"";
+        let payload = |tool: &str, command: &str| Payload::parse(&json!({ "hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": { "command": command } }).to_string());
+        assert_eq!(answer(&payload("exec_command", line), crate::kube_guard::Cluster::None, Agent::Codex), Answer::Silent, "Codex has no permission prompt for it to stop on");
+        assert_eq!(answer(&payload("Bash", line), crate::kube_guard::Cluster::None, Agent::Claude), Answer::Deny(COMPUTED_REMOVAL.to_string()));
+        assert_eq!(answer(&payload("exec_command", "git push origin main"), crate::kube_guard::Cluster::None, Agent::Codex), Answer::Deny(REASON.to_string()), "the rest of the guard holds on Codex");
+        assert!(!refused_kinds(Agent::Codex).contains("computes") && refused_kinds(Agent::Claude).contains("a path the shell computes"));
     }
 
     #[test]

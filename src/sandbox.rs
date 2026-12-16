@@ -356,18 +356,26 @@ pub fn shell_refusal(command: &str, cwd: &Path, dirs: &TaskDirs, claude_home: &P
     written.iter().filter(|target| !shared_temp(target, temps)).find_map(|target| file_refusal(target, dirs, claude_home))
 }
 
+// The places a sandboxed task's file hook lets it write, from the task, worktree and temp folder the hook is started with.
+fn task_dirs(task: &str, worktree: &Path, tmp: &Path) -> TaskDirs {
+    let mut dirs = TaskDirs::new(worktree, &git_dir_of(worktree), tmp);
+    dirs.halves = crate::lead::state_dir().map(|state| halves(&state, task, &dirs.worktree)).unwrap_or_default();
+    dirs
+}
+
+// What a sandboxed task's file hook says to a shell command run in cwd.
+pub fn task_shell_refusal(command: &str, cwd: &Path, task: &str, worktree: &Path, tmp: &Path) -> Option<String> {
+    shell_refusal(command, cwd, &task_dirs(task, worktree, tmp), &crate::agent::claude::home().unwrap_or_default(), &system_temps())
+}
+
 pub fn file_hook(kebbie: Option<&str>, task: Option<&str>, worktree: Option<&str>, tmp: Option<&str>, input: &str) -> String {
     let input = crate::hooks::Payload::parse(input);
     let claude_home = crate::agent::claude::home().unwrap_or_default();
-    let dirs = |task: &str, worktree: &str, tmp: &str| {
-        let mut dirs = TaskDirs::new(Path::new(worktree), &git_dir_of(Path::new(worktree)), Path::new(tmp));
-        dirs.halves = crate::lead::state_dir().map(|state| halves(&state, task, &dirs.worktree)).unwrap_or_default();
-        dirs
-    };
+    let dirs = |task: &str, worktree: &str, tmp: &str| task_dirs(task, Path::new(worktree), Path::new(tmp));
     if input.tool_name() == Some("Bash") {
         let (Some(command), Some(task), Some(worktree), Some(tmp)) = (input.command(), task, worktree, tmp) else { return String::new() };
         let cwd = input.cwd().filter(|cwd| cwd.is_absolute()).unwrap_or(Path::new(worktree));
-        if let Some(refusal) = shell_refusal(command, cwd, &dirs(task, worktree, tmp), &claude_home, &system_temps()) {
+        if let Some(refusal) = task_shell_refusal(command, cwd, task, Path::new(worktree), Path::new(tmp)) {
             return crate::hooks::Answer::Deny(refusal).render();
         }
         let Some(spelled) = kebbie.and_then(|kebbie| by_path(command, kebbie)) else { return String::new() };

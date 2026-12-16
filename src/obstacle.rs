@@ -633,8 +633,13 @@ pub fn run(cwd: &Path) -> Result<String> {
     };
     let id = id.trim().to_string();
     let obstacle = load(&state, &address).into_iter().find(|obstacle| obstacle.id == id).ok_or_else(|| format!("{address} has no obstacle {id}"))?;
-    let answer = investigate(&state, &repo, &slot.path, &address, &obstacle);
-    let parsed = answer.as_deref().ok().and_then(parse);
+    let refused = |parsed: &Answer| refused_commands(&state, &address, &slot.path, parsed);
+    let mut answer = investigate(&state, &repo, &slot.path, &address, &obstacle, None);
+    let mut parsed = answer.as_deref().ok().and_then(parse);
+    if let Some(found) = parsed.as_ref().map(refused).filter(|found| !found.is_empty()) {
+        answer = investigate(&state, &repo, &slot.path, &address, &obstacle, Some(&decide_again(&found)));
+        parsed = answer.as_deref().ok().and_then(parse);
+    }
     QUEUE.done(&state, &address);
     match parsed {
         Some(parsed) => {
@@ -654,11 +659,15 @@ pub fn run(cwd: &Path) -> Result<String> {
     }
 }
 
-fn investigate(state: &Path, repo: &Path, worktree: &Path, address: &str, obstacle: &Obstacle) -> Result<String> {
+fn investigate(state: &Path, repo: &Path, worktree: &Path, address: &str, obstacle: &Obstacle, again: Option<&str>) -> Result<String> {
     let settings = crate::config::resolve(Some(repo))?.settings;
     let profile = profile(&crate::profiles::dir(), &settings.investigate_profile.value)?;
     let kebbie = peers::kebbie_command()?;
     let input = with_test_commands(&brief(state, address, worktree, obstacle, &kebbie), &settings.test_commands.value);
+    let input = match again {
+        Some(again) => format!("{input}\n\n{again}"),
+        None => input,
+    };
     let root = crate::lead::install_root()?;
     let roles = crate::lead::roles_dir()?;
     let skill = root.join("skills/investigate/SKILL.md");
@@ -685,6 +694,8 @@ pub fn brief(state: &Path, address: &str, worktree: &Path, obstacle: &Obstacle, 
     let standing = standing_decisions(state, address);
     let standing = if standing.is_empty() { "none".to_string() } else { standing.join("\n") };
     let fold = fold_brief(&unpushed(worktree));
+    let agent = crate::tasks::recorded_agent(state, address);
+    let commands = format!("The task runs on {}, and its shell hook refuses {}. Write every command your decision names in backticks, and only commands that hook runs: kebbie checks each one, and a decision that names a refused one never reaches the task.", agent.name(), crate::push_guard::refused_kinds(agent));
     format!(
         "Decide what happens to an obstacle, by the instructions in your system prompt: {what}.\n\n\
          The task's worktree is {worktree} (your working directory). kebbie is {kebbie}: `{kebbie} status --json` has every task with its prompt, plan and changed files, `{kebbie} messages --print` its messages, `{kebbie} obstacles {task} --json` its obstacles and decisions, and `{kebbie} found` what tasks noticed outside their work. A task without a vault note keeps its decisions in {notes}.\n\n\
@@ -694,6 +705,7 @@ pub fn brief(state: &Path, address: &str, worktree: &Path, obstacle: &Obstacle, 
          The user's standing decisions in this task, their own words on the plan, its questions and its obstacles:\n{standing}\n\n\
          {subtask}\n\n\
          {fold}\n\n\
+         {commands}\n\n\
          Your last message is the answer block from your instructions.",
         worktree = worktree.display(), notes = crate::decisions::local_file(state, address).display(), text = obstacle.text,
     )
@@ -770,6 +782,10 @@ fn second_subtask_question(address: &str, obstacle: &Obstacle, answer: &Answer) 
 // The investigator's decision, carried out: a workaround with what replaces it, a preparatory subtask first in the plan, a task of its own first, or a question to the user.
 pub fn carry_out(state: &Path, address: &str, obstacle: &Obstacle, answer: &Answer, now: u64) -> Result<String> {
     let kind = answer.kind.ok_or("the answer names no decision")?;
+    let refused = refused_commands(state, address, &obstacle.worktree, answer);
+    if !refused.is_empty() {
+        return Err(format!("it names commands the task's own shell hook refuses: {}", refused.join("; ")));
+    }
     let commits = if kind == Kind::Subtask && answer.fold.is_some() { unpushed(&obstacle.worktree) } else { Vec::new() };
     let fold = answer.fold.as_deref().and_then(|named| fold_target(&commits, named));
     let decision = |kind: Kind| Decision { kind, by: By::Investigator, at: now, reason: answer.reason.clone(), plan: answer.plan.clone(), replaced_by: answer.replaced_by.clone(), subtask: answer.subtask.clone(), task: answer.task.clone(), standing: (kind != Kind::Ask).then(|| answer.standing.clone()).flatten(), fold: fold.filter(|_| kind == Kind::Subtask).map(|(sha, _)| sha.to_string()) };
@@ -849,6 +865,25 @@ pub fn carry_out(state: &Path, address: &str, obstacle: &Obstacle, answer: &Answ
     record_and_tell(state, address, obstacle, &decision(kind), &said)?;
     tell_lead(address, crate::messages::ToLead::Notice, &format!("{address}'s obstacle {} ({}) decided by the investigator: {}", obstacle.id, obstacle.short(), decision(kind).line()));
     Ok(said)
+}
+
+// The commands in backticks in the parts of a decision the task acts on that its own shell hooks refuse, each with the hook's reason; a sandboxed Claude task's file hook is one of them.
+fn refused_commands(state: &Path, address: &str, worktree: &Path, answer: &Answer) -> Vec<String> {
+    let agent = crate::tasks::recorded_agent(state, address);
+    let cluster = crate::tasks::cluster_at(worktree);
+    let task = address.split_once('@').map_or(address, |(task, _)| task);
+    let files = (agent == crate::agent::Agent::Claude && crate::sandbox::marked(state, worktree)).then(|| crate::tasks::task_tmp(worktree).ok()).flatten();
+    let refusal = |command: &str| crate::push_guard::refusal(command, Some(worktree), cluster, agent).or_else(|| files.as_deref().and_then(|tmp| crate::sandbox::task_shell_refusal(command, worktree, task, worktree, tmp)));
+    [Some(&answer.reason), Some(&answer.plan), answer.replaced_by.as_ref(), answer.subtask.as_ref()].into_iter().flatten().flat_map(|text| code_spans(text)).filter_map(|command| refusal(&command).map(|why| format!("`{command}` ({why})"))).collect()
+}
+
+// The code spans of a text, an unclosed last one included, since parse trims the closing backtick off a line's end.
+fn code_spans(text: &str) -> Vec<String> {
+    text.split('`').skip(1).step_by(2).map(str::trim).filter(|span| !span.is_empty()).map(str::to_string).collect()
+}
+
+fn decide_again(refused: &[String]) -> String {
+    format!("Your first decision named commands the task's shell hook refuses, so kebbie did not send it: {}. Decide again, naming only commands the task can run (a literal path in place of one the shell computes).", refused.join("; "))
 }
 
 // The decision goes to the task's note with who took it, and to the task.
@@ -1078,6 +1113,49 @@ mod tests {
         let said = carry_out(&state, address, &other.unwrap(), &pushed, 4).unwrap();
         assert!(said.contains(": subtask. Build \"Guard the retry\"") && said.contains("0000000 is no commit of yours that is still unpushed"), "a sha that is not unpushed gets the subtask: {said}");
         assert_eq!(fold_target(&[(sha.clone(), "Book refunds".to_string())], "abc"), None, "a prefix under four characters names nothing");
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn a_decision_naming_a_command_the_tasks_hook_refuses_never_reaches_the_task() {
+        let state = crate::sh::test_dir("obstacle-refused-command");
+        let address = "billing@app";
+        let computed = "decision: workaround\nreason: The task's own call: git left the file behind.\nplan: delete it with `rm \"$(git rev-parse --path-format=absolute --git-path CHERRY_PICK_HEAD)\"`";
+        let (obstacle, _) = raised(&state, address, "a cherry-pick left CHERRY_PICK_HEAD", "");
+        let obstacle = obstacle.unwrap();
+        assert!(brief(&state, address, Path::new("/src/wt1.app"), &obstacle, "/bin/kebbie").contains("The task runs on Claude, and its shell hook refuses git push but to a repository in the task's own temp folder, herdr's pane and agent typing commands, rm, rmdir and unlink on a path the shell computes"), "the brief names what the task's hook refuses");
+        let error = carry_out(&state, address, &obstacle, &parse(computed).unwrap(), 2).unwrap_err();
+        assert!(error.contains("`rm \"$(git rev-parse --path-format=absolute --git-path CHERRY_PICK_HEAD)\"` (kebbie refuses rm, rmdir and unlink on a path the shell computes"), "the unclosed span parse leaves is checked too: {error}");
+        assert_eq!(load(&state, address)[0].state, State::Raised, "nothing was decided or told");
+        assert!(decide_again(&refused_commands(&state, address, &obstacle.worktree, &parse(computed).unwrap())).starts_with("Your first decision named commands the task's shell hook refuses, so kebbie did not send it: `rm"));
+        let pushed = parse("decision: workaround\nreason: The task's own call: run `git push origin main` once it is green.\nplan: unchanged").unwrap();
+        assert!(carry_out(&state, address, &obstacle, &pushed, 3).unwrap_err().contains("A task never pushes"), "a push is refused on every agent");
+        let literal = parse("decision: workaround\nreason: The task's own call: git left the file behind.\nplan: delete it with `rm /src/kebbie/.git/CHERRY_PICK_HEAD`, then go on; the user does git push from the board").unwrap();
+        assert!(carry_out(&state, address, &obstacle, &literal, 4).is_ok(), "the literal path, and prose outside backticks, go through");
+        let (codex_task, _) = raised(&state, "refunds@app", "a cherry-pick left CHERRY_PICK_HEAD", "");
+        crate::state::write(&state.join("sessions").join("refunds@app"), r#"{"agent":"codex"}"#).unwrap();
+        let codex_task = codex_task.unwrap();
+        assert!(!brief(&state, "refunds@app", Path::new("/src/wt1.app"), &codex_task, "/bin/kebbie").contains("a path the shell computes"), "Codex has no such rule to brief");
+        assert!(carry_out(&state, "refunds@app", &codex_task, &parse(computed).unwrap(), 5).is_ok(), "a Codex task runs the computed rm: its hook lets it through");
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn a_decision_on_a_sandboxed_claude_task_meets_its_file_hook_too() {
+        let state = crate::sh::test_dir("obstacle-refused-write");
+        let worktree = state.join("wt1.app");
+        fs::create_dir_all(&worktree).unwrap();
+        crate::repo::git(&worktree, &["init", "--quiet"]).unwrap();
+        let address = "billing@app";
+        let worktree = raise_in(&state, address, &worktree, Source::Task, "a stale lock outside the worktree", "", true, 1).unwrap().0.unwrap().worktree;
+        let outside = parse("decision: workaround\nreason: The task's own call: the lock is stale.\nplan: delete it with `rm /src/elsewhere/index.lock`").unwrap();
+        assert!(refused_commands(&state, address, &worktree, &outside).is_empty(), "an unsandboxed task's hook lets the write through");
+        crate::sandbox::mark(&state, &worktree, true).unwrap();
+        let refused = refused_commands(&state, address, &worktree, &outside);
+        assert_eq!(refused.len(), 1, "the sandboxed task's file hook refuses it: {refused:?}");
+        assert_eq!(refused[0], format!("`rm /src/elsewhere/index.lock` ({})", crate::sandbox::task_shell_refusal("rm /src/elsewhere/index.lock", &worktree, "billing", &worktree, &crate::tasks::task_tmp(&worktree).unwrap()).unwrap()));
+        let inside = parse("decision: workaround\nreason: The task's own call.\nplan: delete it with `rm target/stale.lock`").unwrap();
+        assert!(refused_commands(&state, address, &worktree, &inside).is_empty(), "a write in its own worktree runs");
         fs::remove_dir_all(state).unwrap();
     }
 

@@ -118,7 +118,9 @@ With the sandbox on, Claude's Edit, Write, MultiEdit and NotebookEdit still run 
 
 The same hook reads each shell command the task runs and refuses, with the same words, a plain write to those files: a redirect (`>`, `>>`), `tee`, `cp`, `mv`, `ln`, `rm`, `mkdir`, `touch`, `truncate`, `sed -i` or `dd of=`, with an absolute, `~` or `../` path. The shell may also write `/tmp`, `/var/tmp` and the system temp folder. Reads and everything inside the worktree run as before. This check reads plain commands only: a script or a program that writes files itself gets past it, and the sandbox is what holds the shell. The task's role tells it a refused write is the answer, never to be written another way.
 
-The task's shell hook, with the sandbox on or off, also refuses an `rm`, `rmdir` or `unlink` whose path the shell computes (`$VAR`, `$(…)`, backticks). Claude Code cannot check such a path and would put the command to you as a permission prompt, so the task removes a probe's folder by its literal path or leaves it in its temp folder, which kebbie clears when the task ends.
+A Claude task's shell hook, with the sandbox on or off, also refuses an `rm`, `rmdir` or `unlink` whose path the shell computes (`$VAR`, `$(…)`, backticks). Claude Code cannot check such a path and would put the command to you as a permission prompt, so the task removes a probe's folder by its literal path or leaves it in its temp folder, which kebbie clears when the task ends. Codex asks only to leave its sandbox, not about such a path, so a Codex task runs it.
+
+The investigator's decision on an obstacle reaches the task only when every command it names in backticks is one the task's own hooks run, its file hook's places with the sandbox on included, so a decision never stops the task it was meant to unblock. kebbie asks the investigator once more when one is refused, and then hands the obstacle to the lead.
 
 A task that needs one of them changed asks you. With the sandbox on, a task's plan file moves to the task's temp folder, which its file tools reach.
 

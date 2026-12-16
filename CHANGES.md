@@ -8,6 +8,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- An investigator's decision on an obstacle names only commands the task's own hooks run: one naming a refused command goes back to the investigator once, then to the lead, never to the task. A Codex task removes a path the shell computes, since the rule guards against Claude Code's permission prompt, which Codex does not show for it.
 - A lead restart says why in one line in the lead's pane, whether an update, the keeper, L or you started it, and no notice is typed into the lead's prompt after the resume, so the pane no longer scrolls through a second turn.
 - A task under your push permission waits for your answer to its question, its plan above all, before kebbie or the lead pushes it.
 - A task that lands while its own question waits goes to the lead to settle and close, with no card for you.
