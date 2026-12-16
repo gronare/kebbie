@@ -495,12 +495,30 @@ pub fn of_all(items: &[Item], backlog: &crate::backlog::Backlog, devices: &[crat
     of(items).with_rowless(&crate::questions::without_row(questions, items)).with_asks(backlog.start_asks().into_iter().map(|index| &backlog.entries[index])).with_devices(devices, now)
 }
 
+// The main lead sees each project with its own lead as one line: that project's tasks, questions and status are its lead's.
+pub fn of_main_lead(items: &[Item], backlog: &crate::backlog::Backlog, devices: &[crate::hub::devices::Request], questions: &[crate::messages::Message], now: u64) -> Next {
+    let (in_projects, own): (Vec<Item>, Vec<Item>) = items.iter().filter(|item| item.is_task()).cloned().partition(|item| item.project.is_some());
+    let questions: Vec<crate::messages::Message> = crate::questions::without_row(questions, &in_projects).into_iter().filter(|question| crate::projects::of_lead(&question.from).is_none()).cloned().collect();
+    let mut next = of_all(&own, backlog, devices, &questions, now);
+    let mut projects: Vec<&str> = in_projects.iter().filter_map(|item| item.project.as_deref()).collect();
+    projects.sort();
+    projects.dedup();
+    next.open.extend(projects.into_iter().map(|project| {
+        let tasks: Vec<&Item> = in_projects.iter().filter(|item| item.project.as_deref() == Some(project)).collect();
+        let on_you = tasks.iter().filter(|item| part(item).is_some()).count();
+        let waits = if on_you == 0 { String::new() } else { format!(" · {on_you} on you there") };
+        Open { name: format!("{project} project"), state: format!("its lead's ({})", crate::projects::lead_address(project)), waits: format!("{}{waits} · its board: kebbie board --project {project}", plural(tasks.len(), "task")), until: None }
+    }));
+    next
+}
+
 pub fn print() -> Result<String> {
     let now = crate::messages::now();
     let devices = crate::lead::state_dir().map(|state| crate::hub::devices::requests(&state, now)).unwrap_or_default();
     let messages = crate::messages::load();
     let questions: Vec<crate::messages::Message> = crate::questions::open_now(&messages).into_iter().cloned().collect();
-    Ok(of_all(&crate::status::gather()?, &crate::backlog::load(), &devices, &questions, now).text(now, &crate::recover::local_offset))
+    let list = if matches!(crate::permit::caller(), crate::permit::Caller::Lead | crate::permit::Caller::LeadSandboxed) { of_main_lead } else { of_all };
+    Ok(list(&crate::status::gather()?, &crate::backlog::load(), &devices, &questions, now).text(now, &crate::recover::local_offset))
 }
 
 // Each push in turn; the first that is refused stops the rest, which stay ready.
@@ -596,7 +614,7 @@ pub(crate) mod tests {
         let next = of_all(&[], &backlog, &[], &[], now());
         assert_eq!(next.rows.iter().map(|row| (row.part, row.name.as_str())).collect::<Vec<_>>(), [(Part::Ask, "newer"), (Part::Ask, "older")], "only the items you asked to start, newest first");
         assert!(next.text(now(), &|_| 0).contains("newer"), "kebbie next prints them");
-        assert!(include_str!("next.rs").contains("Ok(of_all(&crate::status::gather()?, &crate::backlog::load(), &devices, &questions, now)") && include_str!("board/next_window.rs").contains("next::of_all(&self.tasks, &self.backlog,"), "kebbie next and N build the list the same way");
+        assert!(include_str!("next.rs").contains("Ok(list(&crate::status::gather()?, &crate::backlog::load(), &devices, &questions, now)") && include_str!("board/next_window.rs").contains("next::of_all(&self.tasks, &self.backlog,"), "kebbie next and N build the list the same way");
     }
 
     #[test]
@@ -697,6 +715,20 @@ pub(crate) mod tests {
         let items = [result("old-research", "web", 300), result("new-research", "web", 10), result("needed", "web", 5), queued_after("decision", "web", &["needed@web"])];
         assert_eq!(order(&items), ["needed", "old-research", "new-research"]);
         assert!(of(&items).rows.iter().all(|row| row.part == Part::Read && row.icon == '◆'));
+    }
+
+    #[test]
+    fn the_main_leads_next_shows_a_project_with_its_own_lead_as_one_line() {
+        let in_shop = |mut item: Item| { item.project = Some("shop".to_string()); item };
+        let items = [asking("billing-vat", "web", 30), in_shop(asking("cart", "api", 20)), in_shop(queued_after("checkout", "api", &["cart@api"])), working("one")];
+        let mut lead_asks = crate::messages::fold(r#"{"id":"q9","at":10,"from":"shop.lead","to":"user","text":"Card or invoice?","state":"asked","question":{"options":[{"label":"Card","meaning":"a"},{"label":"Invoice","meaning":"b"}],"recommend":1}}"#);
+        lead_asks.extend(items[1].question.clone());
+        let next = of_main_lead(&items, &crate::backlog::Backlog { updated: None, vault: Default::default(), entries: Vec::new() }, &[], &lead_asks, now());
+        let text = next.text(now(), &|_| 0);
+        assert_eq!(next.rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["billing-vat"], "neither the project's task nor its lead's question is the main lead's to bring the user: {text}");
+        assert!(text.contains("  shop project · its lead's (shop.lead) · 2 tasks · 1 on you there · its board: kebbie board --project shop") && !text.contains("cart") && !text.contains("checkout"), "what stops on the user in the project is counted on its line, never left out: {text}");
+        assert!(text.contains("  one · working"), "a task outside any project keeps its own line: {text}");
+        assert!(include_str!("next.rs").contains("crate::permit::Caller::Lead | crate::permit::Caller::LeadSandboxed) { of_main_lead } else { of_all }"), "kebbie next folds projects only for the main lead");
     }
 
     #[test]
