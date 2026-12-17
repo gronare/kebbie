@@ -855,7 +855,7 @@ fn opens_view(line: &str) -> bool {
 }
 
 // Codex focuses a list's option with › (tui/src/bottom_pane/list_selection_view.rs) and opens its transcript lines with •.
-pub(crate) const SCREENS: Screens = Screens { kind: "codex", name: "Codex", asks_trust, trust_selected, toward_trust: "up", held: |screen| startup_question(screen).filter(|asked| *asked != Started::AwaitsTrust), running: |_| Started::Ready, input_shown: |screen| draft(screen) != Draft::Unreadable, focus: '›', said: '•', opens: opens_view, keyed: true };
+pub(crate) const SCREENS: Screens = Screens { kind: "codex", name: "Codex", asks_trust, trust_selected, toward_trust: "up", held: |screen| startup_question(screen).filter(|asked| *asked != Started::AwaitsTrust), answers: |_| None, running: |_| Started::Ready, input_shown: |screen| draft(screen) != Draft::Unreadable, focus: '›', said: '•', opens: opens_view, keyed: true };
 
 pub fn start(name: &str, pane: &str, args: &[&str], trusted: bool) -> Result<Started> {
     super::claude::start_with(&SCREENS, name, pane, args, trusted)

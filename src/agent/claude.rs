@@ -41,6 +41,7 @@ pub(crate) struct Screens {
     pub trust_selected: fn(&str) -> bool,
     pub toward_trust: &'static str,
     pub held: fn(&str) -> Option<Started>,
+    pub answers: fn(&str) -> Option<&'static str>,
     pub running: fn(&str) -> Started,
     pub input_shown: fn(&str) -> bool,
     pub focus: char,
@@ -49,7 +50,7 @@ pub(crate) struct Screens {
     pub keyed: bool,
 }
 
-pub(crate) const CLAUDE: Screens = Screens { kind: "claude", name: "Claude", asks_trust: |screen| screen.contains("trust this folder"), trust_selected: yes_selected, toward_trust: "down", held: |screen| asks_for_bypass(screen).then_some(Started::AwaitsBypass), running, input_shown: |_| true, focus: '❯', said: '⏺', opens: |_| false, keyed: false };
+pub(crate) const CLAUDE: Screens = Screens { kind: "claude", name: "Claude", asks_trust: |screen| screen.contains("trust this folder"), trust_selected: yes_selected, toward_trust: "down", held: |screen| asks_for_bypass(screen).then_some(Started::AwaitsBypass), answers: answers_resume, running, input_shown: |screen| !last_line(screen).is_empty(), focus: '❯', said: '⏺', opens: |_| false, keyed: false };
 
 // herdr types the agent's command into the pane's shell, so it is typed only once that shell is idle at its prompt.
 pub fn start_claude(name: &str, pane: &str, args: &[&str], trusted: bool) -> Result<Started> {
@@ -312,6 +313,27 @@ fn running(screen: &str) -> Started {
     if flat(screen).contains("Bypass permissions mode was disabled") { Started::BypassDisabled } else { Started::Ready }
 }
 
+const FROM_SUMMARY: &str = "Resume from summary";
+const FULL_SESSION: &str = "Resume full session as-is";
+const NEVER_ASK: &str = "Don't ask again";
+
+// A restart keeps the conversation, so kebbie takes Claude Code's resume menu for a long session to the full session; Don't ask again is the user's own setting and is never confirmed.
+pub(crate) fn answers_resume(screen: &str) -> Option<&'static str> {
+    let lines: Vec<&str> = screen.lines().map(|line| line.trim().trim_matches('│').trim()).filter(|line| !line.is_empty()).collect();
+    let end = lines.iter().rposition(|line| !line.starts_with("enter to confirm")).map_or(0, |at| at + 1);
+    let menu = lines.get(end.checked_sub(3)?..end)?;
+    let labels = [FROM_SUMMARY, FULL_SESSION, NEVER_ASK];
+    let option = |line: &str, at: usize| line.trim_start_matches('❯').trim_start().strip_prefix(&format!("{}. ", at + 1)).is_some_and(|label| label.starts_with(labels[at]));
+    if !menu.iter().enumerate().all(|(at, line)| option(line, at)) {
+        return None;
+    }
+    Some(match menu.iter().position(|line| line.starts_with('❯')) {
+        Some(1) => "enter",
+        Some(2) => "up",
+        _ => "down",
+    })
+}
+
 fn yes_selected(screen: &str) -> bool {
     screen.lines().any(|line| line.trim_start().trim_start_matches('│').trim_start().starts_with('❯') && line.contains("Yes, I trust this folder"))
 }
@@ -328,7 +350,9 @@ fn ready_with(screens: &Screens, mut look: impl FnMut() -> Result<(bool, String)
         if let Some(held) = (screens.held)(&screen) {
             return Ok(Some(Launched::Up(held)));
         }
-        if (screens.asks_trust)(&screen) {
+        if let Some(key) = (screens.answers)(&screen) {
+            press(key)?;
+        } else if (screens.asks_trust)(&screen) {
             if !trusted {
                 return Ok(Some(Launched::Up(Started::AwaitsTrust)));
             }
@@ -829,7 +853,23 @@ mod tests {
         assert_eq!(readied(&["", "", "❯ "], 2, false), (Some(Launched::Up(Started::Ready)), Vec::new()), "a folder Claude does not ask about is ready as before");
     }
 
-    const CODEX_TRUST: &str = "  Folder access\n\n  You are in /Users/me/src/app\n\n  Trust this folder? Codex can read and edit files here.\n\n› 1. Trust and continue\n  2. Quit\n\n  enter continue · esc quit";
+    const RESUME: &str = "  This session is 23h 40m old and 363.3k tokens.\n\n  Resuming the full session uses a lot of your usage limits. Resuming from a summary uses less.\n\n  ❯ 1. Resume from summary (instant, recommended)\n    2. Resume full session as-is\n    3. Don't ask again\n\n  enter to confirm · esc to cancel";
+    const RESUME_FULL: &str = "  This session is 23h 40m old and 363.3k tokens.\n\n    1. Resume from summary (instant, recommended)\n  ❯ 2. Resume full session as-is\n    3. Don't ask again";
+    const RESUME_NEVER: &str = "    1. Resume from summary (instant, recommended)\n    2. Resume full session as-is\n  ❯ 3. Don't ask again";
+
+    #[test]
+    fn a_resume_of_a_long_session_takes_the_whole_conversation_without_asking_the_user() {
+        assert_eq!(readied(&[RESUME, RESUME_FULL, "❯ ", "❯ "], 1, false), (Some(Launched::Up(Started::Ready)), vec!["down".to_string(), "enter".to_string()]), "a restart keeps the conversation as it was, in a folder the user has not trusted too");
+        assert_eq!(readied(&[RESUME, RESUME_FULL, "❯ "], 0, true), (Some(Launched::Up(Started::Ready)), vec!["down".to_string(), "enter".to_string()]), "herdr's ready alone never passes the menu, as settle sees it");
+        assert_eq!(readied(&[RESUME_NEVER, RESUME_FULL, "❯ ", "❯ "], 1, false), (Some(Launched::Up(Started::Ready)), vec!["up".to_string(), "enter".to_string()]), "Don't ask again changes the user's own setting, so kebbie never confirms it");
+        assert_eq!(readied(&["", RESUME, RESUME_FULL, "❯ "], 0, true).1, vec!["down".to_string(), "enter".to_string()], "a menu drawn after herdr's ready is still answered");
+        let quoted = format!("⏺ The menu offered:\n{RESUME}\n\n────\n❯ \n────\n  ⏵⏵ bypass permissions on");
+        assert_eq!(answers_resume(&quoted), None, "a transcript that quotes the menu above the input box gets no key");
+        assert_eq!(answers_resume(&format!("❯ resume it\n⏺ Done.\n{RESUME}")), Some("down"), "the focus is read from the menu's own options, not an earlier prompt");
+        assert_eq!(answers_resume("❯ 2. Resume full session as-is\n  Do you trust this folder?"), None, "only the menu's own question is answered");
+    }
+
+    const CODEX_TRUST: &str ="  Folder access\n\n  You are in /Users/me/src/app\n\n  Trust this folder? Codex can read and edit files here.\n\n› 1. Trust and continue\n  2. Quit\n\n  enter continue · esc quit";
 
     #[test]
     fn a_start_herdr_calls_ready_waits_for_the_first_screen_and_reports_codexs_trust_question_drawn_after_it() {

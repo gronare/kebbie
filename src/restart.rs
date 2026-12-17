@@ -710,14 +710,26 @@ fn same_folder(one: &Path, other: &Path) -> bool {
     one == other || one.canonicalize().ok().is_some_and(|one| other.canonicalize().ok() == Some(one))
 }
 
-fn wait_for_agent(pane: &str, name: &str) -> Result<()> {
-    for _ in 0..120 {
-        if herdr::agents()?.iter().any(|agent| agent["pane_id"] == pane && Agent::of(agent).is_some() && herdr::ready(agent)) {
-            return Ok(());
+fn wait_for_agent(pane: &str, agent: Agent) -> Result<()> {
+    let ready = || Ok(herdr::agents()?.iter().any(|running| running["pane_id"] == pane && Agent::of(running).is_some() && herdr::ready(running)));
+    let answered = || Ok((agent.screens().answers)(&herdr::read_pane(pane)?));
+    back_with(ready, answered, |key| herdr::send_keys(pane, &[key]), || std::thread::sleep(std::time::Duration::from_millis(500)), 120)?
+        .then_some(())
+        .ok_or_else(|| format!("{} did not come back in pane {pane}; see what the pane shows", agent.name()))
+}
+
+// herdr never calls a Claude on its resume menu ready, so the menu kebbie answers on a start is answered here too.
+fn back_with(mut ready: impl FnMut() -> Result<bool>, mut answered: impl FnMut() -> Result<Option<&'static str>>, mut press: impl FnMut(&str) -> Result<()>, mut pause: impl FnMut(), tries: usize) -> Result<bool> {
+    for _ in 0..tries {
+        if ready()? {
+            return Ok(true);
         }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        if let Some(key) = answered()? {
+            press(key)?;
+        }
+        pause();
     }
-    Err(format!("{name} did not come back in pane {pane}; see what the pane shows"))
+    Ok(false)
 }
 
 // The bool is whether the agent resumed its conversation, as the lead starts a new one when it has none to resume.
@@ -753,7 +765,7 @@ fn perform(pane: &Pane, own: Option<&Path>, session: &str, lead: Option<&str>) -
             tasks::wait_for_prompt(&pane.pane)?;
             let line = std::iter::once(pane.agent.kind().to_string()).chain(args.iter().map(|arg| sh::quote(arg))).collect::<Vec<_>>().join(" ");
             herdr::run_in_pane(&pane.pane, &line)?;
-            wait_for_agent(&pane.pane, pane.agent.name()).map(|()| tasks::Started::Ready)
+            wait_for_agent(&pane.pane, pane.agent).map(|()| tasks::Started::Ready)
         }
     };
     started.map(|started| (started, true))
@@ -1261,6 +1273,18 @@ pub fn now_cli(all: bool) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restart_in_an_unnamed_pane_answers_the_resume_menu_until_herdr_calls_it_ready() {
+        let menu = "  ❯ 1. Resume from summary (instant, recommended)\n    2. Resume full session as-is\n    3. Don't ask again\n\n  enter to confirm · esc to cancel";
+        let full = menu.replace("  ❯ 1.", "    1.").replace("    2. Resume", "  ❯ 2. Resume");
+        let mut screens = vec![menu.to_string(), full].into_iter();
+        let mut looks = 0;
+        let mut keys = Vec::new();
+        let back = back_with(|| { looks += 1; Ok(looks > 2) }, || Ok((Agent::Claude.screens().answers)(&screens.next().unwrap_or_default())), |key| { keys.push(key.to_string()); Ok(()) }, || {}, 10).unwrap();
+        assert!(back);
+        assert_eq!(keys, vec!["down".to_string(), "enter".to_string()], "the same keys a named pane's start sends");
+    }
 
     #[test]
     fn only_the_claude_in_the_leads_chat_pane_restarts_as_the_lead() {
