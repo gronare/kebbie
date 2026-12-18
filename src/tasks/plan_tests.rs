@@ -637,3 +637,13 @@ fn a_tasks_claude_that_herdr_resumed_without_its_role_is_refused_its_subtasks_wi
     assert!(!told.contains("press L"), "a task is not told the lead's way back: {told}");
     assert!(include_str!("../main.rs").contains("permit::with_role_hint(error, permit::lead_without_role, permit::task_without_role)"), "every refusal kebbie prints gets the hint");
 }
+
+#[test]
+fn a_commit_after_listing_again_once_a_noted_commit_left_the_branch_goes_to_a_listed_subtask() {
+    let old = plan(vec![part("old", "Old work", false)], seen("old", &["code of gone"]));
+    let listed = relisted(Some(&old), Some(&Subtasks::default()), "base", &titles(&["New work"]), None).unwrap();
+    assert_eq!(ids_of(&listed), ["new-work"], "the old subtask holding no commit now leaves the list");
+    let (subtasks, noted) = derive(Some(&listed), &[], &[commit_of("aaa", "Do the new work", false)], true);
+    assert_eq!(shas(&subtasks), [("new-work".to_string(), vec!["aaa"])], "the new commit goes to the listed subtask, never to the one the list dropped");
+    assert!(noted.commits.iter().all(|seen| noted.parts.iter().any(|part| part.id == seen.subtask)), "every noted commit names a listed subtask");
+}

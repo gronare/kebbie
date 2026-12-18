@@ -327,7 +327,7 @@ fn folded(subject: &str, subjects: &[&str]) -> bool {
     subject.split_once("! ").is_some_and(|(word, into)| !word.contains(' ') && subjects.contains(&into))
 }
 
-// Each open commit's subtask: the one that held its change, else the one that held a commit of its subject, as an amend or a fold leaves it, else the one whose commit left the same tree, as a squash in order leaves its last commit's, a folded commit's tree naming none; another rewritten change goes to the subtask beside it that lost one, and a commit still on the branch past a HEAD that is its ancestor is lost by none; any other to the subtask commits go to now, or to a new one titled by it once every subtask is done. Also the noted commits no open commit took.
+// Each open commit's subtask, always a listed one, as a noted commit can name a subtask a new list dropped: the one that held its change, else the one that held a commit of its subject, as an amend or a fold leaves it, else the one whose commit left the same tree, as a squash in order leaves its last commit's, a folded commit's tree naming none; another rewritten change goes to the subtask beside it that lost one, and a commit still on the branch past a HEAD that is its ancestor is lost by none; any other to the subtask commits go to now, or to a new one titled by it once every subtask is done. Also the noted commits no open commit took.
 fn placed(plan: &mut Plan, kept: &[bool], open: &[&Unpushed], past: &PastHead, trees: &[(String, String)]) -> (Vec<String>, Vec<usize>) {
     let subjects: Vec<String> = plan.commits.iter().map(|seen| seen.subject.clone()).collect();
     let subjects: Vec<&str> = subjects.iter().map(String::as_str).collect();
@@ -347,10 +347,14 @@ fn placed(plan: &mut Plan, kept: &[bool], open: &[&Unpushed], past: &PastHead, t
             *found = wanted[at].take().map(|(_, _, subtask)| subtask);
         }
     }
+    let listed = |id: &String| plan.parts.iter().any(|part| part.id == *id);
+    for found in matched.iter_mut().filter(|found| found.as_ref().is_some_and(|id| !listed(id))) {
+        *found = None;
+    }
     let untaken: Vec<usize> = wanted.iter().enumerate().filter(|(_, want)| want.is_some()).map(|(at, _)| at).collect();
     let mut past_head: Vec<&str> = if past.diverged { Vec::new() } else { past.codes.iter().map(String::as_str).collect() };
     let mut lost: Vec<(String, usize)> = Vec::new();
-    for (_, _, subtask) in wanted.into_iter().flatten().filter(|(code, subject, _)| !taken(&mut past_head, code) && !folded(subject, &subjects)) {
+    for (_, _, subtask) in wanted.into_iter().flatten().filter(|(code, subject, subtask)| !taken(&mut past_head, code) && !folded(subject, &subjects) && listed(subtask)) {
         match lost.iter_mut().find(|(id, _)| *id == subtask) {
             Some((_, count)) => *count += 1,
             None => lost.push((subtask, 1)),
