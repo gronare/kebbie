@@ -440,7 +440,7 @@ fn answer_heard(caller: &crate::permit::Caller, id: &str, choice: Option<usize>,
             format!("{} has no session now; held, and delivered when it runs.", message.from)
         }
     };
-    messages::copy_to_lead_locked(&answer_copy(message, choice, comment, caller), None, &sessions)?;
+    messages::copy_to_lead_locked(&message.from, &answer_copy(message, choice, comment, caller), None, &sessions)?;
     crate::hub::notices::settle(crate::hub::notices::Subject::Question, &message.from);
     Ok((crate::notice::Notice::new(crate::notice::Tone::Done, "Answered").next(told).detail("task", &message.from).to_string(), Some((*message).clone())))
 }
@@ -530,7 +530,7 @@ fn answer_late(messages: &[Message], id: &str, choice: Option<usize>, comment: &
         }
     };
     messages::append(&json!({ "id": id, "at": messages::now(), "state": "answered" }))?;
-    messages::copy_to_lead_locked(&answer_copy(message, choice, comment, caller), None, sessions)?;
+    messages::copy_to_lead_locked(&message.from, &answer_copy(message, choice, comment, caller), None, sessions)?;
     crate::hub::notices::settle(crate::hub::notices::Subject::Question, &message.from);
     let notice = match closed {
         Closed::Newer { open: true } => crate::notice::Notice::new(crate::notice::Tone::Moving, "Answer held: the task asked a newer question")
@@ -587,7 +587,7 @@ pub fn ask(cwd: &Path, (options, recommend, open_question): (&[&str], Option<&st
     }
     messages::append(&record)?;
     let message = messages::fold(&record.to_string()).remove(0);
-    messages::copy_to_lead_locked(&question_copy(&message, crate::permit::away_since().is_some()), Some(&id), &sessions)?;
+    messages::copy_to_lead_locked(&me, &question_copy(&message, crate::permit::away_since().is_some()), Some(&id), &sessions)?;
     let (event, said) = if crate::routines::found(&me, asked.title()) { (crate::notify::Event::RoutineFindings, "found and asks") } else { (crate::notify::Event::Question, "asks") };
     crate::notify::send(cwd, &crate::notify::Notice::from(event, &me, format!("{me} {said}: {}", asked.title())));
     crate::hub::notices::send(&question_notice(&me, &asked, plan.is_some()), None);
@@ -634,7 +634,7 @@ pub fn ask_secret(cwd: &Path, name: &str, why: &str) -> Result<String> {
     record["question"]["secret"] = json!({ "name": name, "file": file.to_string_lossy() });
     messages::append(&record)?;
     let message = messages::fold(&record.to_string()).remove(0);
-    messages::copy_to_lead_locked(&format!("{me} asks the user to fill in {name} on the board ({why}). Only the user fills in a key; leave this question to them."), Some(&id), &sessions)?;
+    messages::copy_to_lead_locked(&me, &format!("{me} asks the user to fill in {name} on the board ({why}). Only the user fills in a key; leave this question to them."), Some(&id), &sessions)?;
     crate::notify::send(cwd, &crate::notify::Notice::from(crate::notify::Event::Question, &me, format!("{me} asks: {}", message.text)));
     crate::hub::notices::send(&question_notice(&me, &asked, false), None);
     Ok(format!("Asked the user to fill in {name} on the board. Stop your turn now; the answer arrives as a message from the user, [from {USER_LABEL}], saying only whether {name} is set, never its value. Once set, read it as ${name} in your commands and never print it."))
@@ -962,8 +962,8 @@ mod tests {
         let answered = crate::status::with_titles_in(&state, &answer_copy(&messages[0], Some(0), "", &crate::permit::Caller::User));
         assert!(answered.starts_with("Retry failed charges (billing@web) asked"), "{answered}");
         let source = include_str!("messages/lead.rs");
-        let copy = &source[source.find("\npub fn copy_to_lead_locked(").unwrap()..];
-        assert!(copy[..copy.find("\n}\n").unwrap()].contains("with_titles(text)"), "every copy to the lead goes through with_titles");
+        let copy = &source[source.find("\npub(super) fn copy_to_lead_locked_in(").unwrap()..];
+        assert!(copy[..copy.find("\n}\n").unwrap()].contains("with_titles_in(dir, text)"), "every copy to the lead goes through with_titles");
         std::fs::remove_dir_all(state).unwrap();
     }
 

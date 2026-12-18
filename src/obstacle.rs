@@ -953,7 +953,7 @@ pub fn answer_question(message: &Message, choice: Option<usize>, comment: &str, 
         let _lock = Lock::take(true)?;
         crate::messages::append(&json!({ "id": message.id, "at": crate::messages::now(), "state": "answered" }))?;
         let place = if matches!(caller, Caller::Hub { .. }) { "from the phone" } else { "on the board" };
-        crate::messages::copy_to_lead_locked(&format!("The user answered kebbie's question on {address}'s obstacle {id} {place}: {text}"), None, &peers::sessions().unwrap_or_default())?;
+        crate::messages::copy_to_lead_locked(address, &format!("The user answered kebbie's question on {address}'s obstacle {id} {place}: {text}"), None, &peers::sessions().unwrap_or_default())?;
     }
     crate::hub::notices::settle(crate::hub::notices::Subject::Question, address);
     if obstacle.replan && choice == Some(0) && investigator_on(&obstacle.worktree) {

@@ -139,7 +139,7 @@ pub fn answer(message: &Message, choice: Option<usize>, value: &str, sessions: &
     if late || !sessions.iter().any(|session| session.address == message.from) {
         messages::append(&json!({ "id": message.id, "at": messages::now(), "state": "answered" }))?;
     }
-    messages::copy_to_lead_locked(&copy, None, sessions)?;
+    messages::copy_to_lead_locked(&message.from, &copy, None, sessions)?;
     crate::hub::notices::settle(crate::hub::notices::Subject::Question, &message.from);
     let title = if choice == Some(FILL_IN) { "Set" } else { "Declined" };
     Ok(crate::notice::Notice::new(crate::notice::Tone::Done, title).next(told).detail("task", &message.from).to_string())

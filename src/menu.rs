@@ -373,7 +373,7 @@ pub fn choose_as(caller: &Caller, address: &str, key: &str, id: &str) -> std::re
     let sessions = crate::peers::sessions().map_err(Unchosen::Failed)?;
     let copy = |text: &str| {
         let _lock = crate::messages::Lock::take(true)?;
-        crate::messages::copy_to_lead_locked(text, None, &sessions)
+        crate::messages::copy_to_lead_locked(address, text, None, &sessions)
     };
     choose_for(caller, address, id, &sessions, |panes| choose_in(caller, panes, key, id), copy)
 }

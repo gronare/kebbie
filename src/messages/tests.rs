@@ -1265,20 +1265,19 @@ fn shop_project(dir: &Path) {
 }
 
 #[test]
-fn a_project_tasks_word_is_typed_into_its_project_lead_and_the_main_lead_keeps_one_line() {
+fn a_project_tasks_word_is_typed_into_its_project_lead_alone() {
     let dir = state("project-lead-routing");
     shop_project(&dir);
     assert_eq!((lead_for_in(&dir, "cart@api").as_str(), lead_for_in(&dir, "pay@api").as_str()), ("shop.lead", LEAD_LABEL), "only a project's task answers to its project lead");
     let sessions = [lead_session(LEAD_LABEL, "w0:p1"), lead_session("shop.lead", "w5:p2")];
     let typed = std::cell::RefCell::new(Vec::new());
     let mut type_into = |pane: &str, text: &str, _: &str| { typed.borrow_mut().push((pane.to_string(), text.to_string())); Ok(Via::Typed) };
-    to_project_lead_in(&dir, "shop.lead", "cart@api", ToLead::ReviewPassed, "cart@api's review passes.\nIts points are kept.", &sessions, &mut type_into).unwrap();
+    to_project_lead_in(&dir, "shop.lead", ToLead::ReviewPassed, "cart@api's review passes.\nIts points are kept.", &sessions, &mut type_into).unwrap();
     assert_eq!(typed.borrow().as_slice(), [("w5:p2".to_string(), "[from kebbie] cart@api's review passes.\n  Its points are kept.".to_string())], "an inform wakes the project lead in its own pane, where the main lead's would wait in its digest");
     let messages = load_in(&dir);
-    let copy = messages.iter().find(|message| message.to == LEAD_LABEL).unwrap();
-    assert_eq!((copy.text.as_str(), copy.held), ("kebbie's word on cart@api went to shop.lead: that project is its lead's, so leave it to shop.lead.", false), "the main lead keeps one line, untyped, with nothing in it to act on");
+    assert!(messages.iter().all(|message| message.to != LEAD_LABEL), "the main lead gets no line of it: {messages:?}");
     assert!(messages.iter().any(|message| message.to == "shop.lead" && !message.held));
-    to_project_lead_in(&dir, "shop.lead", "cart@api", ToLead::Findings, "cart@api's review found 2 points.", &sessions[..1], &mut |_, _, _| panic!("no project lead runs to type into")).unwrap();
+    to_project_lead_in(&dir, "shop.lead", ToLead::Findings, "cart@api's review found 2 points.", &sessions[..1], &mut |_, _, _| panic!("no project lead runs to type into")).unwrap();
     assert!(load_in(&dir).iter().any(|message| message.to == "shop.lead" && message.held && message.text.contains("2 points")), "with no project lead running it waits for one, never for the main lead");
     crate::projects::leave(&dir, "cart@api");
     assert_eq!(lead_for_in(&dir, "cart@api"), "shop.lead", "what kebbie says once the task closed, as that it landed, still reaches its project lead");
@@ -1288,16 +1287,16 @@ fn a_project_tasks_word_is_typed_into_its_project_lead_and_the_main_lead_keeps_o
 }
 
 #[test]
-fn the_main_lead_gets_no_word_of_a_projects_task_it_could_act_on() {
+fn the_main_lead_gets_no_word_of_a_projects_task() {
     let dir = state("project-lead-no-echo");
     shop_project(&dir);
     let sessions = [lead_session(LEAD_LABEL, "w0:p1"), lead_session("shop.lead", "w5:p2")];
     let event = "cart@api's second opinion from codex at abc1234: 2 points. Pass the points to the task with kebbie tell.";
     for what in ToLead::ALL.into_iter().filter(|what| *what != ToLead::RulesCheck) {
-        to_project_lead_in(&dir, "shop.lead", "cart@api", what, event, &sessions, &mut |_, _, _| Ok(Via::Typed)).unwrap();
+        to_project_lead_in(&dir, "shop.lead", what, event, &sessions, &mut |_, _, _| Ok(Via::Typed)).unwrap();
     }
     let main: Vec<Message> = load_in(&dir).into_iter().filter(|message| message.to == LEAD_LABEL).collect();
-    assert!(!main.is_empty() && main.iter().all(|message| !message.text.contains("second opinion") && !message.text.contains("kebbie tell") && !message.held), "the main lead learns only whose it is: {main:?}");
+    assert!(main.is_empty(), "the main lead learns nothing of it: {main:?}");
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1361,5 +1360,44 @@ fn a_rules_check_waits_for_a_lead_that_does_not_run_rather_than_being_lost() {
     let mut type_into = |pane: &str, text: &str, _: &str| { typed.borrow_mut().push((pane.to_string(), text.to_string())); Ok(Via::Typed) };
     flush_held_in(&dir, &[lead_session("shop.lead", "w5:p2")], &mut type_into, &|_, _| false, &|_, _| true).unwrap();
     assert!(typed.borrow().iter().any(|(pane, text)| pane == "w5:p2" && text.contains("cart@api is ready at a1b2c3d")), "the check reaches the lead once it runs: {:?}", typed.borrow());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_projects_question_copies_reach_its_project_lead_and_never_the_main_lead() {
+    let dir = state("project-copies");
+    shop_project(&dir);
+    let sessions = [lead_session(LEAD_LABEL, "w0:p1"), lead_session("shop.lead", "w5:p2")];
+    let typed = RefCell::new(Vec::new());
+    let mut type_into = |pane: &str, text: &str, _: &str| { typed.borrow_mut().push((pane.to_string(), text.to_string())); Ok(Via::Typed) };
+    copy_to_lead_locked_in(&dir, "cart@api", "cart@api asks the user: Which cart?", Some("q1"), &sessions, &mut type_into).unwrap();
+    copy_to_lead_locked_in(&dir, "shop.lead", "shop.lead asks the user: Go on?", Some("q2"), &sessions, &mut type_into).unwrap();
+    copy_to_lead_locked_in(&dir, "pay@api", "pay@api asks the user: Which card?", Some("q3"), &sessions, &mut type_into).unwrap();
+    let main: Vec<String> = load_in(&dir).into_iter().filter(|message| message.to == LEAD_LABEL).map(|message| message.text).collect();
+    assert_eq!(main, ["pay@api asks the user: Which card?"], "the main lead copies only what its own tasks ask");
+    assert_eq!(typed.borrow().iter().map(|(pane, _)| pane.as_str()).collect::<Vec<_>>(), ["w5:p2"], "the project's task's question reaches its project lead, and the project lead's own question is copied to no one");
+    copy_to_lead_locked_in(&dir, "cart@api", "cart@api asked; the user answered: A", None, &sessions[..1], &mut |_, _, _| panic!("no project lead runs to type into")).unwrap();
+    assert!(load_in(&dir).iter().any(|message| message.to == "shop.lead" && message.held && message.text.contains("answered: A")), "with no project lead running the copy waits for it");
+    assert!(load_in(&dir).iter().all(|message| message.to != LEAD_LABEL || message.text.starts_with("pay@api")));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_main_leads_digest_holds_nothing_of_a_project_whatever_reached_the_log() {
+    let dir = state("project-digest");
+    shop_project(&dir);
+    let report = |id: &str, from: &str, text: &str| json!({ "id": id, "at": 1, "from": from, "to": LEAD_LABEL, "text": text, "state": "logged", "report": { "state": "needs-you", "next": "answer it" } });
+    write_log(&dir, &[
+        report("r1", "cart@api", "cart asks"),
+        report("r2", "pay@api", "pay asks"),
+        json!({ "id": "c1", "at": 2, "from": "kebbie", "to": LEAD_LABEL, "text": "cart@api asks the user: Which cart?", "state": "logged", "kind": "copy" }),
+        json!({ "id": "c2", "at": 2, "from": "kebbie", "to": LEAD_LABEL, "text": "shop.lead asks the user: Go on?", "state": "logged", "kind": "copy" }),
+        json!({ "id": "n1", "at": 3, "from": "kebbie", "to": LEAD_LABEL, "text": "kebbie's word on cart@api went to shop.lead.", "state": "logged", "fyi": true }),
+        json!({ "id": "m1", "at": 4, "from": "shop.lead", "to": "cart@api", "text": "Use the old cart", "state": "delivered" }),
+        json!({ "id": "m2", "at": 5, "from": USER_LABEL, "to": "shop.lead", "text": "Ship it", "state": "delivered" }),
+    ]);
+    let unread = unread_in(&dir).unwrap();
+    assert!(unread.contains("pay asks"), "{unread}");
+    assert!(["cart asks", "Which cart", "Go on", "went to shop.lead", "old cart", "Ship it"].iter().all(|said| !unread.contains(said)), "nothing of the project reaches the main lead: {unread}");
     fs::remove_dir_all(&dir).unwrap();
 }

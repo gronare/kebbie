@@ -994,7 +994,7 @@ fn to_task(address: &str, text: &str, copy: &str) -> Result<String> {
             format!("{address} has no session now; held, and delivered when it runs.")
         }
     };
-    messages::copy_to_lead_locked(copy, None, &sessions)?;
+    messages::copy_to_lead_locked(address, copy, None, &sessions)?;
     Ok(told)
 }
 

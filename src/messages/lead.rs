@@ -128,8 +128,8 @@ pub fn to_lead(what: ToLead, text: &str) -> Result<()> {
     if what == ToLead::RulesCheck {
         return ask_lead(text).map(|_| ());
     }
-    if let Some((lead, about)) = project_lead_named_in(&dir, what, text) {
-        return to_project_lead_about(&dir, &lead, &about, what, text);
+    if let Some((lead, _)) = project_lead_named_in(&dir, what, text) {
+        return to_project_lead_about(&dir, &lead, what, text);
     }
     to_lead_in(&dir, what, &crate::status::with_titles_in(&dir, text), &mut tell_lead)
 }
@@ -166,16 +166,11 @@ pub(super) fn project_lead_named_in(dir: &Path, what: ToLead, text: &str) -> Opt
     (lead != LEAD_LABEL && addresses.iter().all(|address| lead_for_in(dir, address) == lead)).then(|| (lead, first.to_string()))
 }
 
-fn to_project_lead_about(dir: &Path, lead: &str, about: &str, what: ToLead, text: &str) -> Result<()> {
+fn to_project_lead_about(dir: &Path, lead: &str, what: ToLead, text: &str) -> Result<()> {
     let text = crate::status::with_titles_in(dir, text);
     let sessions = peers::sessions().unwrap_or_default();
     let _lock = Lock::take(true)?;
-    to_project_lead_in(dir, lead, about, what, &text, &sessions, &mut crate::inbox::prompt)
-}
-
-// The main lead's whole word on a project's task: whose it is, and no event it could act on.
-pub(super) fn left_to(lead: &str, about: &str) -> String {
-    format!("kebbie's word on {about} went to {lead}: that project is its lead's, so leave it to {lead}.")
+    to_project_lead_in(dir, lead, what, &text, &sessions, &mut crate::inbox::prompt)
 }
 
 pub(super) fn to_lead_in(dir: &Path, what: ToLead, text: &str, ask: &mut dyn FnMut(&str, Option<&str>) -> Result<()>) -> Result<()> {
@@ -190,7 +185,7 @@ pub fn lead_for_in(dir: &Path, task: &str) -> String {
     crate::projects::answers_to(dir, task).filter(|project| crate::projects::load(dir, project).is_some()).map_or_else(|| LEAD_LABEL.to_string(), |project| crate::projects::lead_address(&project))
 }
 
-// kebbie's word about a task: a project's task goes to its project lead, typed into its chat as any message is, and the main lead keeps one line of it in its digest.
+// kebbie's word about a task: a project's task goes to its project lead alone, typed into its chat as any message is.
 pub fn to_lead_about(task: &str, what: ToLead, text: &str) -> Result<()> {
     if what == ToLead::RulesCheck {
         return ask_lead(text).map(|_| ());
@@ -200,12 +195,11 @@ pub fn to_lead_about(task: &str, what: ToLead, text: &str) -> Result<()> {
     if lead == LEAD_LABEL {
         return to_lead(what, text);
     }
-    to_project_lead_about(&dir, &lead, task, what, text)
+    to_project_lead_about(&dir, &lead, what, text)
 }
 
-pub(super) fn to_project_lead_in(dir: &Path, lead: &str, about: &str, what: ToLead, text: &str, sessions: &[Session], type_into: TypeInto) -> Result<()> {
-    reach_project_lead_in(dir, lead, text, what.kind(), sessions, type_into)?;
-    log_for_lead_in(dir, &left_to(lead, about), None)
+pub(super) fn to_project_lead_in(dir: &Path, lead: &str, what: ToLead, text: &str, sessions: &[Session], type_into: TypeInto) -> Result<()> {
+    reach_project_lead_in(dir, lead, text, what.kind(), sessions, type_into)
 }
 
 // A project lead hears its tasks' word live, so no timer polls for it; with no session it waits until the lead runs.
@@ -216,7 +210,7 @@ pub(super) fn reach_project_lead_in(dir: &Path, lead: &str, text: &str, kind: Op
     }
 }
 
-// A project's task's report, typed into its project lead's chat; the main lead sees it on the board.
+// A project's task's report, typed into its project lead's chat; its project's board shows it.
 pub fn to_project_lead(lead: &str, text: &str) -> Result<()> {
     let dir = state_dir()?;
     let sessions = peers::sessions().unwrap_or_default();
@@ -290,15 +284,29 @@ pub fn hold_for(from: &str, to: &str, text: &str, about: Option<&str>, kind: Opt
     append(&json!({ "id": id, "at": now(), "from": from, "to": to, "text": text, "state": "held", "about": about, "kind": kind }))
 }
 
-// The caller holds the lock. The lead's copy of what the user is asked (about that question, so a copy still held when it is answered is dropped) and answers on the board: typed into its chat while the user is away, so it can settle a question of method; otherwise given with the user's next prompt to it.
-pub fn copy_to_lead_locked(text: &str, about: Option<&str>, sessions: &[Session]) -> Result<()> {
-    let text = &crate::status::with_titles(text);
-    if crate::permit::away_since().is_none() {
-        return append(&json!({ "id": new_id("copy"), "at": now(), "from": "kebbie", "to": LEAD_LABEL, "text": text, "state": "logged", "kind": ToLead::QuestionCopy.kind(), "about": about }));
+// The caller holds the lock. The copy of what the user is asked about a task (about that question, so a copy still held when it is answered is dropped) and answers goes to that task's lead: a project's task's to its project lead, typed in as its word is; the main lead's while the user is away, so it can settle a question of method, else given with the user's next prompt; a project lead's own question to no one.
+pub fn copy_to_lead_locked(task: &str, text: &str, about: Option<&str>, sessions: &[Session]) -> Result<()> {
+    copy_to_lead_locked_in(&state_dir()?, task, text, about, sessions, &mut crate::inbox::prompt)
+}
+
+pub(super) fn copy_to_lead_locked_in(dir: &Path, task: &str, text: &str, about: Option<&str>, sessions: &[Session], type_into: TypeInto) -> Result<()> {
+    if crate::projects::of_lead(task).is_some() {
+        return Ok(());
+    }
+    let text = &crate::status::with_titles_in(dir, text);
+    let lead = lead_for_in(dir, task);
+    if lead != LEAD_LABEL {
+        return match sessions.iter().find(|session| session.address == lead) {
+            Some(session) => send_locked_in(dir, "kebbie", &[session], text, sessions, about, ToLead::QuestionCopy.kind(), type_into).map(|_| ()),
+            None => append_in(dir, &json!({ "id": new_id("held"), "at": now(), "from": "kebbie", "to": lead, "text": text, "state": "held", "about": about, "kind": ToLead::QuestionCopy.kind() }), ROTATE_BYTES),
+        };
+    }
+    if crate::permit::away_since_in(dir).is_none() {
+        return append_in(dir, &json!({ "id": new_id("copy"), "at": now(), "from": "kebbie", "to": LEAD_LABEL, "text": text, "state": "logged", "kind": ToLead::QuestionCopy.kind(), "about": about }), ROTATE_BYTES);
     }
     match sessions.iter().find(|session| session.address == LEAD_LABEL) {
-        Some(lead) => send_locked("kebbie", &[lead], text, sessions, about, ToLead::QuestionCopy.kind()).map(|_| ()),
-        None => hold_for("kebbie", LEAD_LABEL, text, about, ToLead::QuestionCopy.kind()),
+        Some(lead) => send_locked_in(dir, "kebbie", &[lead], text, sessions, about, ToLead::QuestionCopy.kind(), type_into).map(|_| ()),
+        None => append_in(dir, &json!({ "id": new_id("held"), "at": now(), "from": "kebbie", "to": LEAD_LABEL, "text": text, "state": "held", "about": about, "kind": ToLead::QuestionCopy.kind() }), ROTATE_BYTES),
     }
 }
 
@@ -324,11 +332,7 @@ pub fn ask_lead(text: &str) -> Result<String> {
     let lead = task.map_or_else(|| LEAD_LABEL.to_string(), |task| lead_for_in(&dir, task));
     let sessions = peers::sessions()?;
     let _lock = Lock::take(true)?;
-    let asked = ask_lead_in(&dir, &lead, text, &sessions, &mut crate::inbox::prompt, &|message, lead| lead.pane.as_deref().is_some_and(|pane| crate::typing::taken_by(pane, &part(message), message.at * 1000)))?;
-    if lead != LEAD_LABEL && !asked.starts_with(&format!("{lead} already has")) {
-        log_for_lead_in(&dir, &left_to(&lead, task.unwrap_or_default()), None)?;
-    }
-    Ok(asked)
+    ask_lead_in(&dir, &lead, text, &sessions, &mut crate::inbox::prompt, &|message, lead| lead.pane.as_deref().is_some_and(|pane| crate::typing::taken_by(pane, &part(message), message.at * 1000)))
 }
 
 // A check the lead lost (dropped at its inbox, or typed and never taken) is no longer pending, so it is asked again; with no lead running it waits for one, so the task never stands unchecked.
