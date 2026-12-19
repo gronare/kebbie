@@ -371,6 +371,7 @@ commands = ["answer", "prompt", "idea"]
 | `builds.commands` | `["cargo"]` | config.toml only | The commands that take a build slot: a program, and the words its arguments start with, such as `"npm run build"`. |
 | `disk.trim_below` | `"30 GB"` | config.toml only | Free space, as `"30 GB"` or `"15%"` of the disk, below which the keeper trims build output from worktrees nobody uses. See [Disk space](#disk-space). |
 | `disk.builds_below` | `"10 GB"` | config.toml only | Free space below which a task's build does not start. Below `disk.trim_below` when both use the same unit. See [Disk space](#disk-space). |
+| `disk.usable` | none | config.toml only | The space the disk under the worktrees can really hold, as `"180 GB"`, for a thinly provisioned disk whose storage runs out before the disk is full. The free space and both limits count within it. See [Disk space](#disk-space). |
 
 `ci.watch` needs origin on GitHub and `gh` logged in. `false` closes the task right after the push, as for a repo without useful CI. See [Watch CI after a push](../explanation/trunk-based.md#ci-after-the-push).
 
@@ -466,11 +467,14 @@ When the free space under a worktree is below `disk.builds_below`, a task's buil
 
 Each limit is free space in GB, as `"30 GB"`, or a share of the whole disk, as `"15%"`.
 
+A virtual machine's disk on thinly provisioned storage can run out before it is full: when the storage pool under it is shared and overbooked, writes fail while `df` still shows room. `disk.usable` gives the space the disk can really hold. kebbie then counts the free space as that size less what is used, never more than `df` shows, and a share such as `"15%"` counts of that size. The board's line and the lead's word show the free space counted that way.
+
 ```toml
 # ~/.config/kebbie/config.toml
 [disk]
 trim_below = "15%"
 builds_below = "10 GB"
+usable = "180 GB"
 ```
 
 `recover.enabled`: see [When the API stops a task](../explanation/lead-and-away-mode.md#when-the-api-stops-a-task).

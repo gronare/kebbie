@@ -47,6 +47,7 @@ pub struct Builds {
 pub struct Disk {
     pub trim_below: Option<crate::disk::Limit>,
     pub builds_below: Option<crate::disk::Limit>,
+    pub usable: Option<u64>,
 }
 
 pub const DEFAULT_BUILD_SLOTS: u32 = 1;
@@ -222,7 +223,12 @@ fn disk(table: &Table) -> Result<Disk> {
     };
     let (trim_below, builds_below) = (limit("trim_below")?, limit("builds_below")?);
     crate::disk::ordered(trim_below.unwrap_or(crate::disk::DEFAULT_TRIM_BELOW), builds_below.unwrap_or(crate::disk::DEFAULT_BUILDS_BELOW))?;
-    Ok(Disk { trim_below, builds_below })
+    let usable = match disk.get("usable").map(|value| value.as_str().map(|text| crate::disk::Limit::parse(text, "disk.usable"))) {
+        None => None,
+        Some(Some(Ok(crate::disk::Limit::Gb(gb)))) => Some(gb),
+        Some(_) => return Err("disk.usable: must be the space the disk can really hold, in GB, as \"180 GB\"".to_string()),
+    };
+    Ok(Disk { trim_below, builds_below, usable })
 }
 
 fn link_networks(table: &Table) -> Result<Option<Vec<LinkNetwork>>> {

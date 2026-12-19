@@ -73,8 +73,8 @@ impl Space {
     }
 }
 
-// What an unprivileged process may still write, as df's Avail column counts it.
-pub fn space(path: &Path) -> Option<Space> {
+// What an unprivileged process may still write, as df's Avail column counts it, and within disk.usable when it is set, as a thinly provisioned disk can run out before df says so.
+pub fn space_within(path: &Path, usable: Option<u64>) -> Option<Space> {
     use std::os::unix::ffi::OsStrExt;
     let name = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     // SAFETY: statvfs fills the zeroed struct this frame owns from a NUL-terminated path.
@@ -83,7 +83,16 @@ pub fn space(path: &Path) -> Option<Space> {
         return None;
     }
     let unit = stat.f_frsize as u64;
-    Some(Space { free: (stat.f_bavail as u64).saturating_mul(unit), total: (stat.f_blocks as u64).saturating_mul(unit) })
+    let total = (stat.f_blocks as u64).saturating_mul(unit);
+    let used = total.saturating_sub((stat.f_bfree as u64).saturating_mul(unit));
+    Some(within(Space { free: (stat.f_bavail as u64).saturating_mul(unit), total }, used, usable))
+}
+
+pub fn within(space: Space, used: u64, usable: Option<u64>) -> Space {
+    match usable {
+        Some(usable) if usable < space.total => Space { free: space.free.min(usable.saturating_sub(used)), total: usable },
+        _ => space,
+    }
 }
 
 // Where sccache keeps its cache: SCCACHE_DIR, else its default under the user's cache folder.
@@ -156,7 +165,18 @@ mod tests {
 
     #[test]
     fn the_space_of_a_real_folder_is_read() {
-        let space = space(&std::env::temp_dir()).unwrap();
+        let space = space_within(&std::env::temp_dir(), None).unwrap();
         assert!(space.total > 0 && space.free <= space.total);
+    }
+
+    #[test]
+    fn a_disk_counted_within_its_usable_size_has_what_is_left_of_that_free() {
+        let df = Space { free: 56 * GB, total: 242 * GB };
+        assert_eq!(within(df, 186 * GB, Some(180 * GB)), Space { free: 0, total: 180 * GB }, "the pool ran out at 186 GB used, though df showed 56 GB free");
+        assert_eq!(within(df, 150 * GB, Some(180 * GB)), Space { free: 30 * GB, total: 180 * GB });
+        assert!(within(df, 150 * GB, Some(180 * GB)).below(Limit::Percent(20)), "a share counts of the usable size: 30 GB is below 20% of 180 GB");
+        assert_eq!(within(Space { free: 5 * GB, total: 242 * GB }, 150 * GB, Some(180 * GB)).free, 5 * GB, "df's own free space when it is less");
+        assert_eq!(within(df, 186 * GB, None), df);
+        assert_eq!(within(df, 186 * GB, Some(500 * GB)), df, "a usable size above the disk's changes nothing");
     }
 }

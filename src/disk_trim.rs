@@ -231,6 +231,7 @@ fn record_and_tell(state: &Path, short: Option<&Short>, critical: Limit, now: u6
 
 pub fn tick(state: &Path) -> Vec<String> {
     let (limit, critical) = crate::config::disk_limits().unwrap_or((crate::disk::DEFAULT_TRIM_BELOW, crate::disk::DEFAULT_BUILDS_BELOW));
+    let usable = crate::config::disk_usable();
     let repos = crate::repo::pooled_checkouts();
     let builds = crate::builds::dir().ok();
     let building = |address: &str| building_in(&builds.as_deref().map(crate::builds::load).unwrap_or_default(), address);
@@ -240,7 +241,7 @@ pub fn tick(state: &Path) -> Vec<String> {
     };
     let world = World {
         trims: Path::new("/proc").is_dir(),
-        space: &crate::disk::space,
+        space: &|path: &Path| crate::disk::space_within(path, usable),
         disks: repos.iter().cloned().chain(crate::disk::build_cache()).collect(),
         seen: &|| seen_now(&repos),
         building: &building,

@@ -6,6 +6,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### What's new
 
+- disk.usable gives the space a thinly provisioned disk can really hold, such as a virtual machine's disk on an overbooked storage pool: kebbie counts free space and its disk limits within it, so trimming and the lead's warning start before the storage runs out.
 - A project's board opens the project's progress page with P: every landed task's card and screenshots, kept after it closes, beside what runs, what waits on you and its mocks.
 - kebbie notices when Codex has a newer model than the one your Codex profiles name, from Codex's model list and the model switches Codex offered you, and the board asks whether to move them: one ⏎ writes the new model in each profile.
 - A pushed task that waits only on your check sits under To check, last on the board, instead of Needs you: the header counts it apart, its row shows why only you can make it, and it sends no notice.

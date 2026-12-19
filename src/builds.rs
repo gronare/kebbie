@@ -39,6 +39,7 @@ pub struct Queue {
     pub turns: Vec<Turn>,
     pub ticked: u64,
     pub builds_below: Option<crate::disk::Limit>,
+    pub usable: Option<u64>,
     pub low_disk: Vec<String>,
 }
 
@@ -236,7 +237,7 @@ pub fn holding(holders: &[Holder], turns: &[Turn]) -> String {
     parts.join("; ")
 }
 
-// The keeper publishes the limit in the queue, as a sandboxed task reads no config, and the guard measures the disk under the build itself.
+// The keeper publishes the limit and disk.usable in the queue, as a sandboxed task reads no config, and the guard measures the disk under the build itself.
 pub fn disk_refusal(space: Option<crate::disk::Space>, limit: Option<crate::disk::Limit>) -> Option<String> {
     let (space, limit) = (space?, limit?);
     space.below(limit).then(|| format!("{REFUSED}the disk under this worktree has {} free, below the {} a build needs (disk.builds_below), {NO_DISK} The keeper trims build output from worktrees nobody uses when the disk runs low; free space and build again.", crate::disk::gb(space.free), limit.shown()))
@@ -419,10 +420,12 @@ pub fn tick_now() -> Result<Vec<String>> {
     let (slots, commands) = crate::config::build_settings().unwrap_or_else(|_| (crate::config::DEFAULT_BUILD_SLOTS, crate::config::DEFAULT_BUILD_COMMANDS.map(str::to_string).to_vec()));
     let heads = crate::lead::state_dir().map(|state| crate::tasks::push_heads(&state, &crate::messages::load())).unwrap_or_default();
     let builds_below = crate::config::disk_limits().map_or(crate::disk::DEFAULT_BUILDS_BELOW, |(_, builds_below)| builds_below);
-    let low = low_disk(builds_below);
+    let usable = crate::config::disk_usable();
+    let low = low_disk(builds_below, usable);
     let told = with_queue(&dir, |queue| {
         queue.low_disk = queue.line.iter().filter(|address| low.contains(address)).cloned().collect();
         queue.builds_below = Some(builds_below);
+        queue.usable = usable;
         queue.tick(slots, &commands, &heads, |id| alive_in(&dir, id), crate::messages::now())
     })?;
     if told.is_empty() {
@@ -442,8 +445,8 @@ pub fn tick_now() -> Result<Vec<String>> {
 }
 
 // The tasks whose own worktree's disk is below the limit, as the guard would refuse their build; read outside the queue's lock and matched to the line inside it, and the task list is read only when some pooled disk is low.
-fn low_disk(builds_below: crate::disk::Limit) -> Vec<String> {
-    let low = |path: &Path| crate::disk::space(path).is_some_and(|space| space.below(builds_below));
+fn low_disk(builds_below: crate::disk::Limit, usable: Option<u64>) -> Vec<String> {
+    let low = |path: &Path| crate::disk::space_within(path, usable).is_some_and(|space| space.below(builds_below));
     if !crate::repo::pooled_checkouts().iter().any(|repo| low(repo)) {
         return Vec::new();
     }
@@ -656,7 +659,7 @@ pub fn guard(argv: &[String]) -> ExitCode {
     let gated = std::env::var_os(HELD_VAR).is_none() && queue.is_ok() && builds(program, args, &loaded.commands());
     let address = if gated { task_address() } else { None };
     let (Ok(dir), Some(address)) = (queue, address) else { return exit_of(run(&mut command), program) };
-    if let Some(refusal) = disk_refusal(std::env::current_dir().ok().and_then(|cwd| crate::disk::space(&cwd)), loaded.builds_below) {
+    if let Some(refusal) = disk_refusal(std::env::current_dir().ok().and_then(|cwd| crate::disk::space_within(&cwd, loaded.usable)), loaded.builds_below) {
         eprintln!("{refusal}");
         return ExitCode::from(QUEUED_EXIT);
     }

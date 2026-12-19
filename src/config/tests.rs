@@ -779,6 +779,7 @@ fn sample(entry: &Entry) -> String {
     }
     match &entry.kind {
         _ if entry.key == "ci.deploy_window" => "\"08:00-17:00\"".to_string(),
+        _ if entry.key == "disk.usable" => "\"180 GB\"".to_string(),
         _ if entry.key == "push.branch" => "\"feature/{task}\"".to_string(),
         _ if entry.key == "push.then" => "[\"ops:pin\"]".to_string(),
         _ if entry.key.starts_with("push.") => {
@@ -797,7 +798,7 @@ fn sample(entry: &Entry) -> String {
 fn each_keys_scope_is_the_files_that_take_it_and_what_its_text_says() {
     let loaded = Loaded { machine: PathBuf::from("/nowhere/config.toml"), repo: None, settings: settings(&Worktree::default(), &Machine::default()) };
     let all = entries(&loaded);
-    assert_eq!(all.len(), 76);
+    assert_eq!(all.len(), 77);
     for entry in all {
         let (section, field) = entry.key.rsplit_once('.').unwrap();
         let text = format!("[{section}]\n{field} = {}\n", sample(&entry));
@@ -1161,4 +1162,17 @@ fn review_auto_suggest_says_the_lead_hears_the_suggestion_and_sends_a_review_onl
 fn hub_ideas_machine_says_it_writes_out_every_new_backlog_item_not_only_the_phones_ideas() {
     let about = about("hub.ideas_machine");
     assert!(about.starts_with("The machine.name of the machine that writes out new backlog items, from your phone and, when the backlog is the vault, from kebbie backlog add and n on your other machines") && about.contains("one it has not taken within 5 minutes is added where you added it"), "{about}");
+}
+
+#[test]
+fn the_usable_size_of_the_disk_is_read_in_gb_and_anything_else_is_refused() {
+    let dir = scratch("disk-usable");
+    let config = dir.join("config.toml");
+    std::fs::write(&config, "[disk]\nusable = \"180 GB\"\n").unwrap();
+    assert_eq!(load_machine(&config).unwrap().disk.usable, Some(180));
+    assert!(check_machine(&config).unwrap().1.is_empty(), "disk.usable is a key kebbie knows");
+    for wrong in ["\"75%\"", "180", "\"lots\""] {
+        std::fs::write(&config, format!("[disk]\nusable = {wrong}\n")).unwrap();
+        assert!(load_machine(&config).unwrap_err().contains("disk.usable: must be the space the disk can really hold, in GB"), "{wrong}");
+    }
 }

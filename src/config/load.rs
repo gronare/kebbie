@@ -55,6 +55,11 @@ pub fn disk_limits() -> Result<(crate::disk::Limit, crate::disk::Limit)> {
     Ok((disk.trim_below.unwrap_or(crate::disk::DEFAULT_TRIM_BELOW), disk.builds_below.unwrap_or(crate::disk::DEFAULT_BUILDS_BELOW)))
 }
 
+// The bytes a disk can really hold (disk.usable), when that is less than its size says.
+pub fn disk_usable() -> Option<u64> {
+    load_machine(&path()).ok()?.disk.usable.map(|gb| gb.saturating_mul(1_000_000_000))
+}
+
 // Whether new ideas from your devices go to this machine first: hub.ideas_machine names it.
 pub fn is_idea_machine() -> bool {
     load_machine(&path()).ok().is_some_and(|machine| names_itself(&machine, &short_hostname()))

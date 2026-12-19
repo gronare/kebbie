@@ -36,7 +36,7 @@ const SECTION_KEYS: [(&str, &[&str]); 28] = [
     ("restart", &["idle_minutes", "auto", "lead_context"]),
     ("keeper", &["enabled"]),
     ("builds", &["slots", "commands"]),
-    ("disk", &["trim_below", "builds_below"]),
+    ("disk", &["trim_below", "builds_below", "usable"]),
     ("recover", &["enabled"]),
     ("report", &["signals", "text", "enabled", "inbox_token"]),
     ("issues", &["propose"]),
