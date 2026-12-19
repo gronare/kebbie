@@ -37,11 +37,84 @@ pub fn refusal(runner: &str, kebbie: &str) -> String {
     format!("kebbie refuses `{runner}` in a lead's own session, in the foreground or as a background job: a test run or a build takes minutes, and the lead's session stays free for its tasks' messages and the user's word. Whether a task's branch is green is in the runs kebbie recorded for it: `{kebbie} evidence <task>` lists them newest first, each with its result and whether it covers the commit checked out now. When none covers it, ask the task to run its tests with `{kebbie} tell <task> \"...\"`. Work no task holds goes to an agent you start with the Agent tool, which runs it apart from your session, or to a task you start.")
 }
 
-pub fn answer(payload: &Payload, kebbie: &str) -> Option<String> {
-    own_run(payload).map(|runner| refusal(&runner, kebbie))
+// The herdr commands that add a pane, a tab or a Space, which a lead would keep a standing surface in beside its board and chat.
+const SURFACES: [[&str; 2]; 4] = [["pane", "split"], ["tab", "create"], ["workspace", "create"], ["worktree", "create"]];
+
+// The herdr command a lead's Bash command would add a surface with, as `herdr pane split`, in any command of the line: behind wrappers and assignments, in a subshell, a `bash -c` script or a command substitution.
+pub fn own_surface(payload: &Payload) -> Option<String> {
+    surface_in(payload.command()?)
 }
 
-// A project lead's PreToolUse hook on Bash: a test run or a build in its own session is refused.
+fn surface_in(line: &str) -> Option<String> {
+    use crate::evidence::shell::{piece, pieces, unwrap, Piece};
+    pieces(line).into_iter().find_map(|(text, _)| {
+        substitutions(text).iter().find_map(|inner| surface_in(inner)).or_else(|| match piece(text) {
+            Piece::Simple(simple) => herdr_surface(unwrap(simple)),
+            Piece::Nested(inner) => surface_in(&inner),
+            Piece::Hidden(_, after) => surface_in(after),
+            Piece::Setup => None,
+        })
+    })
+}
+
+// The scripts of a command's `$(…)` and backtick substitutions, which the shell runs even inside double quotes.
+fn substitutions(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let (mut found, mut at, mut single) = (Vec::new(), 0, false);
+    while at < chars.len() {
+        match chars[at] {
+            '\'' => single = !single,
+            '$' if !single && chars.get(at + 1) == Some(&'(') => {
+                let mut depth = 0;
+                let close = (at + 1..chars.len()).find(|&end| {
+                    depth += match chars[end] { '(' => 1, ')' => -1, _ => 0 };
+                    depth == 0
+                });
+                let end = close.unwrap_or(chars.len());
+                found.push(chars[at + 2..end].iter().collect());
+                at = end;
+            }
+            '`' if !single => {
+                let end = (at + 1..chars.len()).find(|&end| chars[end] == '`').unwrap_or(chars.len());
+                found.push(chars[at + 1..end].iter().collect());
+                at = end;
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    found
+}
+
+fn herdr_surface(simple: &str) -> Option<String> {
+    let words = crate::evidence::shell::split_words(simple);
+    let (herdr, rest) = words.split_first()?;
+    if Path::new(herdr).file_name().is_none_or(|name| name != "herdr") {
+        return None;
+    }
+    let mut named = Vec::new();
+    let mut rest = rest.iter();
+    while let Some(word) = rest.next() {
+        match *word {
+            "--session" | "--machine" | "--remote" => {
+                rest.next();
+            }
+            word if word.starts_with('-') => {}
+            word => named.push(word),
+        }
+    }
+    SURFACES.iter().find(|surface| named.starts_with(&surface[..])).map(|surface| format!("herdr {} {}", surface[0], surface[1]))
+}
+
+pub fn surface_refusal(surface: &str) -> String {
+    format!("kebbie refuses `{surface}` in a lead's own session: the lead's Space holds the board and the chat alone, and the board is where the user sees what needs them and what runs. A standing status, in a pane of yours or repeated in every reply, repeats the board and takes the screen where the user types. Say what is new for the user once, in your reply at the end of the turn, and leave what stands to the board.")
+}
+
+pub fn answer(payload: &Payload, kebbie: &str) -> Option<String> {
+    own_run(payload).map(|runner| refusal(&runner, kebbie)).or_else(|| own_surface(payload).map(|surface| surface_refusal(&surface)))
+}
+
+// A project lead's PreToolUse hook on Bash: a test run, a build or a surface of its own in its Space is refused.
 pub fn hook(input: &str) -> String {
     let kebbie = crate::peers::kebbie_command().unwrap_or_else(|_| "kebbie".to_string());
     crate::hooks::Answer::deny_if(answer(&Payload::parse(input), &kebbie)).render()
@@ -114,5 +187,34 @@ mod tests {
         let lead = crate::sh::test_dir("lead-runs-project");
         let answer = crate::hooks::Answer::deny_if(answer(&bash("cargo test", &lead, false), "/bin/kebbie")).render();
         assert!(answer.contains("\"deny\"") && answer.contains("/bin/kebbie evidence <task>"), "{answer}");
+    }
+
+    #[test]
+    fn a_lead_cannot_open_a_standing_pane_tab_or_space_of_its_own() {
+        let lead = crate::sh::test_dir("lead-runs-surface");
+        for (command, surface) in [
+            ("herdr pane split w1:p2 --direction down --ratio 0.25", "herdr pane split"),
+            ("cd /x && herdr pane split $HERDR_PANE_ID --direction down", "herdr pane split"),
+            ("/usr/local/bin/herdr --session main tab create --label status", "herdr tab create"),
+            ("herdr workspace create --cwd /x --label status; herdr pane run w2:p1 'watch kebbie next'", "herdr workspace create"),
+            ("pane=$(herdr pane split w1:p2 --direction down | jq -r .result.pane.pane_id)", "herdr pane split"),
+            ("echo \"made $(herdr pane split w1:p2)\"", "herdr pane split"),
+            ("p=`herdr pane split w1:p2`", "herdr pane split"),
+            ("X=1 herdr tab create", "herdr tab create"),
+            ("timeout 5 herdr pane split w1:p2", "herdr pane split"),
+            ("env herdr pane split w1:p2", "herdr pane split"),
+            ("bash -c 'herdr pane split w1:p2 --direction down'", "herdr pane split"),
+            ("(cd /x && herdr worktree create status)", "herdr worktree create"),
+        ] {
+            assert_eq!(own_surface(&bash(command, &lead, false)).as_deref(), Some(surface), "{command} went through");
+        }
+        let input = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "herdr pane split w1:p2 --direction down" }, "cwd": lead }).to_string();
+        let main = crate::lead::tool_answer_on(Some(&lead), &crate::permit::Caller::Lead, None, &input, 1, true);
+        assert!(main.contains("\"deny\"") && main.contains("`herdr pane split` in a lead's own session") && main.contains("board"), "the main lead: {main}");
+        let project = crate::hooks::Answer::deny_if(answer(&bash("herdr pane split w1:p2 --direction down", &lead, false), "/bin/kebbie")).render();
+        assert!(project.contains("\"deny\""), "the project lead: {project}");
+        for command in ["herdr agent read w1:p2 --source recent-unwrapped --lines 120", "herdr pane list", "herdr workspace list", "echo 'herdr pane split' && git log -1", "grep -rn 'pane split' src", "/opt/kebbie tell t \"a lead must not run herdr pane split\"", "echo '$(herdr pane split w1:p2)'"] {
+            assert_eq!(own_surface(&bash(command, &lead, false)), None, "{command} adds no surface");
+        }
     }
 }

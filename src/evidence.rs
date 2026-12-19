@@ -13,7 +13,7 @@ use crate::repo::{default_branch, git, is_clean, main_checkout, name_of};
 use crate::sh::Result;
 use crate::tasks;
 
-mod shell;
+pub(crate) mod shell;
 
 pub const DEFAULT_COMMANDS: [&str; 16] = [
     "cargo test", "cargo nextest", "bin/rails test", "bundle exec rails test", "bundle exec rspec", "bin/rspec", "rspec",
