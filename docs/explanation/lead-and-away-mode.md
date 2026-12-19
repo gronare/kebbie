@@ -47,8 +47,6 @@ Without an inbox, kebbie types the message into the lead's pane, and only when i
 
 A message reaches the lead between its tool calls, so a test suite or a build in its own session holds every task's message and your word until it ends. kebbie's hook on the lead's Bash refuses such a command, in the foreground and as a background job alike: the repo's test commands (the built-in list, `task.test_commands`, `tests.full_command` and `tests.lint_command` of the repo it runs in) and builds such as `cargo build`, `cargo clippy`, `npm run build` or `make`. The refusal points the lead to `kebbie evidence <task>`, the runs kebbie recorded for the task and whether they cover its commit, and has a new run go to the task or to an agent the lead starts, whose commands kebbie lets through. A project's lead gets the same hook (`kebbie hook lead-runs`), from its next start.
 
-The lead's Space holds its board and its chat alone. The same hook refuses the lead a pane, a tab or a Space of its own (`herdr pane split`, `herdr tab create`, `herdr workspace create`, `herdr worktree create`), so no lead keeps a standing status beside its chat that repeats the board and takes the bottom of the screen where you type. Reading a pane (`herdr agent read`, `herdr pane list`) goes through. A project lead writes where the project stands to its board with `kebbie project standing`, so its chat says only what changed.
-
 ## It writes at the end of a turn
 
 The lead works without narrating its steps: Claude Code folds its tool calls, and ctrl+o shows all of it. It writes once, when the turn ends, in 1 to 3 lines:

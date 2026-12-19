@@ -107,7 +107,7 @@ mod tests {
     }
 
     fn shop(from: Option<&str>) -> Project {
-        Project { name: "shop".to_string(), goal: "A shop that sells prints".to_string(), from: from.map(str::to_string), repos: vec!["api".to_string(), "web".to_string()], started: 7, questions: None, standing: None }
+        Project { name: "shop".to_string(), goal: "A shop that sells prints".to_string(), from: from.map(str::to_string), repos: vec!["api".to_string(), "web".to_string()], started: 7, questions: None }
     }
 
     #[test]
@@ -118,16 +118,6 @@ mod tests {
         let shipped = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("roles/project-lead.md")).unwrap();
         let filled = role_text(&shipped, &shop(None), "/bin/kebbie", "Swedish");
         assert!(!filled.contains('{') && filled.contains("--project shop"), "every placeholder of roles/project-lead.md is filled: {filled}");
-    }
-
-    #[test]
-    fn the_project_lead_keeps_its_standing_on_the_board_and_out_of_every_reply() {
-        let shipped = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("roles/project-lead.md")).unwrap();
-        let filled = role_text(&shipped, &shop(None), "/bin/kebbie", "Swedish");
-        let voice = &filled[filled.find("## Your voice").unwrap()..];
-        assert!(!voice.contains("End every turn with where the project stands"), "a reply that repeats the standing buries what changed: {voice}");
-        assert!(voice.contains("never in this chat") && voice.contains("kebbie project standing shop"), "the standing has its place on the board, written by the lead: {voice}");
-        assert!(ALLOWED.contains(&"project"), "the lead may run kebbie project standing without a prompt");
     }
 
     #[test]

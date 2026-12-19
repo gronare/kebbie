@@ -13,13 +13,6 @@ pub struct Project {
     pub repos: Vec<String>,
     pub started: u64,
     pub questions: Option<Vec<String>>,
-    pub standing: Option<Standing>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Standing {
-    pub text: String,
-    pub at: u64,
 }
 
 impl Project {
@@ -28,7 +21,7 @@ impl Project {
     }
 
     fn to_json(&self) -> Value {
-        json!({ "name": self.name, "goal": self.goal, "from": self.from, "repos": self.repos, "started": self.started, "questions": self.questions, "standing": self.standing.as_ref().map(|standing| json!({ "text": standing.text, "at": standing.at })) })
+        json!({ "name": self.name, "goal": self.goal, "from": self.from, "repos": self.repos, "started": self.started, "questions": self.questions })
     }
 
     fn of_json(value: &Value) -> Option<Project> {
@@ -40,7 +33,6 @@ impl Project {
             repos: value["repos"].as_array().into_iter().flatten().filter_map(|repo| repo.as_str().map(str::to_string)).collect(),
             started: value["started"].as_u64().unwrap_or_default(),
             questions: value["questions"].as_array().map(|questions| questions.iter().filter_map(|question| question.as_str().map(str::to_string)).collect()),
-            standing: value["standing"]["text"].as_str().map(|text| Standing { text: text.to_string(), at: value["standing"]["at"].as_u64().unwrap_or_default() }),
         })
     }
 }
@@ -220,7 +212,7 @@ pub fn start(state: &Path, wanted: &Start, now: u64, repo_ready: &dyn Fn(&str) -
     }
     let repos = wanted.repos.iter().map(|repo| crate::repo::folder_name(repo).map(|_| repo_ready(repo).unwrap_or_else(|_| repo.to_string()))).collect::<Result<Vec<_>>>()?;
     let questions = from.map(|from| crate::project_questions::kept_at_start(from, read_note)).transpose()?;
-    let project = Project { name: wanted.name.to_string(), goal: goal.unwrap_or_default().to_string(), from: from.map(str::to_string), repos, started: now, questions, standing: None };
+    let project = Project { name: wanted.name.to_string(), goal: goal.unwrap_or_default().to_string(), from: from.map(str::to_string), repos, started: now, questions };
     save(state, &project)?;
     Ok(project)
 }
@@ -271,9 +263,6 @@ pub fn shown(state: &Path, name: &str, repo_ready: &dyn Fn(&str) -> Result<Strin
         lines.push(format!("  to create  {}", to_create_said(&missing)));
     }
     lines.push(format!("  lead   {}", project.lead_address()));
-    if let Some(standing) = &project.standing {
-        lines.push(format!("  standing  {} ({} ago)", standing.text, crate::messages::age(standing.at)));
-    }
     if let Some(questions) = &project.questions {
         lines.push(format!("  open questions for you  {}", open_questions(questions)));
     }
@@ -316,29 +305,6 @@ fn repo_ready(name: &str) -> Result<String> {
     Ok(crate::repo::name_of(&repo))
 }
 
-const STANDING_USAGE: &str = "kebbie project standing <name> \"<the milestone under way, the scenarios that hold, the next step>\"";
-
-// The standing is the project's board line, so the lead's chat never has to carry it; only its own lead, the main lead or the user writes it.
-pub fn set_standing(state: &Path, caller: &crate::permit::Caller, name: &str, text: &str, now: u64) -> Result<Project> {
-    use crate::permit::Caller;
-    match caller {
-        Caller::User | Caller::Hub { .. } | Caller::Lead => {}
-        Caller::ProjectLead(own) if own == name => {}
-        other => return Err(format!("the standing of {name} is its lead's to write; {} cannot", crate::permit::describe(other))),
-    }
-    let text = text.trim();
-    if text.is_empty() {
-        return Err(format!("Give the standing: {STANDING_USAGE}"));
-    }
-    if text.contains('\n') {
-        return Err(format!("The standing is the one line its board shows: write it without line breaks. {STANDING_USAGE}"));
-    }
-    let mut project = load(state, name).ok_or_else(|| format!("No open project {name}; kebbie project lists them"))?;
-    project.standing = Some(Standing { text: text.to_string(), at: now });
-    save(state, &project)?;
-    Ok(project)
-}
-
 pub fn command(words: &[String], from: Option<&str>, repos: &[&str]) -> Result<String> {
     let state = crate::lead::state_dir()?;
     match (words.first().map(String::as_str), words.get(1)) {
@@ -355,9 +321,8 @@ pub fn command(words: &[String], from: Option<&str>, repos: &[&str]) -> Result<S
             format!("Closed the project {}.{shut}", project.name)
         }),
         (Some("show"), Some(name)) => shown(&state, name, &repo_ready),
-        (Some("standing"), Some(name)) => set_standing(&state, &crate::permit::caller(), name, &words[2..].join(" "), crate::messages::now()).map(|project| format!("{}'s board shows its standing now: {}", project.name, project.standing.map(|standing| standing.text).unwrap_or_default())),
-        (Some(name), None) if !["start", "open", "close", "show", "standing"].contains(&name) => shown(&state, name, &repo_ready),
-        _ => Err(format!("{START_USAGE}; kebbie project lists the open projects, kebbie project show <name> shows one, kebbie project open <name> opens its lead's Space again, kebbie project close <name> closes it, {STANDING_USAGE} puts the project's standing on its board")),
+        (Some(name), None) if !["start", "open", "close", "show"].contains(&name) => shown(&state, name, &repo_ready),
+        _ => Err(format!("{START_USAGE}; kebbie project lists the open projects, kebbie project show <name> shows one, kebbie project open <name> opens its lead's Space again, kebbie project close <name> closes it")),
     }
 }
 
@@ -465,25 +430,6 @@ mod tests {
         assert_eq!(lead_of(&state, "cart@api", "pay@api", &both), None, "a task is told as named");
         assert_eq!(lead_of(&state, "pay@api", "lead", &both), None, "a task outside the project tells the main lead");
         assert_eq!(lead_of(&state, "cart@api", "lead", &[session("lead")]), None, "with its Space closed the main lead hears it");
-    }
-
-    #[test]
-    fn a_project_keeps_the_standing_its_own_lead_writes_and_refuses_it_to_anyone_else() {
-        use crate::permit::Caller;
-        let state = crate::sh::test_dir("projects-standing");
-        start_in(&state, "shop", Some("A shop"), None, &["api"]).unwrap();
-        crate::state::write(&file(&state, "billing"), json!({ "name": "billing", "goal": "Invoices", "repos": ["api"], "started": 3 }).to_string()).unwrap();
-        assert_eq!(load(&state, "billing").map(|project| project.standing), Some(None), "a project kept before standings loads with none");
-        let wrote = set_standing(&state, &Caller::ProjectLead("shop".to_string()), "shop", "  Milestone 2 of 4: 9 of 14 scenarios hold; next the cart  ", 1_000).unwrap();
-        assert_eq!(wrote.standing, Some(Standing { text: "Milestone 2 of 4: 9 of 14 scenarios hold; next the cart".to_string(), at: 1_000 }));
-        assert_eq!(load(&state, "shop").and_then(|project| project.standing).map(|standing| standing.at), Some(1_000), "the standing is kept in the project's file");
-        assert!(shown(&state, "shop", &ready).unwrap().contains("standing  Milestone 2 of 4: 9 of 14 scenarios hold; next the cart"));
-        assert!(set_standing(&state, &Caller::ProjectLead("billing".to_string()), "shop", "mine now", 2_000).unwrap_err().contains("its lead's to write"), "another project's lead writes only its own");
-        assert!(set_standing(&state, &Caller::Task("cart@api".to_string()), "shop", "done", 2_000).is_err(), "a task never writes its project's standing");
-        assert!(set_standing(&state, &Caller::ProjectLead("shop".to_string()), "shop", "line one\nline two", 2_000).unwrap_err().contains("one line"));
-        assert!(set_standing(&state, &Caller::ProjectLead("shop".to_string()), "shop", "  ", 2_000).is_err());
-        assert!(set_standing(&state, &Caller::Lead, "shop", "Milestone 3 of 4", 3_000).is_ok() && set_standing(&state, &Caller::User, "gone", "x", 3_000).is_err());
-        assert_eq!(load(&state, "shop").and_then(|project| project.standing).map(|standing| standing.text).as_deref(), Some("Milestone 3 of 4"), "a refused write leaves the last standing");
     }
 
     #[test]

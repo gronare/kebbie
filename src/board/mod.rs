@@ -275,7 +275,6 @@ struct App {
     restart_auto: bool,
     machine_lines: Vec<String>,
     overdue_promises: Vec<(String, u64)>,
-    standing: Option<crate::projects::Standing>,
     lead_restarter: Updater,
     lead_fresh_starter: Updater,
     lead_checker: std::sync::Arc<dyn Fn() -> Result<()> + Send + Sync>,
@@ -661,27 +660,6 @@ impl App {
 
     fn promises_line_for(&self, width: usize) -> Option<String> {
         crate::tasks::promises_overdue_line(&self.overdue_promises, clock::now(), width)
-    }
-
-    // A project's board carries its standing, so its lead's chat says only what changed; it wraps rather than lose its next step in a narrow pane.
-    fn standing_lines_for(&self, width: usize) -> Vec<String> {
-        let Some(project) = self.project.as_deref() else { return Vec::new() };
-        let line = match &self.standing {
-            Some(standing) => format!("▤ {project}: {} · {}", standing.text, crate::messages::age_at(standing.at, clock::now())),
-            None => format!("▤ {project}: no standing yet; its lead writes it with kebbie project standing {project}"),
-        };
-        let mut lines: Vec<String> = Vec::new();
-        for word in line.split_whitespace() {
-            match lines.last_mut() {
-                Some(last) if ratatui::text::Span::raw(format!("{last} {word}")).width() <= width => *last = format!("{last} {word}"),
-                _ => lines.push(word.to_string()),
-            }
-        }
-        if lines.len() > STANDING_ROWS {
-            let rest = lines.split_off(STANDING_ROWS - 1).join(" ");
-            lines.push(rest);
-        }
-        lines.iter().map(|line| crate::board::widgets::cut(line, width)).collect()
     }
 
     fn lead_line(&self) -> Option<String> {
@@ -1424,7 +1402,7 @@ impl App {
             graphics: Graphics::Off, images: HashMap::new(), cell_guessed: false, viewer: None, focus_tint: background::focus_tint(None), decoded: HashMap::new(), image_requests: None, image_results: None, plans: HashMap::new(), plan_links: HashMap::new(), plan_reads: Default::default(), card_read: None, card_reader: false,
             updates: Vec::new(), updater: std::sync::Arc::new(|| update::run(&crate::doctor::Env::current().claude_dir, false, &crate::release::Request::Channel).map(|outcome| outcome.details.join("\n"))), update: None, progress_file: None, recheck: None, stale: Vec::new(), stale_at: 0, restart_after_update: false,
             agent_offer: None, model_offer: None, model_later: Vec::new(), agent_mode: std::sync::Arc::new(|| config::agent_updates_in(&config::path())), installer: agent_updates::default_install(),
-            filter: None, ctrl_c: None, go_again: None, notice: None, lead_chat: None, restart_auto: true, machine_lines: Vec::new(), overdue_promises: Vec::new(), standing: None, lead_restarter: std::sync::Arc::new(crate::lead_restart::restart_now), lead_fresh_starter: std::sync::Arc::new(crate::lead_restart::fresh_now), lead_checker: std::sync::Arc::new(crate::lead::restart_refusal), lead_restarted: std::sync::Arc::default(), lead_context: None, lead_context_limit: crate::config::DEFAULT_LEAD_CONTEXT, restart_why: String::new(), devices: Vec::new(), subject: None, shown: None, toast: None, hub_paths: None, hub_banner: None,
+            filter: None, ctrl_c: None, go_again: None, notice: None, lead_chat: None, restart_auto: true, machine_lines: Vec::new(), overdue_promises: Vec::new(), lead_restarter: std::sync::Arc::new(crate::lead_restart::restart_now), lead_fresh_starter: std::sync::Arc::new(crate::lead_restart::fresh_now), lead_checker: std::sync::Arc::new(crate::lead::restart_refusal), lead_restarted: std::sync::Arc::default(), lead_context: None, lead_context_limit: crate::config::DEFAULT_LEAD_CONTEXT, restart_why: String::new(), devices: Vec::new(), subject: None, shown: None, toast: None, hub_paths: None, hub_banner: None,
             comments: Vec::new(), comment_panel: Default::default(), ask_focus: None, comment_dir: None, copier: comments::default_copier(), reopener: comments::default_reopener(), pusher: jobs::live_pusher(), jobs: Vec::new(), outcomes: Vec::new(), dropper: jobs::live_dropper(), lead_teller: std::sync::Arc::new(crate::backlog_file::tell_lead), telling_drafts: Default::default(),
             subtask_row: None, subtask_io: Default::default(), reads: Default::default(), loads: Default::default(), space_repos: Default::default(), new_io: Default::default(), beside: Default::default(),
         }
@@ -1437,8 +1415,6 @@ fn runs_routines(overlay: bool, project: Option<&str>) -> bool {
 }
 
 // A project's board asks only what its lead and its tasks ask; the main board leaves a folded project's questions to its line, which counts them.
-const STANDING_ROWS: usize = 3;
-
 fn of_project(project: Option<&str>, tasks: &[Item], questions: Vec<Message>) -> (Vec<Message>, Vec<(String, usize)>) {
     let project_of = |question: &Message| crate::projects::of_lead(&question.from).map(str::to_string).or_else(|| tasks.iter().find(|item| { let address = subtasks::address_of(item); question.from == address || crate::questions::kebbies_about(question, &address) }).and_then(|item| item.project.clone()));
     let Some(project) = project else {
@@ -1593,7 +1569,6 @@ pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
                         app.restart_auto = snapshot.restart_auto;
                         app.machine_lines = snapshot.machine;
                         app.overdue_promises = snapshot.overdue_promises;
-                        app.standing = snapshot.standing;
                         app.lead_context = snapshot.lead_context;
                         app.lead_context_limit = snapshot.lead_context_limit;
                         app.devices = snapshot.devices;
@@ -1828,28 +1803,6 @@ mod tests {
         let (kept, counts) = of_project(None, &main.tasks, questions);
         assert_eq!(kept.iter().map(|question| question.from.as_str()).collect::<Vec<_>>(), ["other@web", "billing.lead"], "the main board leaves shop's questions to its line, and a project with no line keeps its lead's row");
         assert_eq!(counts, [("shop".to_string(), 2)]);
-    }
-
-    #[test]
-    fn a_projects_board_shows_its_standing_above_the_tasks_in_the_pane_beside_its_lead() {
-        let standing_row = |rows: &[String]| rows.iter().find(|row| row.contains("▤ shop:")).cloned();
-        let mut app = test_app(Vec::new());
-        assert_eq!(standing_row(&render(&mut app, 200, 20).0), None, "the main board has no project standing");
-        app.project = Some("shop".to_string());
-        assert!(standing_row(&render(&mut app, 90, 20).0).is_some_and(|row| row.contains("no standing yet") && row.contains("kebbie project")), "a project with none says who writes it");
-        app.standing = Some(crate::projects::Standing { text: "Milestone 2 of 4: 9 of 14 scenarios hold; next the cart".to_string(), at: clock::now() - 3 * 3600 });
-        let row = standing_row(&render(&mut app, 90, 20).0).unwrap_or_default();
-        assert!(row.contains("Milestone 2 of 4: 9 of 14 scenarios hold") && row.contains("3h"), "{row}");
-        let rows = render(&mut app, 44, 20).0;
-        let first = rows.iter().position(|row| row.contains("▤ shop:")).unwrap();
-        let wrapped = rows[first..first + 3].join(" ");
-        assert!(wrapped.contains("next the cart · 3h"), "a narrow pane wraps the standing and keeps its next step and age: {rows:?}");
-        app.standing = Some(crate::projects::Standing { text: "word ".repeat(60), at: clock::now() });
-        let rows = render(&mut app, 44, 20).0;
-        let first = rows.iter().position(|row| row.contains("▤ shop:")).unwrap();
-        assert!(!rows[first + 3].contains("word"), "a standing longer than three rows is cut on the third: {rows:?}");
-        let threads = include_str!("threads.rs");
-        assert!(threads.contains("standing: project.as_deref().and_then("), "the refresher reads the project's standing anew each time");
     }
 
     #[test]

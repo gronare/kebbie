@@ -6,7 +6,6 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### What's new
 
-- A project's board shows the project's standing on its first line, the milestone, the scenarios that hold and the next step, as its lead writes it with kebbie project standing; the lead's chat says only what changed and no longer repeats the standing at the end of every reply.
 - A project's board opens the project's progress page with P: every landed task's card and screenshots, kept after it closes, beside what runs, what waits on you and its mocks.
 - kebbie notices when Codex has a newer model than the one your Codex profiles name, from Codex's model list and the model switches Codex offered you, and the board asks whether to move them: one ⏎ writes the new model in each profile.
 - A pushed task that waits only on your check sits under To check, last on the board, instead of Needs you: the header counts it apart, its row shows why only you can make it, and it sends no notice.
@@ -15,7 +14,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
-- A lead's Space holds its board and chat alone: kebbie refuses a lead a status pane, tab or Space of its own.
+- When trimming leaves the disk below disk.trim_below, the lead hears it in its chat, once while the disk stays low and again below disk.builds_below, so space is freed before builds stop.
 - The phone keeps a machine's whole board when kebbie updates ahead of the hub: kebbie sends the board in the shape the hub's app reads, a check after a push under Needs you until the hub serves To check, and the H window and kebbie hub status say so.
 - The lead and the phone hear once of a prompt kebbie cannot read as a menu, however the task's screen scrolls above it.
 - What you type into a Codex task's composer or a question's answer field is never offered to the lead as a menu's options, so kebbie choose can't submit your half-typed answer: the lead hears once that the task waits on a question answered in its Space, without your words.

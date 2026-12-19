@@ -90,7 +90,7 @@ mod tests {
     const PLAN: &str = "# Shop\n\n## Goal\nA shop.\n\n## Open questions\n- [ ] Card payments or invoices?\n- [ ] Ship abroad?\n- Which test covers checkout, settled in the work\n- [x] Name it Prints?\n";
 
     fn shop(questions: Option<Vec<String>>) -> Project {
-        Project { name: "shop".to_string(), goal: String::new(), from: Some("vault:Projects/shop-plan.md".to_string()), repos: vec!["web".to_string()], started: 7, questions, standing: None }
+        Project { name: "shop".to_string(), goal: String::new(), from: Some("vault:Projects/shop-plan.md".to_string()), repos: vec!["web".to_string()], started: 7, questions }
     }
 
     fn kept() -> Option<Vec<String>> {

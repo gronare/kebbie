@@ -55,15 +55,16 @@ pub enum ToLead {
     BacklogItem,
     Promise,
     FaultVerdict,
+    DiskLow,
 }
 
 impl ToLead {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [ToLead; 37] = [
+    pub const ALL: [ToLead; 38] = [
         ToLead::TaskStarted, ToLead::TaskRestarted, ToLead::TaskEnded, ToLead::Pushed, ToLead::PushCancelled, ToLead::PushRebasing, ToLead::Staged, ToLead::Landed, ToLead::LandedAsking,
         ToLead::CiGreen, ToLead::CiHanded, ToLead::CiDismissed, ToLead::RebaseHanded, ToLead::RebaseStuck, ToLead::ReviewPassed, ToLead::ReviewAgain, ToLead::ReviewWithdrawn,
         ToLead::RulesBreak, ToLead::Notice, ToLead::Findings, ToLead::RulesCheck, ToLead::Prompt, ToLead::PushFailed, ToLead::PushToLog, ToLead::RedCi,
-        ToLead::CiOutside, ToLead::ChainBlocked, ToLead::TaskBlocked, ToLead::NoteUnsettled, ToLead::TaskStopped, ToLead::Permission, ToLead::Away, ToLead::TaskMessage, ToLead::QuestionCopy, ToLead::BacklogItem, ToLead::Promise, ToLead::FaultVerdict,
+        ToLead::CiOutside, ToLead::ChainBlocked, ToLead::TaskBlocked, ToLead::NoteUnsettled, ToLead::TaskStopped, ToLead::Permission, ToLead::Away, ToLead::TaskMessage, ToLead::QuestionCopy, ToLead::BacklogItem, ToLead::Promise, ToLead::FaultVerdict, ToLead::DiskLow,
     ];
 
     // The one table: whether the lead has something to do, and the kind its log record carries (the away summary reads "push" and "after").
@@ -107,12 +108,13 @@ impl ToLead {
             ToLead::BacklogItem => (Asks, Some("backlog")),
             ToLead::Promise => (Asks, Some("promise")),
             ToLead::FaultVerdict => (Asks, None),
+            ToLead::DiskLow => (Asks, Some("disk")),
         }
     }
 
-    // The main lead's own business, whatever task it names: its promises, the user's menu and away word, the backlog and kebbie's faults.
+    // The main lead's own business, whatever task it names: its promises, the user's menu and away word, the backlog, kebbie's faults and the machine's disk.
     pub fn is_the_main_leads(self) -> bool {
-        matches!(self, ToLead::Promise | ToLead::Prompt | ToLead::Away | ToLead::BacklogItem | ToLead::FaultVerdict)
+        matches!(self, ToLead::Promise | ToLead::Prompt | ToLead::Away | ToLead::BacklogItem | ToLead::FaultVerdict | ToLead::DiskLow)
     }
 
     pub fn class(self) -> Class {

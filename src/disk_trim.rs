@@ -102,10 +102,26 @@ pub fn in_use(path: &Path, free: bool, procs: &Path) -> bool {
     all.iter().any(|process| process.exe_inside || (process.cwd_inside && (free || !the_agents_own(process, &all))))
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    #[default]
+    Room,
+    Low,
+    Critical,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Record {
     pub at: u64,
     pub line: Option<String>,
+    #[serde(default)]
+    pub level: Level,
+}
+
+pub struct Short {
+    pub line: String,
+    pub level: Level,
 }
 
 pub fn short_line(disk: &Path, space: Space, limit: Limit, trims: bool) -> String {
@@ -146,8 +162,8 @@ struct World<'a> {
     trim: &'a dyn Fn(&Seen) -> Vec<(String, u64)>,
 }
 
-// Below disk.trim_below on any watched disk, the build cache's among them, it trims the worktrees on a disk below the limit in order, checking each again just before, until the disk is above the limit; the line is what the board shows when that was not enough.
-fn round(limit: Limit, world: &World) -> (Vec<String>, Option<String>) {
+// Below disk.trim_below on any watched disk, the build cache's among them, it trims the worktrees on a disk below the limit in order, checking each again just before, until the disk is above the limit; what comes back short is the disk left lowest, critical once it is below disk.builds_below too.
+fn round(limit: Limit, critical: Limit, world: &World) -> (Vec<String>, Option<Short>) {
     let short = || world.disks.iter().filter_map(|path| Some((path, (world.space)(path)?))).filter(|(_, space)| space.below(limit)).min_by_key(|(_, space)| space.free);
     let mut notes = Vec::new();
     if world.trims && short().is_some() {
@@ -166,17 +182,47 @@ fn round(limit: Limit, world: &World) -> (Vec<String>, Option<String>) {
             }
         }
     }
-    (notes, short().map(|(disk, space)| short_line(disk, space, limit, world.trims)))
+    let short = short().map(|(disk, space)| Short { line: short_line(disk, space, limit, world.trims), level: if space.below(critical) { Level::Critical } else { Level::Low } });
+    (notes, short)
 }
 
-fn record_in(state: &Path, line: Option<String>, now: u64) {
-    if let Ok(text) = serde_json::to_string(&Record { at: now, line }) {
+#[cfg(test)]
+fn record_in(state: &Path, short: Option<&Short>, now: u64) {
+    record_told(state, short, short.map_or(Level::Room, |short| short.level), now);
+}
+
+fn record_told(state: &Path, short: Option<&Short>, level: Level, now: u64) {
+    let record = Record { at: now, line: short.map(|short| short.line.clone()), level };
+    if let Ok(text) = serde_json::to_string(&record) {
         let _ = crate::state::write(&state.join(RECORD), text);
     }
 }
 
+fn recorded_level(state: &Path, now: u64) -> Level {
+    let record: Option<Record> = std::fs::read_to_string(state.join(RECORD)).ok().and_then(|text| serde_json::from_str(&text).ok());
+    record.filter(|record| now.saturating_sub(record.at) <= SHOWN_FOR).map_or(Level::Room, |record| record.level)
+}
+
+pub fn lead_word(short: &Short, critical: Limit) -> String {
+    let what = match short.level {
+        Level::Critical => format!("It is below {} (disk.builds_below): builds wait, queued tasks do not start, and kebbie trims the build output of tasks waiting mid-work too.", critical.shown()),
+        _ => format!("Queued tasks do not start until there is room again, and builds stop below {} (disk.builds_below).", critical.shown()),
+    };
+    format!("{}. {what} Free space before it runs out: push or end finished tasks, or ask the user what may go.", short.line.trim_end_matches("; free space by hand"))
+}
+
+// The lead hears once for low and once for critical until a round finds room, as the keeper and an open board both run rounds and a trim can lift the disk in and out of critical; the record keeps the worst it heard.
+fn record_and_tell(state: &Path, short: Option<&Short>, critical: Limit, now: u64, tell: &mut dyn FnMut(&str)) {
+    let before = recorded_level(state, now);
+    let told = short.map_or(Level::Room, |short| short.level.max(before));
+    record_told(state, short, told, now);
+    if let Some(short) = short.filter(|short| short.level > before) {
+        tell(&lead_word(short, critical));
+    }
+}
+
 pub fn tick(state: &Path) -> Vec<String> {
-    let limit = crate::config::disk_limits().map_or(crate::disk::DEFAULT_TRIM_BELOW, |(trim_below, _)| trim_below);
+    let (limit, critical) = crate::config::disk_limits().unwrap_or((crate::disk::DEFAULT_TRIM_BELOW, crate::disk::DEFAULT_BUILDS_BELOW));
     let repos = crate::repo::pooled_checkouts();
     let builds = crate::builds::dir().ok();
     let building = |address: &str| building_in(&builds.as_deref().map(crate::builds::load).unwrap_or_default(), address);
@@ -193,14 +239,22 @@ pub fn tick(state: &Path) -> Vec<String> {
         in_use: &|seen: &Seen| in_use(&seen.path, seen.rank == Rank::Free, Path::new("/proc")),
         trim: &trim,
     };
-    let (notes, line) = round(limit, &world);
-    record_in(state, line, crate::messages::now());
+    let (mut notes, short) = round(limit, critical, &world);
+    record_and_tell(state, short.as_ref(), critical, crate::messages::now(), &mut |text| {
+        if let Err(error) = crate::messages::to_main_lead(crate::messages::ToLead::DiskLow, text) {
+            notes.push(format!("disk: could not tell the lead: {error}"));
+        }
+    });
     notes
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lined((notes, short): (Vec<String>, Option<Short>)) -> (Vec<String>, Option<String>) {
+        (notes, short.map(|short| short.line))
+    }
 
     fn seen(label: &str, address: Option<&str>, rank: Rank) -> Seen {
         Seen { path: PathBuf::from(format!("/p/{label}")), repo: PathBuf::from("/p/app"), label: label.to_string(), address: address.map(str::to_string), rank }
@@ -315,7 +369,7 @@ mod tests {
     fn the_board_shows_the_line_only_while_the_round_that_wrote_it_is_recent() {
         let state = crate::sh::test_dir("disk-trim-record");
         let line = short_line(Path::new("/p/app"), Space { free: 12_300_000_000, total: 242_000_000_000 }, Limit::Gb(30), true);
-        record_in(&state, Some(line.clone()), 1000);
+        record_in(&state, Some(&Short { line: line.clone(), level: Level::Low }), 1000);
         assert_eq!(board_line_in(&state, 1000 + SHOWN_FOR), Some(line));
         assert_eq!(board_line_in(&state, 1001 + SHOWN_FOR), None, "a stopped keeper's warning goes");
         record_in(&state, None, 1000);
@@ -358,7 +412,7 @@ mod tests {
             vec![("target".to_string(), 10 * GB)]
         };
         let world = World { trims: true, space: &space, disks: vec![PathBuf::from("/p/app")], seen: &seen, building: &building, in_use: &busy, trim: &trim };
-        round(Limit::Gb(30), &world)
+        lined(round(Limit::Gb(30), Limit::Gb(1), &world))
     }
 
     #[test]
@@ -407,7 +461,7 @@ mod tests {
             Vec::new()
         };
         let world = World { trims: true, space: &space, disks: vec![PathBuf::from("/p/app"), PathBuf::from("/cache/sccache")], seen: &seen, building: &|_| false, in_use: &|_| false, trim: &trim };
-        let (notes, line) = round(Limit::Gb(30), &world);
+        let (notes, line) = lined(round(Limit::Gb(30), Limit::Gb(1), &world));
         assert!(trimmed.borrow().is_empty() && notes.is_empty(), "the worktrees' own disk has room");
         assert_eq!(line, Some(short_line(Path::new("/cache/sccache"), Space { free: 5 * GB, total: 200 * GB }, Limit::Gb(30), true)));
         assert!(line.unwrap().starts_with("Disk under /cache/sccache: 5.0 GB free"));
@@ -423,10 +477,10 @@ mod tests {
             Vec::new()
         };
         let world = World { trims: true, space: &space, disks: vec![PathBuf::from("/big/app"), PathBuf::from("/small/app")], seen: &seen, building: &|_| false, in_use: &|_| false, trim: &trim };
-        let (_, line) = round(Limit::Percent(15), &world);
+        let (_, line) = lined(round(Limit::Percent(15), Limit::Gb(1), &world));
         assert_eq!(*trimmed.borrow(), ["wt1"], "10% free on the big disk is below 15%, though the small disk has fewer free bytes");
         assert_eq!(line, Some(short_line(Path::new("/big/app"), Space { free: 100 * GB, total: 1000 * GB }, Limit::Percent(15), true)));
-        let (_, line) = round(Limit::Percent(5), &world);
+        let (_, line) = lined(round(Limit::Percent(5), Limit::Gb(1), &world));
         assert_eq!(line, None, "neither disk is below 5%");
     }
 
@@ -439,7 +493,7 @@ mod tests {
             Vec::new()
         };
         let world = World { trims: false, space: &space, disks: vec![PathBuf::from("/p/app")], seen: &|| vec![seen("wt1", None, Rank::Free)], building: &|_| false, in_use: &|_| false, trim: &trim };
-        let (notes, line) = round(Limit::Gb(30), &world);
+        let (notes, line) = lined(round(Limit::Gb(30), Limit::Gb(1), &world));
         assert!(!trimmed.get() && notes.is_empty());
         let line = line.unwrap();
         assert!(line.contains("trims build output only on Linux") && !line.contains("after trimming"), "{line}");
@@ -460,7 +514,42 @@ mod tests {
             Vec::new()
         };
         let world = World { trims: true, space: &space, disks: vec![PathBuf::from("/p/app")], seen: &seen, building: &|_| false, in_use: &|_| false, trim: &trim };
-        round(Limit::Gb(30), &world);
+        lined(round(Limit::Gb(30), Limit::Gb(1), &world));
         assert_eq!(*trimmed.borrow(), ["wt1"], "b@app's Claude started working once wt1 was trimmed, so its status read just before keeps wt2");
+    }
+
+    #[test]
+    fn the_lead_hears_once_each_time_the_disk_gets_worse_and_again_after_it_had_room() {
+        let state = crate::sh::test_dir("disk-trim-lead");
+        let heard = std::cell::RefCell::new(Vec::new());
+        let mut tell = |text: &str| heard.borrow_mut().push(text.to_string());
+        let space = |free: u64| Space { free, total: 242 * GB };
+        let low = Short { line: short_line(Path::new("/p/app"), space(20 * GB), Limit::Gb(30), true), level: Level::Low };
+        let critical = Short { line: short_line(Path::new("/p/app"), space(8 * GB), Limit::Gb(30), true), level: Level::Critical };
+        record_and_tell(&state, None, Limit::Gb(10), 1000, &mut tell);
+        assert!(heard.borrow().is_empty(), "a disk with room says nothing");
+        record_and_tell(&state, Some(&low), Limit::Gb(10), 1120, &mut tell);
+        record_and_tell(&state, Some(&low), Limit::Gb(10), 1240, &mut tell);
+        assert_eq!(heard.borrow().len(), 1, "a disk that stays low is told once: {:?}", heard.borrow());
+        assert!(heard.borrow()[0].starts_with("Disk under /p/app: 20.0 GB free of 242.0 GB, below 30 GB (disk.trim_below), after trimming") && heard.borrow()[0].contains("Queued tasks do not start") && heard.borrow()[0].contains("10 GB (disk.builds_below)"), "{:?}", heard.borrow());
+        record_and_tell(&state, Some(&critical), Limit::Gb(10), 1360, &mut tell);
+        record_and_tell(&state, Some(&low), Limit::Gb(10), 1480, &mut tell);
+        record_and_tell(&state, Some(&critical), Limit::Gb(10), 1500, &mut tell);
+        assert_eq!(heard.borrow().len(), 2, "critical is told again, and neither a step back to low nor critical again before the disk had room is");
+        assert!(heard.borrow()[1].contains("builds wait") && heard.borrow()[1].contains("tasks waiting mid-work"), "{}", heard.borrow()[1]);
+        record_and_tell(&state, None, Limit::Gb(10), 1600, &mut tell);
+        record_and_tell(&state, Some(&low), Limit::Gb(10), 1720, &mut tell);
+        assert_eq!(heard.borrow().len(), 3, "a disk that had room and runs low again is told again");
+        record_and_tell(&state, Some(&low), Limit::Gb(10), 1720 + SHOWN_FOR + 1, &mut tell);
+        assert_eq!(heard.borrow().len(), 4, "a record a stopped keeper left is too old to count as told");
+        let _ = std::fs::remove_dir_all(state);
+    }
+
+    #[test]
+    fn a_round_left_below_the_build_limit_is_critical() {
+        let space = |_: &Path| Some(Space { free: 8 * GB, total: 200 * GB });
+        let world = World { trims: true, space: &space, disks: vec![PathBuf::from("/p/app")], seen: &Vec::new, building: &|_| false, in_use: &|_| false, trim: &|_| Vec::new() };
+        assert_eq!(round(Limit::Gb(30), Limit::Gb(10), &world).1.map(|short| short.level), Some(Level::Critical));
+        assert_eq!(round(Limit::Gb(30), Limit::Gb(5), &world).1.map(|short| short.level), Some(Level::Low));
     }
 }
