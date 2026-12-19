@@ -99,6 +99,11 @@ pub(crate) fn recorded(state: &Path, address: &str) -> bool {
     load(state, address).is_some()
 }
 
+// Every check of whether a blocked task waits on something kebbie will end goes through here, so a new kind of wait kebbie ends is known to all of them.
+pub(crate) fn kebbie_ends(state: &Path, address: &str, now: u64, builds: &crate::builds::Queue) -> bool {
+    recorded(state, address) || crate::obstacle::shown_in(state, address).is_some() || super::park::load(state, address, now).is_some() || builds.runs(address, now)
+}
+
 #[cfg(test)]
 pub(crate) fn save_for_test(state: &Path, address: &str, on: &str) {
     save(state, &Waiting { address: address.to_string(), repo: PathBuf::from("/repos/web"), on: vec![Dep { address: on.to_string(), repo: PathBuf::from("/repos/other") }], then: None, by: TASK.to_string(), at: 1, gone_since: None, unlisted_since: None, unlisted_told: false }).unwrap();

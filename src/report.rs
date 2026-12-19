@@ -164,7 +164,7 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
     }
     kept.push_str(&settle_open_check(cwd, &state, &me, &report.state));
     kept.push_str(&waits);
-    kept.push_str(&blocked_on_nothing_named(&state, &me, &report, earlier.as_ref(), &summary, &mut |text| messages::to_lead_about(&me, messages::ToLead::ChainBlocked, text)));
+    kept.push_str(&blocked_on_nothing_named(&state, &me, &report, earlier.as_ref(), &summary, &crate::builds::current(), &mut |text| messages::to_lead_about(&me, messages::ToLead::ChainBlocked, text)));
     show_in_sidebar(&report);
     if report.state == "ready" && crate::task_note::linked(&state, &me).is_some() && let Some(cli) = crate::vault_cli::detect() {
         crate::task_note::heartbeat(&cli, &state, &me);
@@ -417,10 +417,10 @@ fn subtasks_to_accept(cwd: &Path, state: &Path) -> Option<usize> {
     subtasks.listed().then(|| subtasks.items.iter().filter(|subtask| subtask.state == crate::tasks::SubtaskState::Ready).count())
 }
 
-// A blocked report that names no task, with no wait recorded and no obstacle open, waits on something kebbie cannot tell it of, so the lead hears once per blocked stretch.
-fn blocked_on_nothing_named(state: &Path, me: &str, report: &Report, earlier: Option<&Report>, summary: &str, tell_lead: &mut dyn FnMut(&str) -> Result<()>) -> String {
+// A blocked report that names no task, on no wait kebbie ends itself, waits on something kebbie cannot tell it of, so the lead hears once per blocked stretch.
+fn blocked_on_nothing_named(state: &Path, me: &str, report: &Report, earlier: Option<&Report>, summary: &str, builds: &crate::builds::Queue, tell_lead: &mut dyn FnMut(&str) -> Result<()>) -> String {
     let unnamed = |report: &Report| report.state == "blocked" && report.after.is_empty();
-    if !unnamed(report) || tasks::wait_recorded(state, me) || crate::obstacle::shown_in(state, me).is_some() {
+    if !unnamed(report) || tasks::kebbie_ends_wait(state, me, messages::now(), builds) {
         return String::new();
     }
     if !earlier.is_some_and(unnamed) {
@@ -875,14 +875,16 @@ mod tests {
         let me = "billing@web";
         let report = |state: &str, after: &[&str]| Report { state: state.to_string(), next: "nothing".to_string(), head: None, after: after.iter().map(|after| after.to_string()).collect() };
         let mut heard = Vec::new();
-        let said = blocked_on_nothing_named(&state, me, &report("blocked", &[]), Some(&report("working", &[])), "waits on the hub deploy", &mut |text| { heard.push(text.to_string()); Ok(()) });
+        let said = blocked_on_nothing_named(&state, me, &report("blocked", &[]), Some(&report("working", &[])), "waits on the hub deploy", &crate::builds::Queue::default(), &mut |text| { heard.push(text.to_string()); Ok(()) });
         assert!(said.contains("report blocked again with --after <task[@repo]>"), "{said}");
         assert!(heard.len() == 1 && heard[0].contains("billing@web reported blocked naming no task it waits for: waits on the hub deploy") && heard[0].contains("kebbie wait billing --on <task[@repo]>"), "{heard:?}");
-        blocked_on_nothing_named(&state, me, &report("blocked", &[]), Some(&report("blocked", &[])), "still waits", &mut |text| { heard.push(text.to_string()); Ok(()) });
+        blocked_on_nothing_named(&state, me, &report("blocked", &[]), Some(&report("blocked", &[])), "still waits", &crate::builds::Queue::default(), &mut |text| { heard.push(text.to_string()); Ok(()) });
         assert_eq!(heard.len(), 1, "the lead hears once per blocked stretch");
-        assert!(blocked_on_nothing_named(&state, me, &report("blocked", &["deploy@gitops"]), None, "waits on the deploy", &mut |text| { heard.push(text.to_string()); Ok(()) }).is_empty() && heard.len() == 1, "a report that names its task records a wait instead");
+        assert!(blocked_on_nothing_named(&state, me, &report("blocked", &["deploy@gitops"]), None, "waits on the deploy", &crate::builds::Queue::default(), &mut |text| { heard.push(text.to_string()); Ok(()) }).is_empty() && heard.len() == 1, "a report that names its task records a wait instead");
         crate::tasks::waiting_save_for_test(&state, me, "deploy@gitops");
-        assert!(blocked_on_nothing_named(&state, me, &report("blocked", &[]), None, "waits", &mut |text| { heard.push(text.to_string()); Ok(()) }).is_empty() && heard.len() == 1, "a wait recorded already says what it waits on");
+        let in_line = crate::builds::Queue { line: vec!["queued@web".to_string()], ..crate::builds::Queue::default() };
+        assert!(blocked_on_nothing_named(&state, "queued@web", &report("blocked", &[]), None, "waits for a build slot", &in_line, &mut |text| { heard.push(text.to_string()); Ok(()) }).is_empty() && heard.len() == 1, "kebbie hands out the build slot it waits for");
+        assert!(blocked_on_nothing_named(&state, me, &report("blocked", &[]), None, "waits", &crate::builds::Queue::default(), &mut |text| { heard.push(text.to_string()); Ok(()) }).is_empty() && heard.len() == 1, "a wait recorded already says what it waits on");
         fs::remove_dir_all(state).unwrap();
     }
 

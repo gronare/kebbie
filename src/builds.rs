@@ -108,6 +108,11 @@ impl Queue {
         self.holders.iter().any(|holder| holder.address == address && now.saturating_sub(holder.at) < HELD_AS_WORK)
     }
 
+    // Kebbie itself ends this wait: it hands the task its slot, tells it of its turn, or the build under way finishes.
+    pub fn runs(&self, address: &str, now: u64) -> bool {
+        self.waits_for_slot(address) || self.holds(address, now) || self.turns.iter().any(|turn| turn.address == address)
+    }
+
     fn commands(&self) -> Vec<String> {
         self.commands.clone().unwrap_or_else(|| crate::config::DEFAULT_BUILD_COMMANDS.map(str::to_string).to_vec())
     }
@@ -302,6 +307,10 @@ pub fn place(address: &str) -> Option<usize> {
 
 pub fn waits_for_slot(address: &str) -> bool {
     dir().is_ok_and(|dir| load(&dir).waits_for_slot(address))
+}
+
+pub fn current() -> Queue {
+    dir().map(|dir| load(&dir)).unwrap_or_default()
 }
 
 pub fn holds_slot(address: &str, now: u64) -> bool {

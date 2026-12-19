@@ -78,7 +78,7 @@ pub(crate) use waiting::save_for_test as waiting_save_for_test;
 pub(crate) use blocked::{EVERY as BLOCKED_EVERY, tick as blocked_tick};
 #[cfg(test)]
 pub(crate) use blocked::WAIT as BLOCKED_WAIT;
-pub(crate) use waiting::{WaitsOn, command as wait, mark as mark_waits, own as own_wait, recorded as wait_recorded, tick as waiting_tick};
+pub(crate) use waiting::{WaitsOn, command as wait, mark as mark_waits, own as own_wait, kebbie_ends as kebbie_ends_wait, tick as waiting_tick};
 
 use std::path::Path;
 

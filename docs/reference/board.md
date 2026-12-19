@@ -317,7 +317,7 @@ The group folds into one line, as [Parked](#parked) does: `◌ 2 waiting for mai
 ### Waiting for work
 
 - Started without a prompt, or its start never reached its Claude.
-- Reported blocked, for up to 30 minutes. A blocked task with no wait kebbie ends itself, neither a [`kebbie wait`](commands.md#kebbie-wait-name---on-task) nor an obstacle, then moves to Needs you as `blocked 30m with no wait kebbie can end · answer it or tell the lead`, and its lead, the project's lead for a project's task, hears what it reported. A pushed task that reported blocked moves to Needs you at once when its CI is cancelled, cannot be read, or shows no run. A blocked report after either keeps it there; the lead's word, a decision or your prompt takes it up again.
+- Reported blocked, for up to 30 minutes. A blocked task with no wait kebbie ends itself, neither a [`kebbie wait`](commands.md#kebbie-wait-name---on-task), an obstacle, a park nor a build slot it waits for, holds or has its turn at, then moves to Needs you as `blocked 30m with no wait kebbie can end · answer it or tell the lead`, and its lead, the project's lead for a project's task, hears what it reported. A pushed task that reported blocked moves to Needs you at once when its CI is cancelled, cannot be read, or shows no run. A blocked report after either keeps it there; the lead's word, a decision or your prompt takes it up again.
 - Pushed in part with `keep open` and nothing left on top.
 - Kept open and its red CI dismissed.
 
