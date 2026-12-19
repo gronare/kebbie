@@ -114,6 +114,17 @@ WORKING  2
  ◐ Cancelled CI shows as running              kebbie · 1 commit
 ```
 
+The mark before a task's title says only where its Claude's turn stands, never whether its review or tests passed; those show as their own lines in the open task.
+
+| Mark | Means |
+| --- | --- |
+| `◐`, blue | Its Claude is mid-turn. |
+| `●`, peach | Its Claude waits on a permission prompt or a question in its Space. |
+| `◆` | Its Claude ended a turn you have not looked at yet in its Space. |
+| `○`, muted | Its Claude is idle and you have seen its last turn. |
+| `⧗`, mauve | Queued, not started yet. |
+| `·`, muted | No Claude runs for it. |
+
 Each line under a row is one line, cut with `…` when it is longer; the open task's detail holds the rest. Under a row stands only what you do: in peach, a question to answer, a push to make, something to check. What is the lead's or the task's work never shows there: the recipe, a second opinion reading, the rules check, a review's findings and an obstacle under investigation reach the lead as messages and in [`kebbie status`](commands.md#seeing-what-is-going-on). The task's panel names its recipe and a rules check under way or a push past it, and under its review line a second opinion reading and then its points.
 
 A task row shows its commits, uncommitted and untracked files, and how far it is behind the default branch. Behind is information only: push rebases it when its turn in the push line comes, `e` rebases now, and a task you keep rebased on main catches up by itself.

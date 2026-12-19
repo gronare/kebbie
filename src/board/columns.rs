@@ -47,16 +47,25 @@ fn priority_icon(priority: &str) -> &'static str {
     }
 }
 
+// The glyph says only where the agent's turn stands, so it never borrows the ✓ and ✗ that mark passing tests and accepted commits.
+const VERDICT_MARKS: [&str; 2] = ["✓", "✗"];
+
 fn status_icon(item: &Item) -> Span<'static> {
+    let (glyph, color) = turn_glyph(item);
+    debug_assert!(!VERDICT_MARKS.contains(&glyph));
+    Span::styled(glyph, style(color))
+}
+
+fn turn_glyph(item: &Item) -> (&'static str, Color) {
     if item.queued.is_some() {
-        return Span::styled("⧗", style(MAUVE));
+        return ("⧗", MAUVE);
     }
     match item.agent.as_ref().map(|agent| agent.status.as_str()) {
-        Some("blocked") => Span::styled("●", style(PEACH)),
-        Some("done") => Span::styled("✓", style(GREEN)),
-        Some("working") => Span::styled("◐", style(BLUE)),
-        Some(_) => Span::styled("○", style(MUTED)),
-        None => Span::styled("·", style(MUTED)),
+        Some("blocked") => ("●", PEACH),
+        Some("done") => ("◆", TEXT),
+        Some("working") => ("◐", BLUE),
+        Some(_) => ("○", MUTED),
+        None => ("·", MUTED),
     }
 }
 
@@ -645,6 +654,30 @@ pub(super) fn backlog_lines(app: &App, width: usize) -> (Vec<Line<'static>>, usi
 mod tests {
     use super::*;
     use crate::board::test_support::*;
+
+    #[test]
+    fn a_row_glyph_never_borrows_a_verdict_mark_whatever_the_turn() {
+        for status in [Some("blocked"), Some("done"), Some("working"), Some("idle"), Some("unknown"), None] {
+            let item = crate::status::tests::task(status, Some("ready"), 1);
+            let icon = status_icon(&item);
+            assert!(!VERDICT_MARKS.contains(&icon.content.as_ref()), "{status:?} shows {}", icon.content);
+            assert_ne!(icon.style.fg, Some(GREEN), "{status:?} is green, the colour of passing tests and accepted commits");
+        }
+    }
+
+    #[test]
+    fn ready_tasks_with_the_same_review_and_tests_show_no_check_whether_their_turn_was_seen_or_not() {
+        let mut seen = crate::status::tests::task(Some("idle"), Some("ready"), 1);
+        seen.name = "seen".to_string();
+        let mut unseen = crate::status::tests::task(Some("done"), Some("ready"), 1);
+        unseen.name = "unseen".to_string();
+        let mut app = test_app(vec![seen, unseen]);
+        let (rows, _) = render(&mut app, 140, 30);
+        let screen = rows.join("\n");
+        assert!(screen.contains("READY TO PUSH"), "{screen}");
+        assert!(screen.contains("◆ unseen") && !screen.contains("✓ unseen"), "a turn not yet seen is ◆, never the green check: {screen}");
+        assert!(screen.contains("○ seen") && !screen.contains("✓ seen"), "{screen}");
+    }
     use crate::keys::Act;
     use crate::status::Checkout;
 
