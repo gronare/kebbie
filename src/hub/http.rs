@@ -72,6 +72,11 @@ enum Method {
     Delete,
 }
 
+// A hub waking up can take most of the call to finish its TLS handshake, so connecting gets the caller's whole budget, up to one call's.
+pub fn connect_limit(timeout: Duration) -> Duration {
+    timeout.min(CALL)
+}
+
 pub struct Client {
     base: String,
     token: Option<String>,
@@ -85,7 +90,7 @@ impl Client {
             .max_redirects(0)
             .http_status_as_error(false)
             .timeout_global(Some(timeout))
-            .timeout_connect(Some(Duration::from_secs(5)))
+            .timeout_connect(Some(connect_limit(timeout)))
             .user_agent(format!("kebbie/{}", env!("CARGO_PKG_VERSION")))
             .build();
         Client { base: base.trim_end_matches('/').to_string(), token: token.map(str::to_string), agent: ureq::Agent::new_with_config(config), moved: RefCell::new(None) }
@@ -232,6 +237,14 @@ mod tests {
         assert!(matches!(follow("https://hub.example.com/v1/m/board", "https://hub.example.com.evil.example/v1/m/board"), Err(HubError::Redirect(_))));
         assert!(matches!(follow("https://hub.example.com/v1/m/board", "http://hub.example.com/v1/m/board"), Err(HubError::Redirect(_))));
         assert!(matches!(follow("https://hub.example.com/v1/m/board", "//evil.example/v1"), Err(HubError::Redirect(_))));
+    }
+
+    #[test]
+    fn connecting_gets_the_callers_whole_timeout_up_to_one_call() {
+        for (timeout, connect) in [(CALL, CALL), (Duration::from_secs(5), Duration::from_secs(5)), (Duration::from_secs(10), Duration::from_secs(10)), (LONG_POLL, CALL)] {
+            let client = Client::new("https://hub.example.com", None, timeout);
+            assert_eq!(client.agent.config().timeouts().connect, Some(connect), "a client with {timeout:?} connects within {connect:?}");
+        }
     }
 
     #[test]

@@ -17,6 +17,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- kebbie waits for a hub slow to wake: a call to the hub gets up to 15 s to connect instead of 5, so a bug report, the phone's board and pairing go through where they timed out.
 - When trimming leaves the disk below disk.trim_below, the lead hears it in its chat, once while the disk stays low and again below disk.builds_below, so space is freed before builds stop.
 - Queued tasks and routines, fault fixes among them, do not start while trimming leaves the disk below disk.trim_below; they keep their place and start once there is room.
 - Below disk.builds_below, the keeper also trims the build output of tasks waiting mid-work on an answer, a decision or another task, as their builds could not run there anyway; a task whose Claude works, or that builds, is never trimmed.
