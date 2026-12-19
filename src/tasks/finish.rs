@@ -5,6 +5,7 @@ use crate::lead::state_dir;
 use crate::messages;
 use crate::notice::{Notice, Tone};
 use crate::peers;
+use crate::project_landed::Leaving;
 use crate::repo::{ahead_behind, changed_count, default_branch, git, git_writing, is_clean, main_checkout, name_of};
 use crate::board::widgets::plural;
 use crate::sh::Result;
@@ -117,8 +118,10 @@ pub(super) fn close_task(cwd: &Path, name: Option<&str>, vault: Option<&crate::v
     let state = crate::lead::state_dir()?;
     let landed = landed.map(str::to_string).or_else(|| crate::ci::load(&state, &address).map(|watch| watch.pushed.commits).filter(|commits| !commits.is_empty()))
         .or_else(|| git(&slot.path, &["log", "--reverse", "--format=%h %s", &format!("{}..HEAD", crate::repo::tracking(&upstream))]).ok().filter(|commits| !commits.is_empty()));
+    let main = upstream.trim_start_matches("origin/").to_string();
+    let leaving = if super::landed::made_nothing(&slot.path, &upstream) { Leaving::Dropped } else { Leaving::Landed { onto: &main } };
     let finished = finish_landed(&repo, &slot, &upstream, &crate::lead::state_dir()?, vault, landed.as_deref(), discard)?;
-    forget_closed(task_of(&slot), &repo, &state);
+    forget_closed(task_of(&slot), &repo, &state, leaving);
     let finished = name_open_halves(finished, task_of(&slot), &repo, &state, "done");
     Ok(match close_space(workspace) {
         Some(error) => finished.detail("space", error),
@@ -127,7 +130,7 @@ pub(super) fn close_task(cwd: &Path, name: Option<&str>, vault: Option<&crate::v
 }
 
 // What a closed task leaves behind goes, so a later task by the same name starts clean.
-fn forget_closed(task: &str, repo: &Path, state: &Path) {
+fn forget_closed(task: &str, repo: &Path, state: &Path, leaving: Leaving) {
     let address = peers::address(task, &name_of(repo));
     forget_session(task, repo);
     forget_approval(task, repo);
@@ -142,7 +145,7 @@ fn forget_closed(task: &str, repo: &Path, state: &Path) {
     crate::assessment::forget(task, repo);
     crate::obstacle::forget(task, repo);
     crate::rules_check::forget(task, repo);
-    crate::report::forget_card(task, repo);
+    crate::report::forget_card(task, repo, leaving);
     crate::evidence::forget(task, repo);
     super::after::settle_ci(state, &address);
     crate::recover::forget(state, &address);
@@ -156,7 +159,8 @@ fn closed_before(repo: &Path, name: Option<&str>, state: &Path) -> Option<Notice
     let end = messages::load_in(state).into_iter().rfind(|message| message.ended && message.to == address)?;
     (messages::ended_how(&end) == Some("done")).then_some(())?;
     super::after::load(state, &address).is_none().then_some(())?;
-    forget_closed(task, repo, state);
+    let main = default_branch(repo).map(|upstream| upstream.trim_start_matches("origin/").to_string()).unwrap_or_default();
+    forget_closed(task, repo, state, Leaving::Landed { onto: &main });
     let closed = Notice::new(Tone::Done, "Closed already: its work is on the default branch").detail("task", task);
     Some(super::left_spaces::close_in(state, repo).lines.into_iter().fold(closed, |closed, line| closed.detail("space", line)))
 }
@@ -399,7 +403,7 @@ fn discard(cwd: &Path, name: Option<&str>, force: bool, how: &str, kind: Option<
     crate::assessment::forget(task, &repo);
     crate::obstacle::forget(task, &repo);
     crate::rules_check::forget(task, &repo);
-    crate::report::forget_card(task, &repo);
+    crate::report::forget_card(task, &repo, Leaving::Dropped);
     crate::evidence::forget(task, &repo);
     if let Ok(state) = state_dir() {
         crate::ci::forget(&state, &peers::address(task, &name_of(&repo)));

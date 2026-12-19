@@ -8,6 +8,7 @@ use crate::lead::state_dir;
 use crate::messages;
 use crate::notice::{Notice, Tone};
 use crate::peers;
+use crate::project_landed::Leaving;
 use crate::permit::Caller;
 use crate::repo::{UNHOOKED, ahead_behind, default_branch, git, git_writing, hidden_from_status, main_checkout, name_of, rebase_in_progress, rebase_writing, uncommitted};
 use crate::sh::Result;
@@ -972,7 +973,7 @@ fn unwatched_stages(state: &Path, repo: &Path, address: &str, sha: &str, target:
 fn kept_open(state: &Path, slot: &Slot, upstream: &str, address: &str, sha: &str, rest: usize, count: usize, clean: bool, landed: &Landed) -> String {
     let (pusher, target, short, main) = (landed.pusher, landed.target, &sha[..7.min(sha.len())], main_of(upstream));
     tell_lead_pushed(landed);
-    crate::report::forget_card_in(state, address);
+    crate::report::forget_card_in(state, address, Leaving::Landed { onto: target });
     crate::phase::record(state, address, "push", &crate::phase::Event::KeptOpen { rest, steps_left: super::plan::left_at(state, &slot.path, address, sha), clean, head: git(&slot.path, &["rev-parse", "HEAD"]).ok().as_deref() });
     let told = if clean {
         format!(
@@ -1355,7 +1356,7 @@ fn deliver_to_branch(repo: &Path, slot: &Slot, upstream: &str, through: Through,
     let steps_left = super::plan::left_at(state, &slot.path, &address, &own);
     let event = if rest == 0 && !steps_left { crate::phase::Event::BranchOut { sha: &own, branch } } else { crate::phase::Event::KeptOpen { rest, steps_left, clean: true, head: head.as_deref() } };
     crate::phase::record(state, &address, "push", &event);
-    crate::report::forget_card_in(state, &address);
+    crate::report::forget_card_in(state, &address, Leaving::Landed { onto: branch });
     let (count, short, main) = (pushed.lines().count(), &sha[..7.min(sha.len())], main_of(upstream));
     let logged = log.as_ref().map(|log| matches!(log, Ok(Some(_))));
     let named = crate::status::with_titles_in(state, &address);

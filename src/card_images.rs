@@ -11,7 +11,7 @@ pub struct Kept {
     pub missing: Vec<String>,
 }
 
-fn image_in(line: &str) -> Option<(&str, &str)> {
+pub(crate) fn image_in(line: &str) -> Option<(&str, &str)> {
     line.trim().strip_prefix("![").and_then(|rest| rest.split_once("](")).map(|(alt, rest)| (alt, rest.trim_end_matches(')')))
 }
 

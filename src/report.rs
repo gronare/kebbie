@@ -578,13 +578,16 @@ pub fn card_for(path: &Path) -> Option<(Card, bool)> {
     Some((card, current))
 }
 
-pub fn forget_card(task: &str, repo: &Path) {
+pub fn forget_card(task: &str, repo: &Path, leaving: crate::project_landed::Leaving) {
     if let Ok(state) = state_dir() {
-        forget_card_in(&state, &peers::address(task, &name_of(repo)));
+        forget_card_in(&state, &peers::address(task, &name_of(repo)), leaving);
     }
 }
 
-pub fn forget_card_in(state: &Path, address: &str) {
+pub fn forget_card_in(state: &Path, address: &str, leaving: crate::project_landed::Leaving) {
+    if let crate::project_landed::Leaving::Landed { onto } = leaving {
+        crate::project_landed::keep(state, address, onto, messages::now());
+    }
     let _ = fs::remove_file(card_file(state, address));
     let _ = fs::remove_file(ready_notice_file(state, address));
     crate::card::forget(state, address);
@@ -750,7 +753,7 @@ mod tests {
         let state = crate::sh::test_dir("report-ready-notice");
         assert!(first_for_head(&state, "billing@app", "abc") && !first_for_head(&state, "billing@app", "abc"), "the same head is announced once");
         assert!(first_for_head(&state, "billing@app", "def") && first_for_head(&state, "search@app", "def"), "a new head or another task is new");
-        forget_card_in(&state, "billing@app");
+        forget_card_in(&state, "billing@app", crate::project_landed::Leaving::Dropped);
         assert!(first_for_head(&state, "billing@app", "def"), "a task that ends forgets what it announced");
         std::fs::remove_dir_all(state).unwrap();
     }
@@ -940,7 +943,7 @@ mod tests {
         assert_eq!(card.sha, head);
         assert_eq!(card.text, "Refunds show on the billing page.\n\nLook: /billing\n![the refund row](/tmp/refund.png)");
         assert!(card_in(&state, "billing@web").is_none());
-        forget_card_in(&state, "billing@app");
+        forget_card_in(&state, "billing@app", crate::project_landed::Leaving::Dropped);
         assert!(card_in(&state, "billing@app").is_none());
         fs::remove_dir_all(dir).unwrap();
     }
@@ -962,7 +965,7 @@ mod tests {
         let copy = state.canonicalize().unwrap().join("cards/ios-sim@app/booted.png");
         assert_eq!(card_in(&state, "ios-sim@app").unwrap().text, format!("The simulator boots on the worker.\n![booted]({})\n![lost](/nowhere/lost.png)", copy.display()));
         assert_eq!(fs::read_to_string(&copy).unwrap(), "png", "the image outlives the scratchpad it was made in");
-        forget_card_in(&state, "ios-sim@app");
+        forget_card_in(&state, "ios-sim@app", crate::project_landed::Leaving::Dropped);
         assert!(!copy.exists(), "dropping the card drops its copies");
         fs::remove_dir_all(dir).unwrap();
     }
