@@ -292,7 +292,8 @@ mod tests {
         std::fs::write(dir.join("committed.rs"), "b").unwrap();
         git(&["add", "committed.rs"]);
         git(&["commit", "-qm", "work"]);
-        std::fs::write(dir.join("edited.rs"), "b").unwrap();
+        // A new size, so git sees the edit even when it lands in the same timestamp tick as the add.
+        std::fs::write(dir.join("edited.rs"), "bb").unwrap();
         std::fs::write(dir.join("new.rs"), "b").unwrap();
         assert_eq!(changed_in(&dir, "origin/main"), ["committed.rs", "edited.rs", "new.rs"]);
         let _ = std::fs::remove_dir_all(&dir);
