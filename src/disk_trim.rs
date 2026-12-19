@@ -11,6 +11,8 @@ const SHOWN_FOR: u64 = 10 * 60;
 const AGENTS: [&str; 2] = ["claude", "codex"];
 const SHELLS: [&str; 5] = ["bash", "zsh", "sh", "fish", "dash"];
 const SANDBOXES: [&str; 2] = ["bwrap", "sandbox-exec"];
+const GIVE_BACK_AT: u64 = 5_000_000_000;
+const FSTRIM_FOR: std::time::Duration = std::time::Duration::from_secs(120);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rank {
@@ -229,15 +231,63 @@ fn record_and_tell(state: &Path, short: Option<&Short>, critical: Limit, now: u6
     }
 }
 
+// A thinly provisioned disk keeps the blocks a trim freed until the filesystem discards them, so a round that freed GIVE_BACK_AT or more hands them back to the storage under each disk it trimmed.
+fn give_back(freed: &[(PathBuf, u64)], mount_of: &dyn Fn(&Path) -> Option<PathBuf>, run: &mut dyn FnMut(&Path) -> std::result::Result<String, String>) -> Vec<String> {
+    if freed.iter().map(|(_, bytes)| bytes).sum::<u64>() < GIVE_BACK_AT {
+        return Vec::new();
+    }
+    let mut mounts: Vec<PathBuf> = freed.iter().filter(|(_, bytes)| *bytes > 0).filter_map(|(path, _)| mount_of(path)).collect();
+    mounts.sort();
+    mounts.dedup();
+    mounts.iter().map(|mount| match run(mount) {
+        Ok(said) => format!("disk: gave the freed blocks under {} back to its storage: {said}", mount.display()),
+        Err(error) => format!("disk: could not give the freed blocks under {} back to its storage: {error}", mount.display()),
+    }).collect()
+}
+
+// The filesystem's mount point: the highest folder above the path on the same device.
+fn mount_of(path: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let mut at = path.canonicalize().ok()?;
+    let device = std::fs::metadata(&at).ok()?.dev();
+    while let Some(parent) = at.parent().filter(|parent| std::fs::metadata(parent).is_ok_and(|meta| meta.dev() == device)) {
+        at = parent.to_path_buf();
+    }
+    Some(at)
+}
+
+// fstrim needs root: sudo -n asks no password, so a machine that grants none says so in the keeper's log; one that outlasts FSTRIM_FOR is stopped, so the keeper's other routines run on.
+fn fstrim(mount: &Path) -> std::result::Result<String, String> {
+    use std::io::Read;
+    let mut child = std::process::Command::new("sudo").args(["-n", "fstrim", "-v"]).arg(mount).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().map_err(|error| format!("sudo: {error}"))?;
+    let began = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|error| format!("sudo: {error}"))? {
+            break status;
+        }
+        if began.elapsed() >= FSTRIM_FOR {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("fstrim ran longer than {} s and was stopped", FSTRIM_FOR.as_secs()));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    let said = |pipe: Option<&mut dyn Read>| pipe.map(|pipe| { let mut text = String::new(); let _ = pipe.read_to_string(&mut text); text.trim().to_string() }).unwrap_or_default();
+    if status.success() { Ok(said(child.stdout.as_mut().map(|pipe| pipe as &mut dyn Read))) } else { Err(said(child.stderr.as_mut().map(|pipe| pipe as &mut dyn Read))) }
+}
+
 pub fn tick(state: &Path) -> Vec<String> {
     let (limit, critical) = crate::config::disk_limits().unwrap_or((crate::disk::DEFAULT_TRIM_BELOW, crate::disk::DEFAULT_BUILDS_BELOW));
     let usable = crate::config::disk_usable();
     let repos = crate::repo::pooled_checkouts();
     let builds = crate::builds::dir().ok();
     let building = |address: &str| building_in(&builds.as_deref().map(crate::builds::load).unwrap_or_default(), address);
+    let freed = std::cell::RefCell::new(Vec::new());
     let trim = |seen: &Seen| {
         let folders = crate::config::resolve(Some(&seen.repo)).map(|loaded| loaded.settings.clean_on_release.value).unwrap_or_else(|_| vec!["target".to_string()]);
-        crate::tasks::clean_build_output(&seen.path, &folders)
+        let removed = crate::tasks::clean_build_output(&seen.path, &folders);
+        freed.borrow_mut().push((seen.path.clone(), removed.iter().map(|(_, bytes)| bytes).sum()));
+        removed
     };
     let world = World {
         trims: Path::new("/proc").is_dir(),
@@ -249,6 +299,9 @@ pub fn tick(state: &Path) -> Vec<String> {
         trim: &trim,
     };
     let (mut notes, short) = round(limit, critical, &world);
+    if usable.is_some() {
+        notes.extend(give_back(&freed.into_inner(), &mount_of, &mut fstrim));
+    }
     record_and_tell(state, short.as_ref(), critical, crate::messages::now(), &mut |text| {
         if let Err(error) = crate::messages::to_main_lead(crate::messages::ToLead::DiskLow, text) {
             notes.push(format!("disk: could not tell the lead: {error}"));
@@ -583,5 +636,38 @@ mod tests {
         let world = World { trims: true, space: &space, disks: vec![PathBuf::from("/p/app")], seen: &Vec::new, building: &|_| false, in_use: &|_| false, trim: &|_| Vec::new() };
         assert_eq!(round(Limit::Gb(30), Limit::Gb(10), &world).1.map(|short| short.level), Some(Level::Critical));
         assert_eq!(round(Limit::Gb(30), Limit::Gb(5), &world).1.map(|short| short.level), Some(Level::Low));
+    }
+
+    #[test]
+    fn a_round_that_freed_enough_gives_the_blocks_back_once_per_filesystem() {
+        let mount = |path: &Path| Some(PathBuf::from(if path.starts_with("/data") { "/data" } else { "/" }));
+        let ran = std::cell::RefCell::new(Vec::new());
+        let mut run = |mount: &Path| { ran.borrow_mut().push(mount.to_path_buf()); Ok::<_, String>(format!("{}: 12.3 GiB trimmed", mount.display())) };
+        assert!(give_back(&[(PathBuf::from("/p/wt1"), 4 * GB)], &mount, &mut run).is_empty(), "4 GB is too little to run fstrim for");
+        let notes = give_back(&[(PathBuf::from("/p/wt1"), 4 * GB), (PathBuf::from("/p/wt2"), 3 * GB), (PathBuf::from("/data/wt3"), GB), (PathBuf::from("/data/wt4"), 0)], &mount, &mut run);
+        assert_eq!(*ran.borrow(), [PathBuf::from("/"), PathBuf::from("/data")]);
+        assert_eq!(notes[0], "disk: gave the freed blocks under / back to its storage: /: 12.3 GiB trimmed");
+        let notes = give_back(&[(PathBuf::from("/p/wt1"), 6 * GB)], &mount, &mut |_| Err("sudo: a password is required".to_string()));
+        assert_eq!(notes, ["disk: could not give the freed blocks under / back to its storage: sudo: a password is required"]);
+    }
+
+    #[test]
+    fn the_mount_point_is_the_highest_folder_on_the_same_device() {
+        let dir = crate::sh::test_dir("disk-trim-mount");
+        let mount = mount_of(&dir).unwrap();
+        assert!(dir.canonicalize().unwrap().starts_with(&mount));
+        use std::os::unix::fs::MetadataExt;
+        assert!(mount.parent().is_none_or(|parent| std::fs::metadata(parent).unwrap().dev() != std::fs::metadata(&mount).unwrap().dev()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_keepers_round_measures_within_disk_usable_tells_the_main_lead_and_gives_back_only_on_a_thin_disk() {
+        let source = include_str!("disk_trim.rs");
+        let tick = &source[source.find("\npub fn tick(").unwrap()..];
+        let tick = &tick[..tick.find("\n}\n").unwrap()];
+        assert!(tick.contains("crate::disk::space_within(path, usable)"), "free space counts within disk.usable");
+        assert!(tick.contains("crate::messages::to_main_lead(crate::messages::ToLead::DiskLow, text)"), "the main lead hears, whatever task a project lead has");
+        assert!(tick.contains("if usable.is_some() {\n        notes.extend(give_back("), "fstrim runs only where disk.usable says the disk is thin");
     }
 }
