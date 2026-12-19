@@ -26,7 +26,7 @@ Without a name, `land`, `follow`, `review`, `evidence`, `push`, `try`, `done`, `
 | [`kebbie follow`](#kebbie-follow-name-onoff) | Keep a task rebased on the default branch. |
 | [`kebbie park`](#kebbie-park-name---until-when), [`unpark`](#kebbie-unpark-name) | Set a task aside until later, or bring it back now. |
 | [`kebbie wait`](#kebbie-wait-name---on-task) | Make a running task wait for other tasks, and go on once they land. |
-| [`kebbie project`](#kebbie-project-name) | The open projects; start, show or close one. |
+| [`kebbie project`](#kebbie-project-name) | The open projects; start, show or close one, or write its standing. |
 | [`kebbie recipe`](#kebbie-recipe-task-recipe-why) | The recipes, or how a task is done and why. |
 | [`kebbie push`](#kebbie-push-name) | Put a task in its repo's push line. |
 | [`kebbie try`](#kebbie-try-name), [`try --off`](#kebbie-try-name---off) | Put a ready task's commits on local main to try them, or take them off. |
@@ -236,6 +236,7 @@ A project is a goal with an end, worked as tasks in one or more repos over days 
 | `kebbie project start <name> --from vault:<note> --repo <repo> …` | Starts a project from a plan you wrote in the vault, such as `--from vault:Projects/shop-plan.md`; a goal may come with it. kebbie reads the plan's open questions as it starts, each `- [ ]` line under Open questions or Öppna frågor, lists them numbered here and in `kebbie project <name>`, and refuses a note it cannot read. |
 | `kebbie project open <name>` | Opens the project lead's Space again, on a new conversation: the project's board on the left, its lead on the right, with the cursor on the board. A Space already open with its lead moves the cursor to its board. `kebbie project start` opens it. A Space that stands without its lead, as when its start failed, closes and opens anew with the lead in it. |
 | `kebbie project close <name>` | Closes the project and its lead's Space. |
+| `kebbie project standing <name> "<line>"` | Puts the project's standing on its board: one line, such as the milestone under way, how many scenarios hold and the next step, shown above the tasks with its age and in `kebbie project <name>`. The project's own lead writes it as the work moves, so its chat says only what changed; the main lead and you may write it too, a task or another project's lead may not. |
 
 The project lead's address is `<name>.lead`, as in `kebbie tell shop.lead`; herdr lists its Claude as `<name>-lead`, since herdr takes only lowercase letters, digits, `-` and `_` in an agent name.
 

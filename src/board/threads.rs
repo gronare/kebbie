@@ -35,6 +35,7 @@ pub(super) struct Snapshot {
     pub(super) machine: Vec<String>,
     pub(super) overdue_promises: Vec<(String, u64)>,
     pub(super) model_moves: Vec<crate::agent_check::Move>,
+    pub(super) standing: Option<crate::projects::Standing>,
 }
 
 fn load_ongoing() -> Option<Vec<Ongoing>> {
@@ -103,7 +104,7 @@ pub(super) fn spawn_refresher(board_pane: Option<String>, project: Option<String
             }
             let snapshot = status::gather_with_checkouts().map(|(items, checkouts)| {
                 let questions = questions::open_now(&messages::load()).into_iter().cloned().chain(lead::state_dir().map(|state| crate::kebbie_questions::as_messages(&state)).unwrap_or_default()).collect();
-                Snapshot { checkouts, items, messages: board_messages(project.as_deref()), questions, offers: super::bug_report::load_offers(), comments: crate::comments::board(), fixed: super::bug_report::load_fixed(), usage: usage::load(), ongoing: load_ongoing(), lead_chat: board_pane.as_deref().and_then(lead::chat_hidden), restart_auto: config::restart_settings().map_or(true, |(auto, _)| auto), lead_context: usage::lead_context(), lead_context_limit: config::lead_context_limit().unwrap_or(config::DEFAULT_LEAD_CONTEXT), devices: lead::state_dir().map(|state| crate::hub::devices::requests(&state, messages::now())).unwrap_or_default(), backlog: crate::backlog::load(), machine: lead::state_dir().map(|state| machine_lines_in(&state, messages::now())).unwrap_or_default(), overdue_promises: lead::state_dir().map(|state| crate::tasks::promises_overdue(&state, messages::now())).unwrap_or_default(), model_moves: lead::state_dir().map(|state| crate::agent_check::model_offer(&state, &crate::profiles::list_in(&crate::profiles::dir()).0)).unwrap_or_default() }
+                Snapshot { checkouts, items, messages: board_messages(project.as_deref()), questions, offers: super::bug_report::load_offers(), comments: crate::comments::board(), fixed: super::bug_report::load_fixed(), usage: usage::load(), ongoing: load_ongoing(), lead_chat: board_pane.as_deref().and_then(lead::chat_hidden), restart_auto: config::restart_settings().map_or(true, |(auto, _)| auto), lead_context: usage::lead_context(), lead_context_limit: config::lead_context_limit().unwrap_or(config::DEFAULT_LEAD_CONTEXT), devices: lead::state_dir().map(|state| crate::hub::devices::requests(&state, messages::now())).unwrap_or_default(), backlog: crate::backlog::load(), machine: lead::state_dir().map(|state| machine_lines_in(&state, messages::now())).unwrap_or_default(), overdue_promises: lead::state_dir().map(|state| crate::tasks::promises_overdue(&state, messages::now())).unwrap_or_default(), model_moves: lead::state_dir().map(|state| crate::agent_check::model_offer(&state, &crate::profiles::list_in(&crate::profiles::dir()).0)).unwrap_or_default(), standing: project.as_deref().and_then(|name| lead::state_dir().ok().and_then(|state| crate::projects::load(&state, name))).and_then(|project| project.standing) }
             });
             if crate::keeper::current_owner() == crate::keeper::Owner::Board && carded.is_none_or(|at: Instant| at.elapsed() >= Duration::from_secs(crate::vault_card::EVERY)) && let (Ok(snapshot), Ok(state)) = (&snapshot, crate::lead::state_dir()) {
                 carded = Some(Instant::now());

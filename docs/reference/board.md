@@ -354,7 +354,7 @@ On the main board, a project's tasks stay off your groups: every task started in
 |---|---|
 | `▸ shop · 1 needs you · 1 ready to push · 2 working · 2 questions` | The project's line: its tasks, counted by group, and the questions its lead and its tasks wait on you with, which get no rows of their own on the main board. Select it and press `⏎`, or click it twice, to open the project's Space with the cursor on its board, where you answer and push. |
 
-Task keys on a project's line act on the line only. The status line's counts leave the project's tasks and questions out, and the [messages panel](#messages-panel) leaves out what its lead and its tasks said or were told. The project's own board, in its Space, folds nothing: it shows the project's tasks in their groups, only the questions of its lead and its tasks, and only the project's messages. See [`kebbie project`](commands.md#kebbie-project-name).
+Task keys on a project's line act on the line only. The status line's counts leave the project's tasks and questions out, and the [messages panel](#messages-panel) leaves out what its lead and its tasks said or were told. The project's own board, in its Space, folds nothing: its first line under the header is the project's standing, `▤ shop: milestone 2 of 4, 9 of 14 scenarios hold, next the cart · 3h`, as its lead last wrote it with [`kebbie project standing`](commands.md#kebbie-project-name), and it shows the project's tasks in their groups, only the questions of its lead and its tasks, and only the project's messages. See [`kebbie project`](commands.md#kebbie-project-name).
 
 ## Comments
 
