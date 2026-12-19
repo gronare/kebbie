@@ -180,7 +180,7 @@ The lead hears it once, as it hears a Claude task's prompt: the question with th
 3. No, and tell Codex what to do differently (esc)
 ```
 
-The lead answers only on a choice you type in its chat, with `kebbie choose <task> <number> --prompt <id>`: `<number>` is the option's number, or the key it shows in its place, as in `kebbie choose <task> y --prompt <id>`, and `<id>` is the prompt's id from kebbie's message to the lead. A view kebbie cannot read as a menu reaches the lead as its last lines on screen. You can always answer in the task's Space yourself instead.
+The lead answers only on a choice you type in its chat, with `kebbie choose <task> <number> --prompt <id>`: `<number>` is the option's number, or the key it shows in its place, as in `kebbie choose <task> y --prompt <id>`, and `<id>` is the prompt's id from kebbie's message to the lead. A view kebbie cannot read as a menu reaches the lead as its last lines on screen. Codex numbers every option it offers, so a line with Codex's `›` and no number, or one above the composer's `? for shortcuts` footer, is text you type, which kebbie never offers as an option and leaves out of those lines. You can always answer in the task's Space yourself instead.
 
 ## Messages to a Codex task
 

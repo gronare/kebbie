@@ -855,7 +855,19 @@ fn opens_view(line: &str) -> bool {
 }
 
 // Codex focuses a list's option with › (tui/src/bottom_pane/list_selection_view.rs) and opens its transcript lines with •.
-pub(crate) const SCREENS: Screens = Screens { kind: "codex", name: "Codex", asks_trust, trust_selected, toward_trust: "up", held: |screen| startup_question(screen).filter(|asked| *asked != Started::AwaitsTrust), answers: |_| None, running: |_| Started::Ready, input_shown: |screen| draft(screen) != Draft::Unreadable, focus: '›', said: '•', opens: opens_view, keyed: true };
+pub(crate) const SCREENS: Screens = Screens { kind: "codex", name: "Codex", asks_trust, trust_selected, toward_trust: "up", held: |screen| startup_question(screen).filter(|asked| *asked != Started::AwaitsTrust), answers: |_| None, running: |_| Started::Ready, input_shown: |screen| draft(screen) != Draft::Unreadable, focus: '›', said: '•', opens: opens_view, keyed: true, field: text_field };
+
+// Codex numbers every option it offers, and its composer and a question's answer field share the list's ›; a › line with no number, or one above the composer's footer (tui/src/bottom_pane/footer.rs) or a free-text question's, whose tips name no notes (request_user_input/mod.rs), opens the field the user types into.
+fn text_field(lines: &[&str]) -> Option<std::ops::Range<usize>> {
+    let start = lines.iter().rposition(|line| line.trim_start().starts_with('›'))?;
+    let end = (start + 1..lines.len()).find(|&at| lines[at].trim().is_empty()).unwrap_or(lines.len());
+    let first = lines[start].trim_start().trim_start_matches('›').trim_start();
+    let numbered = first.split_once(". ").is_some_and(|(digits, _)| !digits.is_empty() && digits.len() <= 2 && digits.chars().all(|character| character.is_ascii_digit()));
+    let below = &lines[end..];
+    let composer = below.iter().any(|line| line.contains("for shortcuts") || line.contains("context left"));
+    let answer = below.iter().any(|line| line.contains("to submit answer") || line.contains("to submit all")) && !below.iter().any(|line| line.contains("notes"));
+    (!numbered || composer || answer).then_some(start..end)
+}
 
 pub fn start(name: &str, pane: &str, args: &[&str], trusted: bool) -> Result<Started> {
     super::claude::start_with(&SCREENS, name, pane, args, trusted)

@@ -33,7 +33,7 @@ enum Launched {
     ShellBack(String),
 }
 
-// What kebbie reads on an agent's screen, and how herdr knows it: focus marks a menu's focused option, said opens the agent's own transcript lines, opens is a line a menu's question starts at, and keyed is whether an option's "(y)" is a key the menu takes.
+// What kebbie reads on an agent's screen, and how herdr knows it: focus marks a menu's focused option, said opens the agent's own transcript lines, opens is a line a menu's question starts at, keyed is whether an option's "(y)" is a key the menu takes, and field is the rows of the box the user types into, never a menu.
 pub(crate) struct Screens {
     pub kind: &'static str,
     pub name: &'static str,
@@ -48,9 +48,17 @@ pub(crate) struct Screens {
     pub said: char,
     pub opens: fn(&str) -> bool,
     pub keyed: bool,
+    pub field: fn(&[&str]) -> Option<std::ops::Range<usize>>,
 }
 
-pub(crate) const CLAUDE: Screens = Screens { kind: "claude", name: "Claude", asks_trust: |screen| screen.contains("trust this folder"), trust_selected: yes_selected, toward_trust: "down", held: |screen| asks_for_bypass(screen).then_some(Started::AwaitsBypass), answers: answers_resume, running, input_shown: |screen| !last_line(screen).is_empty(), focus: '❯', said: '⏺', opens: |_| false, keyed: false };
+pub(crate) const CLAUDE: Screens = Screens { kind: "claude", name: "Claude", asks_trust: |screen| screen.contains("trust this folder"), trust_selected: yes_selected, toward_trust: "down", held: |screen| asks_for_bypass(screen).then_some(Started::AwaitsBypass), answers: answers_resume, running, input_shown: |screen| !last_line(screen).is_empty(), focus: '❯', said: '⏺', opens: |_| false, keyed: false, field: input_box };
+
+// Claude's input box opens with its focus mark right under its top rule and runs to its bottom rule.
+fn input_box(lines: &[&str]) -> Option<std::ops::Range<usize>> {
+    let start = (1..lines.len()).rev().find(|&at| crate::typing::is_border(lines[at - 1]) && lines[at].trim_start().trim_start_matches('│').trim_start().starts_with('❯'))?;
+    let end = (start..lines.len()).find(|&at| crate::typing::is_border(lines[at])).unwrap_or(lines.len());
+    Some(start..end)
+}
 
 // herdr types the agent's command into the pane's shell, so it is typed only once that shell is idle at its prompt.
 pub fn start_claude(name: &str, pane: &str, args: &[&str], trusted: bool) -> Result<Started> {

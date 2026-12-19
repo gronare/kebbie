@@ -52,14 +52,15 @@ fn number(text: &str) -> Option<(usize, &str)> {
     (!digits.is_empty() && digits.len() <= 2 && digits.chars().all(|character| character.is_ascii_digit())).then(|| (digits.parse().unwrap_or(0), rest.trim()))
 }
 
-// An agent's own menu marks its focused option at the bottom of the screen; Claude's input box shows the same mark right under its top rule, and the user's past prompts sit above the agent's own transcript lines.
+// An agent's own menu marks its focused option at the bottom of the screen; the box the user types into shows the same mark, and the user's past prompts sit above the agent's own transcript lines.
 pub fn parse_for(screen: &str, agent: Agent) -> Option<Menu> {
     let marks = agent.screens();
     let lines: Vec<&str> = screen.lines().collect();
     let rows: Vec<Row> = lines.iter().map(|line| row(line, marks.focus)).collect();
     let floor = (0..rows.len()).rev().filter(|&at| !rows[at].text.is_empty()).nth(BOTTOM_LINES - 1).unwrap_or(0);
     let floor = rows.iter().rposition(|row| row.text.starts_with(marks.said)).map_or(floor, |said| floor.max(said + 1));
-    let at = (floor..rows.len()).rev().find(|&at| rows[at].focused && !rows[at].text.is_empty() && !(at > 0 && is_border(lines[at - 1])))?;
+    let field = (marks.field)(&lines).unwrap_or(0..0);
+    let at = (floor..rows.len()).rev().find(|&at| rows[at].focused && !rows[at].text.is_empty() && !field.contains(&at))?;
     let indent = rows[at].indent;
     let numbered = number(&rows[at].text).is_some();
     let option = |row: &Row| row.indent == indent && number(&row.text).is_some() == numbered;
@@ -94,7 +95,7 @@ pub fn parse_for(screen: &str, agent: Agent) -> Option<Menu> {
             return None;
         }
     }
-    if options.len() < 2 || options.iter().any(|label| CHECKBOXES.iter().any(|box_| label.starts_with(box_))) {
+    if (start..end).any(|at| field.contains(&at)) || options.len() < 2 || options.iter().any(|label| CHECKBOXES.iter().any(|box_| label.starts_with(box_))) {
         return None;
     }
     let mut question = Vec::new();
@@ -119,8 +120,11 @@ pub fn parse_for(screen: &str, agent: Agent) -> Option<Menu> {
     Some(Menu { question: question.join("\n"), options, focused, numbered, cut })
 }
 
+// The user's own typing is left out, so the lead never reads it and a growing draft is the same prompt.
 pub fn tail(screen: &str, agent: Agent) -> String {
-    let lines: Vec<String> = screen.lines().map(|line| row(line, agent.screens().focus).text).filter(|text| !text.is_empty()).collect();
+    let all: Vec<&str> = screen.lines().collect();
+    let field = (agent.screens().field)(&all).unwrap_or(0..0);
+    let lines: Vec<String> = all.iter().enumerate().filter(|(at, _)| !field.contains(at)).map(|(_, line)| row(line, agent.screens().focus).text).filter(|text| !text.is_empty()).collect();
     lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n")
 }
 
@@ -491,7 +495,7 @@ mod tests {
 
     #[test]
     fn the_last_lines_of_a_codex_screen_drop_codexs_own_focus_mark() {
-        assert_eq!(tail("  Pick one\n› Type your answer (optional)\n", Agent::Codex), "Pick one\nType your answer (optional)");
+        assert_eq!(tail("  Pick one\n› 1. Sidekiq\n  2. Solid Queue\n", Agent::Codex), "Pick one\n1. Sidekiq\n2. Solid Queue");
         assert_eq!(tail("❯ copy the images\n", Agent::Claude), "copy the images");
     }
 
@@ -532,6 +536,42 @@ mod tests {
         assert_eq!(parse_for("Proceed?\n❯ 1. Yes\n", Agent::Claude), None, "one option is no menu");
         let (_, text) = relay_text("billing@ios", screen, Agent::Claude, None);
         assert!(text.contains("could not read as a menu") && text.contains("  ? for shortcuts") && text.contains("in its Space") && text.contains("not the user's words"), "{text}");
+    }
+
+    // Codex 0.163 with its question collapsed above the composer (tui/src/bottom_pane/questions.rs) while the user types the answer there.
+    fn codex_typing(draft: &str) -> String {
+        format!("• I need one decision before I go on.\n\n  ? 1 question\n    shift+left to answer\n\n{draft}\n\n  ? for shortcuts                       100% context left")
+    }
+
+    #[test]
+    fn what_the_user_types_in_a_codex_text_field_is_never_a_menu() {
+        let drafts = ["› I think the refunds should\n  go through the billing queue", "› 1. use the billing queue\n  2. retry twice", "› Type your answer (optional)"];
+        for draft in drafts {
+            let screen = codex_typing(draft);
+            assert_eq!(parse_for(&screen, Agent::Codex), None, "the composer is no menu: {draft}");
+            let (_, text) = relay_text("hub@kebbie", &screen, Agent::Codex, None);
+            assert!(text.contains("could not read as a menu") && !text.contains("kebbie choose") && !text.contains("billing queue") && !text.contains("retry twice"), "{text}");
+        }
+        let answer = "  Question 1/1 (1 unanswered)\n  Why did the deploy fail?\n\n  › the image tag was\n    never pushed\n\n  enter to submit answer | esc to interrupt";
+        assert_eq!(parse_for(answer, Agent::Codex), None, "a free-text question's answer field is no menu");
+        assert!(!relay_text("hub@kebbie", answer, Agent::Codex, None).1.contains("never pushed"));
+        let numbered = answer.replace("  › the image tag was\n    never pushed", "  › 1. the image tag was never pushed\n    2. the registry was down");
+        assert_eq!(parse_for(&numbered, Agent::Codex), None, "a numbered answer typed into a free-text question is no menu");
+        assert!(parse_for(CODEX_APPROVAL, Agent::Codex).is_some() && parse_for(TRUST, Agent::Claude).is_some(), "an agent's own menus still read");
+    }
+
+    #[test]
+    fn a_question_answered_by_typing_is_told_once_however_the_draft_grows() {
+        let state = crate::sh::test_dir("menu-codex-typing");
+        let told = RefCell::new(Vec::new());
+        let blocked = blocked("hub@kebbie", Agent::Codex, None);
+        for draft in ["› I think", "› I think the refunds should", "› I think the refunds should\n  go through the billing queue"] {
+            pass(&state, &blocked, |_| Ok(codex_typing(draft)), |text| { told.borrow_mut().push(text.to_string()); Ok(()) });
+        }
+        let told = told.into_inner();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(!told[0].contains("I think"), "{}", told[0]);
+        std::fs::remove_dir_all(state).unwrap();
     }
 
     #[test]

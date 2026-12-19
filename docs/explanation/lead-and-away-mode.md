@@ -81,7 +81,7 @@ Until someone answers, the task waits, and the board's `you:` line says so.
 
 ## The keeper reads the prompt off the screen
 
-Every 5 seconds the keeper, or an open board with `[keeper] enabled = false`, reads the screen of each task whose Claude waits like this. It sends the lead the question and the options in order, numbered (by kebbie when the menu shows no numbers), with the focused one marked, an id for this prompt, and a mark that it was read from the task's screen. When kebbie cannot read the screen as a menu, such as a question with checkboxes, the lead gets its last lines and the answer stays in the task's Space.
+Every 5 seconds the keeper, or an open board with `[keeper] enabled = false`, reads the screen of each task whose Claude waits like this. It sends the lead the question and the options in order, numbered (by kebbie when the menu shows no numbers), with the focused one marked, an id for this prompt, and a mark that it was read from the task's screen. When kebbie cannot read the screen as a menu, such as a question with checkboxes, the lead gets its last lines and the answer stays in the task's Space. What you type into the agent's input box or a question's answer field is never read as options and never part of those last lines, so the lead hears of a question you are answering by typing once, without your words.
 
 A Codex task's start-up questions, its sign-in, a new model, the folder's trust and hooks to review, go to the lead as what Codex asks, once per question. The answer is yours, in the task's Space. See [Run a task with Codex](../how-to/run-a-task-with-codex.md#start-the-task).
 
