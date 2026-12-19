@@ -124,7 +124,7 @@ const WORK: Sheet = Sheet {
             bind(&[Act::Update], "update kebbie and its plugins", "update"),
             bind(&[Act::RestartLead], "restart the lead: fresh or resumed", "restart lead"),
             bind(&[Act::Hub], "the hub: this board on your phone", "phone · hub"),
-            bind(&[Act::Journeys], "task journeys: where the time went", "journeys"),
+            bind(&[Act::Journeys, Act::Progress], "task journeys, a project's progress", "journeys, built"),
         ]),
         WINDOWS,
         group("THE SELECTED TASK", &[

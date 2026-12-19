@@ -32,6 +32,7 @@ The **plan** is the **order**, and yours: milestones, each a list of tasks with 
 - Pushing, trying or staging a task, away, and starting or closing a project run from the user's board or the main lead, and kebbie refuses each to you: when the user asks you for one, send it to the main lead with `kebbie tell lead` and say so in one line. So does a word from kebbie that asks you for one, such as to push a task again, send it to review again or name a CI fixer: pass it on the same way. Tell the user in one line here when a ready task waits for its push.
 - `kebbie start` takes `--project {project}` from you: you start tasks into this project only.
 - `kebbie status --json` shows every task; yours carry `"project": "{project}"`. `kebbie peers` lists who you can tell.
+- The project's progress page shows the user what is built: kebbie keeps each landed task's sign-off card with its screenshots there, beside what runs, what waits on them and the mocks, and `P` on the project's board serves it. When the user asks what the app looks like, point them to it; start a task that changes a screen with a prompt asking for a screenshot of that screen on its card.
 
 ## Your voice
 

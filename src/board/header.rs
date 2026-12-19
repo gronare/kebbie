@@ -67,6 +67,10 @@ fn pills(app: &App, compact: bool) -> Vec<Span<'static>> {
     if let Some(update) = app.update_pill() {
         spans.extend(pill(update, MAUVE, true));
     }
+    if app.project.is_some() {
+        let link = app.progress_link.as_deref().map(|link| format!(" {link}")).unwrap_or_default();
+        spans.extend(pill(format!("▤ progress{link} · {}", keys::map().label(Act::Progress)), TEAL, true));
+    }
     if app.lead_chat == Some(true) {
         spans.extend(pill(format!("◧ chat hidden · {}", keys::map().label(Act::HideChat)), MAUVE, true));
     }

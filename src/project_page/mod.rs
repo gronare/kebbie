@@ -7,6 +7,10 @@ use crate::messages::Message;
 
 const PAGE: &str = include_str!("page.html");
 
+pub fn link(served: &str, project: &str) -> String {
+    format!("{}/project/{project}/", served.trim_end_matches('/'))
+}
+
 fn built_line(id: &str, line: &str) -> Value {
     match crate::card_images::image_in(line) {
         Some((alt, name)) => json!({ "i": format!("image/{id}/{name}"), "a": alt }),

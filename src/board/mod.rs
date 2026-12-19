@@ -197,6 +197,7 @@ struct App {
     mode: Mode,
     overlay: bool,
     project: Option<String>,
+    progress_link: Option<String>,
     loaded: bool,
     error: Option<String>,
     screens: crate::behind::Reader<String>,
@@ -683,6 +684,19 @@ impl App {
         self.show_as(shown.and_then(|result| result), true);
     }
 
+    fn open_progress(&mut self) {
+        let Some(project) = self.project.clone() else {
+            return self.show(Notice::new(Tone::NotNow, "A progress page is a project's").you("Open the project's board with kebbie project open <name>, and press it there.").ok());
+        };
+        let served = crate::lead::state_dir().and_then(|state| crate::journey_page::serve_in_background(&state));
+        let shown = served.map(|link| {
+            let link = crate::project_page::link(&link, &project);
+            let copied = crate::hub::console::copy_here(&link).is_ok();
+            Notice::new(Tone::Done, format!("{project}'s progress page is served while this board runs")).you(if copied { "Open the link in your browser; it is copied." } else { "Open the link in your browser." }).detail("link", &link).ok()
+        });
+        self.show_as(shown.and_then(|result| result), true);
+    }
+
     fn show(&mut self, result: Result<String>) {
         self.show_as(result, false);
     }
@@ -977,6 +991,7 @@ impl App {
             Act::Messages => self.press_m(),
             Act::Hub => self.open_hub(),
             Act::Journeys => self.open_journeys(),
+            Act::Progress => self.open_progress(),
             Act::Next => self.open_next(),
             Act::Move => {
                 let (down, before) = (!matches!(key.code, KeyCode::Up | KeyCode::Char('k')), self.work_selected);
@@ -1380,7 +1395,7 @@ impl App {
     fn new(sources: Vec<Source>, backlog: Backlog, overlay: bool, refresh: Sender<()>) -> Self {
         App {
             column: Column::Work, tasks: Vec::new(), checkouts: Vec::new(), backlog, found: Vec::new(), work_selected: 0, backlog_selected: 0,
-            mode: Mode::Normal, overlay, project: None, loaded: false, error: None, screens: Default::default(), refresh, quit: false, leaving: false, wanted_task: None, hits: Vec::new(), links: Vec::new(),
+            mode: Mode::Normal, overlay, project: None, progress_link: None, loaded: false, error: None, screens: Default::default(), refresh, quit: false, leaving: false, wanted_task: None, hits: Vec::new(), links: Vec::new(),
             page: Page::Work, areas: area_page::Page::new(sources.clone()), routines: routine_page::Page::new(config::path(), config::repos_dir()), settings: settings_page::Page::new(settings_page::Paths::current(), None), sources, fetch_failures: Vec::new(), away: false,
             messages: Vec::new(), fold: Fold::Line, seen: 0, fold_file: None, in_messages: false, message_back: 0, after_message: None, questions: Vec::new(), project_questions: Vec::new(), answering: None, sending: None, offers: Vec::new(), offer_panel: Default::default(), reporter: Default::default(), fixed: None, fixed_seen: 0, usage: None, ongoing: Vec::new(), groups: Group::ALL.to_vec(), ongoing_at: OngoingAt::default(), next_question: false, tab_questions: false, open_shelves: Vec::new(),
             details: HashMap::new(), detail_requests: None, detail_results: None, asked_details: HashMap::new(),
@@ -1434,6 +1449,7 @@ pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
     let mut app = App::new(sources, backlog::load(), overlay, refresh);
     let helper = !runs_routines(overlay, project.as_deref());
     app.areas.repos = project.as_deref().map(project_repos);
+    app.progress_link = project.as_deref().and_then(|project| crate::lead::state_dir().and_then(|state| crate::journey_page::serve_in_background(&state)).ok().map(|link| crate::project_page::link(&link, project)));
     app.project = project;
     app.keep_to_project();
     app.away = permit::away_since().is_some();
@@ -1790,6 +1806,24 @@ mod tests {
         let (kept, counts) = of_project(None, &main.tasks, questions);
         assert_eq!(kept.iter().map(|question| question.from.as_str()).collect::<Vec<_>>(), ["other@web", "billing.lead"], "the main board leaves shop's questions to its line, and a project with no line keeps its lead's row");
         assert_eq!(counts, [("shop".to_string(), 2)]);
+    }
+
+    #[test]
+    fn a_projects_board_shows_the_link_to_its_progress_page_at_the_top() {
+        let header_row = |rows: &[String]| rows.iter().find(|row| row.contains("kebbie")).cloned().unwrap_or_default();
+        let mut app = test_app(Vec::new());
+        let top = header_row(&render(&mut app, 200, 20).0);
+        assert!(!top.contains("progress"), "the main board has no progress page: {}", top);
+        press(&mut app, KeyEvent::new(KeyCode::Char('P'), KeyModifiers::SHIFT));
+        assert!(matches!(&app.mode, Mode::Message(text) if text.contains("A progress page is a project's")), "the key on the main board says where the page is");
+        app.mode = Mode::Normal;
+        app.project = Some("shop".to_string());
+        app.progress_link = Some("http://10.0.0.2:7460/0123/project/shop/".to_string());
+        let top = header_row(&render(&mut app, 200, 20).0);
+        assert!(top.contains("▤ progress http://10.0.0.2:7460/0123/project/shop/ · P"), "{}", top);
+        app.progress_link = None;
+        let top = header_row(&render(&mut app, 200, 20).0);
+        assert!(top.contains("▤ progress · P"), "a page that could not be served still names its key: {}", top);
     }
 
     #[test]
