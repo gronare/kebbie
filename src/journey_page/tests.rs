@@ -45,7 +45,7 @@ fn the_page_shows_only_behind_its_token() {
     assert_eq!(answer(&format!("/{token}/../etc"), token, &state, 0).status, "404 Not Found");
     let page = answer(&format!("/{token}/"), token, &state, 0);
     assert_eq!((page.status, page.kind), ("200 OK", "text/html; charset=utf-8"));
-    assert!(page.body.contains("fetch('data.json'"), "the page reads its data next to itself, behind the same token");
+    assert!(page.text().contains("fetch('data.json'"), "the page reads its data next to itself, behind the same token");
     assert_eq!(answer(&format!("/{token}"), token, &state, 0).status, "301 Moved Permanently");
 }
 

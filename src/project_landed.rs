@@ -34,6 +34,10 @@ fn dir(state: &Path, project: &str) -> PathBuf {
     state.join("projects").join("landed").join(project)
 }
 
+fn plain(part: &str) -> bool {
+    !part.is_empty() && !part.starts_with('.') && part.chars().all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '_' | '.' | '@'))
+}
+
 // The card a project task signed off goes into its project's record before kebbie forgets it, with copies of its images, so what landed outlives the task.
 pub fn keep(state: &Path, address: &str, onto: &str, now: u64) -> Option<PathBuf> {
     let project = crate::projects::answers_to(state, address)?;
@@ -62,14 +66,30 @@ pub fn keep(state: &Path, address: &str, onto: &str, now: u64) -> Option<PathBuf
     Some(folder)
 }
 
+// Every card a project kept, newest first, each with the name of its folder.
+pub fn all(state: &Path, project: &str) -> Vec<(String, Landed)> {
+    let mut found: Vec<(String, Landed)> = fs::read_dir(dir(state, project)).into_iter().flatten().flatten()
+        .filter_map(|entry| {
+            let id = entry.file_name().to_string_lossy().to_string();
+            let landed: Landed = serde_json::from_str(&fs::read_to_string(entry.path().join(RECORD)).ok()?).ok()?;
+            Some((id, landed))
+        }).collect();
+    found.sort_by(|a, b| b.1.at.cmp(&a.1.at).then_with(|| b.0.cmp(&a.0)));
+    found
+}
+
+// An image the page asks for is served only from inside a kept card's own folder.
+pub fn image(state: &Path, project: &str, id: &str, name: &str) -> Option<PathBuf> {
+    [project, id, name].iter().all(|part| plain(part)).then_some(())?;
+    (name != RECORD).then_some(())?;
+    let file = dir(state, project).join(id).join(name);
+    file.is_file().then_some(file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::project_landed::Leaving;
-
-    fn all(state: &Path, project: &str) -> Vec<(String, Landed)> {
-        fs::read_dir(dir(state, project)).into_iter().flatten().flatten().filter_map(|entry| Some((entry.file_name().to_string_lossy().to_string(), serde_json::from_str(&fs::read_to_string(entry.path().join(RECORD)).ok()?).ok()?))).collect()
-    }
 
     fn sign_off(state: &Path, address: &str, built: Vec<String>) {
         let decision = crate::card::Decision { text: "Frakten visas i varukorgen".to_string(), by: crate::card::By::You, source: None, at: None, replaced_by: None, obstacle: None };
@@ -94,7 +114,8 @@ mod tests {
         let (id, card) = &landed[0];
         assert_eq!((card.headline.as_str(), card.onto.as_str(), card.decisions[0].by.as_str()), ("Varukorgen räknar frakt", "main", "you"));
         assert_eq!(card.built, ["The cart shows shipping.", "![the cart](cart.png)"]);
-        assert_eq!(fs::read_to_string(dir(&state, "shop").join(id).join("cart.png")).unwrap(), "pixels", "the screenshot is kept beside the card");
+        assert_eq!(fs::read_to_string(image(&state, "shop", id, "cart.png").unwrap()).unwrap(), "pixels", "the screenshot is kept beside the card");
+        assert_eq!((image(&state, "shop", id, "../x"), image(&state, "shop", id, RECORD), image(&state, "shop", "..", "cart.png")), (None, None, None), "the page reaches nothing outside a kept card's images");
         crate::report::forget_card_in(&state, "cart@web", Leaving::Landed { onto: "main" });
         assert_eq!(all(&state, "shop").len(), 1, "a second forget finds no card and keeps nothing twice");
         fs::remove_dir_all(root).unwrap();

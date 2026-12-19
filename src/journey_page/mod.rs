@@ -107,7 +107,7 @@ fn why_label(why: &str) -> &str {
     }
 }
 
-fn phase_label(phase: &str) -> &str {
+pub(crate) fn phase_label(phase: &str) -> &str {
     match phase {
         "queued" => "queued",
         "starting" => "starting",
@@ -179,21 +179,35 @@ pub fn token(state: &Path) -> Result<String> {
 pub struct Answer {
     pub status: &'static str,
     pub kind: &'static str,
-    pub body: String,
+    pub body: Vec<u8>,
+}
+
+impl Answer {
+    pub fn ok(kind: &'static str, body: impl Into<Vec<u8>>) -> Answer {
+        Answer { status: "200 OK", kind, body: body.into() }
+    }
+
+    pub fn moved(to: String) -> Answer {
+        Answer { status: "301 Moved Permanently", kind: "text/plain; charset=utf-8", body: to.into_bytes() }
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
 }
 
 fn not_found() -> Answer {
-    Answer { status: "404 Not Found", kind: "text/plain; charset=utf-8", body: "not found\n".to_string() }
+    Answer { status: "404 Not Found", kind: "text/plain; charset=utf-8", body: b"not found\n".to_vec() }
 }
 
 pub fn answer(path: &str, token: &str, state: &Path, now: u64) -> Answer {
     let path = path.split('?').next().unwrap_or_default();
     let Some(rest) = path.strip_prefix('/').and_then(|rest| rest.strip_prefix(token)) else { return not_found() };
     match rest {
-        "" => Answer { status: "301 Moved Permanently", kind: "text/plain; charset=utf-8", body: format!("/{token}/") },
-        "/" => Answer { status: "200 OK", kind: "text/html; charset=utf-8", body: PAGE.to_string() },
-        "/data.json" => Answer { status: "200 OK", kind: "application/json", body: data(state, now).to_string() },
-        _ => not_found(),
+        "" => Answer::moved(format!("/{token}/")),
+        "/" => Answer::ok("text/html; charset=utf-8", PAGE),
+        "/data.json" => Answer::ok("application/json", data(state, now).to_string()),
+        project => crate::project_page::answer(project, state, now).unwrap_or_else(not_found),
     }
 }
 
@@ -208,9 +222,9 @@ fn reply(mut stream: TcpStream, token: &str, state: &Path) {
         (Some("GET"), Some(path)) => answer(path, token, state, crate::messages::now()),
         _ => not_found(),
     };
-    let location = if answer.status.starts_with("301") { format!("Location: {}\r\n", answer.body) } else { String::new() };
-    let head = format!("HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{location}Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n", answer.status, answer.kind, answer.body.len());
-    let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(answer.body.as_bytes()));
+    let location = if answer.status.starts_with("301") { format!("Location: {}\r\n", answer.text()) } else { String::new() };
+    let head = format!("HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{location}Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n", answer.status, answer.kind, answer.body.len());
+    let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&answer.body));
 }
 
 // The address the user's own machine reaches this one on: the end of their ssh connection here, else the first address the host names, else this machine alone.

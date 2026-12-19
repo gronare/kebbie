@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project progress · kebbie</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0b0b);--ink:light-dark(#111,#eee);--mute:light-dark(#5f5f5f,#a3a3a3);--line:light-dark(#e4e4e4,#2a2a2a);--field:light-dark(#b8f5d0,#123222);--fieldink:light-dark(#0b0b0b,#b8f5d0);--shot:light-dark(#e9eef5,#1b1f26);--link:light-dark(#1f6fd0,#6aa8f0)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif;overflow-x:clip}
+a{color:var(--link)}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;margin:4px 0 12px}
+h2{font-size:26px;font-weight:500;margin:0 0 12px}
+h3{font-size:20px;font-weight:600;margin:0}
+p{max-width:68ch;margin:0 0 12px}
+.hero{display:flex;flex-wrap:wrap}
+.hero>div{padding:44px max(5vw,16px)}
+.about{flex:999 1 560px}
+.figs{flex:1 1 360px;background:var(--field);color:var(--fieldink);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 28px;align-content:center}
+.figs b{display:block;font-size:40px;line-height:1.1}
+.figs span{font-size:14px}
+.mute{color:var(--mute);font-size:14px}
+.meta{display:flex;flex-wrap:wrap;gap:6px 20px}
+main{max-width:1240px;margin:0 auto;padding:32px max(5vw,16px) 64px;display:flex;flex-direction:column;gap:40px}
+.box{border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 16px;align-items:baseline}
+.cards{display:flex;flex-direction:column;gap:16px}
+article{display:flex;flex-direction:column;gap:12px;padding:18px}
+article ul{margin:0;padding-left:20px}
+.shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+figure{margin:0}
+figure img{width:100%;border-radius:6px;background:var(--shot);display:block;cursor:zoom-in}
+figcaption{font-size:13px;color:var(--mute);margin-top:4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.list{display:flex;flex-direction:column;gap:8px}
+.list>div{border-bottom:1px solid var(--line);padding-bottom:8px}
+button{font:inherit;font-size:15px;min-height:44px;padding:6px 16px;border-radius:22px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;align-self:flex-start}
+dialog{border:0;padding:0;max-width:96vw;max-height:96vh;background:transparent}
+dialog img{max-width:96vw;max-height:96vh;display:block}
+dialog::backdrop{background:rgba(0,0,0,.8)}
+</style>
+</head>
+<body>
+<div class="hero">
+  <div class="about">
+    <div class="mute" id="updated">Project</div>
+    <h1 id="name">Reading the project…</h1>
+    <p id="goal"></p>
+    <div class="meta mute"><span id="repos"></span><span id="plan"></span></div>
+  </div>
+  <div class="figs" aria-live="polite">
+    <div><b id="nLanded">–</b><span>landed</span></div>
+    <div><b id="nRunning">–</b><span>running</span></div>
+    <div><b id="nWaiting">–</b><span>waiting on you</span></div>
+    <div><b id="nMocks">–</b><span id="mockLabel">mocks</span></div>
+  </div>
+</div>
+<main>
+  <section id="waitingS"><h2>Waiting on you</h2><div class="list" id="waiting"></div></section>
+  <section><h2>Built</h2><p class="mute">Each landed task with its card as it was when it landed, newest first. The cards stay here after their tasks close.</p><div class="cards" id="landed"></div></section>
+  <section id="runningS"><h2>Running</h2><div class="grid" id="running"></div></section>
+  <section id="mocksS"><h2>Mocks</h2><div class="list" id="mocks"></div></section>
+  <section id="decisionsS"><h2>Your decisions</h2><ul id="decisions"></ul></section>
+</main>
+<dialog id="zoom"><img id="zoomImg" alt=""></dialog>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const day=t=>new Date(t*1000).toLocaleDateString(undefined,{day:'numeric',month:'short'});
+const when=t=>new Date(t*1000).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+const KIND={plan:'plan to approve',mock:'mock to review',question:'question'};
+const SHOWN=10;
+let all=false,D=null;
+const show=(id,on)=>{$(id).hidden=!on};
+
+function card(c){
+  const lines=c.built.filter(l=>typeof l==='string');
+  const shots=c.built.filter(l=>typeof l!=='string');
+  const ul=lines.length?`<ul>${lines.map(l=>`<li>${esc(l)}</li>`).join('')}</ul>`:'';
+  const imgs=shots.length?`<div class="shots">${shots.map(s=>`<figure><img src="${esc(s.i)}" alt="${esc(s.a)}" loading="lazy"><figcaption>${esc(s.a)}</figcaption></figure>`).join('')}</div>`:'';
+  const dec=c.decisions.length?`<div class="mute">${c.decisions.map(d=>`<div><b>Decision</b> · ${esc(d.text)} (${esc(d.by)})</div>`).join('')}</div>`:'';
+  return`<article class="box"><div class="row"><h3>${esc(c.headline)}</h3><span class="mute">${esc(c.title||c.task)} · landed on ${esc(c.onto)} ${esc(day(c.at))}</span></div>${ul}${imgs}${dec}</article>`;
+}
+
+function draw(){
+  document.title=`${D.name} · progress · kebbie`;
+  $('name').textContent=D.name;
+  $('goal').textContent=D.goal||'';
+  $('updated').textContent=`Project · read ${when(D.now)}`;
+  $('repos').textContent=`Repos: ${D.repos.join(' · ')}`;
+  $('plan').textContent=D.from?`Plan: ${D.from.replace(/^vault:/,'')}`:'';
+  const reviewing=D.mocks.filter(m=>m.reviewing).length;
+  $('nLanded').textContent=D.landed.length;$('nRunning').textContent=D.running.length;$('nWaiting').textContent=D.waiting.length;$('nMocks').textContent=D.mocks.length;
+  $('mockLabel').textContent=reviewing?`mocks, ${reviewing} in review`:'mocks';
+  show('waitingS',D.waiting.length);
+  $('waiting').innerHTML=D.waiting.map(w=>`<div class="row"><span><b>${esc(w.from)}</b> · ${esc(KIND[w.kind])}: ${esc(w.text)}</span><span class="mute">since ${esc(when(w.at))} · answer on the board</span></div>`).join('');
+  const cards=all?D.landed:D.landed.slice(0,SHOWN);
+  const more=D.landed.length-cards.length;
+  $('landed').innerHTML=(D.landed.length?cards.map(card).join(''):'<p class="mute">Nothing has landed yet.</p>')+(more>0?`<button id="more">Show ${more} older</button>`:'');
+  if(more>0)$('more').onclick=()=>{all=true;draw()};
+  show('runningS',D.running.length);
+  $('running').innerHTML=D.running.map(r=>`<div class="box"><b>${esc(r.title)}</b><div class="mute">${esc(r.phase||'open')}</div></div>`).join('');
+  show('mocksS',D.mocks.length);
+  $('mocks').innerHTML=D.mocks.map(m=>{const state=m.reviewing?`in review${m.comments!=null?` · ${m.comments} open comments`:''}`:`done · asked ${day(m.at)}`;return`<div class="row"><a href="${esc(m.url)}" rel="noreferrer" target="_blank">${esc(m.text)}</a><span class="mute">${esc(m.from)} · ${esc(state)}</span></div>`}).join('');
+  const mine=D.landed.flatMap(c=>c.decisions.filter(d=>d.by==='you').map(d=>({...d,c})));
+  show('decisionsS',mine.length);
+  $('decisions').innerHTML=mine.map(d=>`<li>${esc(d.text)} <span class="mute">· ${esc(d.c.headline)}, ${esc(day(d.c.at))}</span></li>`).join('');
+}
+
+$('landed').onclick=e=>{const img=e.target.closest('figure img');if(!img)return;$('zoomImg').src=img.src;$('zoomImg').alt=img.alt;$('zoom').showModal()};
+$('zoom').onclick=()=>$('zoom').close();
+const load=()=>fetch('data.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).then(d=>{D=d;draw()}).catch(e=>{if(!D)$('name').textContent='The project did not read: '+e.message});
+load();setInterval(load,60000);
+}
+</script>
+</body>
+</html>

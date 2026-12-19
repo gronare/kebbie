@@ -91,6 +91,7 @@ mod project_questions;
 mod questions;
 mod project_lead;
 mod project_landed;
+mod project_page;
 mod projects;
 mod recipe;
 mod recover;

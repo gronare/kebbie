@@ -135,6 +135,15 @@ pub fn members(state: &Path, project: &str) -> Vec<String> {
     found
 }
 
+// Every task that answers to the project, the ones still in it and the ones that ended there.
+pub fn answering(state: &Path, project: &str) -> Vec<String> {
+    let mut found = members(state, project);
+    found.extend(fs::read_dir(dir(state).join("left")).into_iter().flatten().flatten().map(|entry| entry.file_name().to_string_lossy().to_string())
+        .filter(|address| member_of(state, address).is_none() && answers_to(state, address).as_deref() == Some(project)));
+    found.sort();
+    found
+}
+
 // A project's task that tells the lead tells its project's lead, while that lead runs; otherwise the main lead.
 pub fn lead_of(state: &Path, from: &str, to: &str, sessions: &[crate::peers::Session]) -> Option<String> {
     let project = member_of(state, from).filter(|_| to == crate::status::LEAD_LABEL)?;
