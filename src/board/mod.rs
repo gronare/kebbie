@@ -1585,12 +1585,9 @@ pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
                         }
                         app.message_back = app.message_back.min(app.messages.len().saturating_sub(1));
                         (app.questions, app.project_questions) = of_project(app.project.as_deref(), &app.tasks, snapshot.questions);
-                        app.offers = snapshot.offers;
-                        app.offers_changed();
+                        app.take_issues(snapshot.offers, snapshot.fixed);
                         app.comments = snapshot.comments;
                         app.comments_changed();
-                        app.fixed = snapshot.fixed.filter(|fixed| fixed.last > app.fixed_seen);
-                        app.fixed_changed();
                         app.usage = snapshot.usage;
                         app.lead_chat = snapshot.lead_chat;
                         app.restart_auto = snapshot.restart_auto;

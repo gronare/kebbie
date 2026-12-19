@@ -199,6 +199,15 @@ pub(super) fn draw_fixed_options(frame: &mut Frame, fixed: Option<&Fixed>, index
 }
 
 impl App {
+    // The one way the snapshot's kebbie issues reach the board: they are the machine's, so a project's board takes none.
+    pub(super) fn take_issues(&mut self, offers: Vec<Offer>, fixed: Option<Fixed>) {
+        let machine_board = self.project.is_none();
+        self.offers = if machine_board { offers } else { Vec::new() };
+        self.fixed = fixed.filter(|fixed| machine_board && fixed.last > self.fixed_seen);
+        self.offers_changed();
+        self.fixed_changed();
+    }
+
     fn mark_fixed_seen(&mut self) -> Option<Fixed> {
         let fixed = self.fixed.take()?;
         self.fixed_seen = self.fixed_seen.max(fixed.last);
@@ -916,6 +925,32 @@ mod tests {
         let Mode::Message(text) = &app.mode else { panic!("Show the list opens the list") };
         assert!(text.contains("a dark theme for shop") && text.contains("kebbie issues --all"), "{text}");
         assert!(app.fixed.is_none(), "shown, the block goes");
+    }
+
+    #[test]
+    fn a_projects_board_takes_none_of_the_machines_kebbie_issues() {
+        let state = crate::sh::test_dir("board-issues-project");
+        filed(&state, "a1b2c3", "bug", "push hid git's error");
+        let mut app = test_app(vec![crate::status::tests::task(Some("idle"), None, 0)]);
+        app.project = Some("shop".to_string());
+        app.take_issues(offers_in(&state, true, &scrub), Some(wish_done()));
+        let shown = screen(&mut app);
+        assert!(app.offers.is_empty() && app.fixed.is_none(), "a project's board holds none of them");
+        assert!(!shown.contains("to send") && !shown.contains("a dark theme for shop"), "{shown}");
+        press(&mut app, key(KeyCode::Char('j')));
+        assert!(!app.offer_panel.focused, "↓ from the last task finds no issues row");
+        let mut main = test_app(vec![crate::status::tests::task(Some("idle"), None, 0)]);
+        main.take_issues(offers_in(&state, true, &scrub), Some(wish_done()));
+        let shown = screen(&mut main);
+        assert!(shown.contains("A bug to send: push hid git's error") && shown.contains("a dark theme for shop"), "the main board keeps them: {shown}");
+    }
+
+    #[test]
+    fn the_snapshot_hands_the_board_its_kebbie_issues_only_through_take_issues() {
+        let board = include_str!("mod.rs");
+        let applied = &board[board.find("Ok(snapshot) => {").unwrap()..];
+        let applied = &applied[..applied.find("Err(error) => app.error").unwrap()];
+        assert!(applied.contains("app.take_issues(snapshot.offers, snapshot.fixed)") && !applied.contains("app.offers =") && !applied.contains("app.fixed ="), "the project check in take_issues stands between the snapshot and the board");
     }
 
     #[test]
