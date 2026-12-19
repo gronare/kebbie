@@ -121,6 +121,8 @@ On the maintainers' own machine, the one with `report.inbox_token` set or kebbie
 
 Every report sent, from the board, from `kebbie issue report` or unasked, adds a line under messages on the board: `Sent bug <id> to kebbie's maintainers as report <report>: "<title>", redacted; kebbie issue report <id> shows the text that went.`, or `Sent wish <id> …` for a wish.
 
+A hub slow to wake gets up to 15 s to connect. When kebbie still cannot reach it, it asks for the challenge 3 times before it gives up; nothing has gone then, and the window says the bug stays on this machine and is offered again, to send later. When the hub stops answering while the report goes up, kebbie does not send it again on its own, since it may have arrived: the window says so, and the bug stays offered as unsent. In a batch, the ones after an unreached hub are not tried.
+
 - If you want back to the tasks, press `esc` in the list to fold it into its row, then `esc` or `↑` again. The board remembers whether the list shows.
 - If you work in a terminal, run `kebbie issue report <id>`. It prints the same text and asks `y/N`.
 

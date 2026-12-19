@@ -389,6 +389,8 @@ const BUSY: &str = "the reports endpoint is busy; try again in a few minutes";
 
 enum Refused {
     Busy,
+    Unreached(String),
+    Lost(String),
     Other(String),
 }
 
@@ -405,11 +407,43 @@ fn refused(error: HubError) -> Refused {
     }
 }
 
+pub const CHALLENGE_TRIES: usize = 3;
+
+// Only the challenge is asked again: it sends nothing, while an upload whose answer was lost may have arrived, and a second would file the report twice.
+fn challenge(client: &Client) -> std::result::Result<ReportChallenge, Refused> {
+    let mut tries = 1;
+    loop {
+        match client.get("/v1/reports/challenge") {
+            Err(HubError::Transport(_)) if tries < CHALLENGE_TRIES => tries += 1,
+            Err(error @ HubError::Transport(_)) => return Err(Refused::Unreached(error.to_string())),
+            answer => return answer.map_err(refused),
+        }
+    }
+}
+
+fn upload_refused(error: HubError) -> Refused {
+    match error {
+        HubError::Transport(_) => Refused::Lost(error.to_string()),
+        error => refused(error),
+    }
+}
+
+pub fn unreached_line(error: &str, kind: &str, id: &str) -> String {
+    format!("{error}, {CHALLENGE_TRIES} times: the hub is slow or down, and nothing went. {} {id} stays on this machine: send it again later from the board's bugs to send, or with kebbie issue report {id}.", capitalized(kind))
+}
+
+pub fn lost_line(error: &str, kind: &str, id: &str) -> String {
+    format!("{error} while the report went up, so it may not have arrived. {} {id} stays on this machine as unsent: send it again later from the board's bugs to send, or with kebbie issue report {id}; if the first did arrive, the maintainers get it twice.", capitalized(kind))
+}
+
 pub const UNASKED_EVERY: u64 = 60;
 
 fn deliver(state: &Path, issue: &mut Issue, report: BugReport, url: &str, now: u64) -> Result<String> {
+    let (kind, id) = (issue.kind.clone(), issue.id.clone());
     attempt(state, issue, report, url, now).map_err(|refusal| match refusal {
         Refused::Busy => BUSY.to_string(),
+        Refused::Unreached(error) => unreached_line(&error, &kind, &id),
+        Refused::Lost(error) => lost_line(&error, &kind, &id),
         Refused::Other(error) => error,
     })
 }
@@ -417,14 +451,14 @@ fn deliver(state: &Path, issue: &mut Issue, report: BugReport, url: &str, now: u
 fn attempt(state: &Path, issue: &mut Issue, report: BugReport, url: &str, now: u64) -> std::result::Result<String, Refused> {
     let key = install_key(state)?;
     let client = Client::new(&super::hub_url(url)?, None, CALL);
-    let challenge: ReportChallenge = client.get("/v1/reports/challenge").map_err(refused)?;
+    let challenge = challenge(&client)?;
     if challenge.difficulty > MAX_WORK {
         return Err(Refused::Other(format!("the reports endpoint asks for {} bits of work, more than kebbie does ({MAX_WORK}); nothing was sent", challenge.difficulty)));
     }
     let counter = solve(&challenge.nonce.0, &report.digest(), challenge.difficulty);
     let title = report.title.clone();
     let upload = ReportUpload { signature: Bytes64(key.sign(&challenge.nonce.0, &report)), key: Bytes32(key.public()), report, challenge, counter };
-    let accepted: ReportAccepted = client.post("/v1/reports", &upload).map_err(refused)?;
+    let accepted: ReportAccepted = client.post("/v1/reports", &upload).map_err(upload_refused)?;
     let id = accepted.report.to_string();
     let ledgered = record_sent(state, &issue.id, &id);
     issue.report = Some(id.clone());
@@ -629,10 +663,10 @@ pub fn send_all_in(state: &Path, caller: &Caller, read: &[(String, [u8; 32])], u
     crate::permit::user_only_as(caller, "Sending reports to kebbie's maintainers")?;
     let mut batch = Batch::default();
     let mut recent: std::collections::VecDeque<std::time::Instant> = std::collections::VecDeque::new();
-    let mut stuck = false;
+    let mut stuck: Option<&str> = None;
     for (id, digest) in read {
-        if stuck {
-            batch.failed.push((id.clone(), "not tried, the reports endpoint stayed busy".to_string()));
+        if let Some(why) = stuck {
+            batch.failed.push((id.clone(), format!("not tried, {why}")));
             continue;
         }
         if let Err(skip) = ready(state, id, digest, scrub) {
@@ -675,7 +709,16 @@ pub fn send_all_in(state: &Path, caller: &Caller, read: &[(String, [u8; 32])], u
                 }
                 Err(Refused::Busy) => {
                     batch.failed.push((issue.id.clone(), format!("the reports endpoint stayed busy after {WAITS} waits of 5 minutes")));
-                    stuck = true;
+                    stuck = Some("the reports endpoint stayed busy");
+                    break;
+                }
+                Err(Refused::Unreached(error)) => {
+                    batch.failed.push((issue.id.clone(), unreached_line(&error, &issue.kind, &issue.id)));
+                    stuck = Some("the hub could not be reached");
+                    break;
+                }
+                Err(Refused::Lost(error)) => {
+                    batch.failed.push((issue.id.clone(), lost_line(&error, &issue.kind, &issue.id)));
                     break;
                 }
                 Err(Refused::Other(error)) => {
@@ -1102,6 +1145,108 @@ mod tests {
             format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len())
         });
         (url, seen)
+    }
+
+    // A hub that hangs up on the first `dropped` connections before answering, then serves like counting_endpoint, failing every post when `lose_posts`.
+    fn hanging_up(dropped: usize, lose_posts: bool) -> (String, Seen) {
+        use std::io::{BufRead, Read, Write};
+        let seen: Seen = std::sync::Arc::new(std::sync::Mutex::new((0, 0, Vec::new())));
+        let counted = seen.clone();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (index, stream) in listener.incoming().flatten().enumerate() {
+                if index < dropped {
+                    drop(stream);
+                    continue;
+                }
+                let mut reader = std::io::BufReader::new(stream);
+                let (mut first, mut length) = (String::new(), 0usize);
+                let _ = reader.read_line(&mut first);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0; length];
+                let _ = reader.read_exact(&mut body);
+                let mut seen = counted.lock().unwrap();
+                let answer = if first.starts_with("GET /v1/reports/challenge") {
+                    seen.0 += 1;
+                    serde_json::to_string(&ReportChallenge { nonce: Bytes32([7; 32]), difficulty: 0, expires: u64::MAX, tag: Bytes32([0; 32]) }).unwrap()
+                } else {
+                    seen.1 += 1;
+                    if lose_posts {
+                        continue;
+                    }
+                    let upload: ReportUpload = serde_json::from_slice(&body).unwrap();
+                    seen.2.push(upload.report.title);
+                    format!(r#"{{"report":{}}}"#, seen.2.len())
+                };
+                let _ = write!(reader.get_mut(), "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
+            }
+        });
+        (url, seen)
+    }
+
+    #[test]
+    fn a_hub_that_hangs_up_before_the_challenge_is_asked_again_and_the_report_goes_once() {
+        let state = crate::sh::test_dir("report-hung-up");
+        issues::save(&issues::dir(&state), &bug("t", "it broke")).unwrap();
+        let read = payload(&bug("t", "it broke"), &scrub()).digest();
+        let (url, seen) = hanging_up(CHALLENGE_TRIES - 1, false);
+        let sent = send_in(&state, &Caller::User, "a1b2c3", &url, &scrub(), &read, NOW).unwrap();
+        assert!(sent.contains("Sent bug a1b2c3 to kebbie's maintainers as report 1"), "{sent}");
+        assert_eq!(seen.lock().unwrap().clone(), (1, 1, vec!["t".to_string()]), "the last try got the challenge, and the report went once");
+    }
+
+    #[test]
+    fn a_report_that_never_reached_the_hub_says_it_is_kept_to_send_again() {
+        let state = crate::sh::test_dir("report-unreached");
+        let dir = issues::dir(&state);
+        issues::save(&dir, &bug("t", "it broke")).unwrap();
+        let read = payload(&bug("t", "it broke"), &scrub()).digest();
+        let (url, seen) = hanging_up(usize::MAX, false);
+        let refused = send_in(&state, &Caller::User, "a1b2c3", &url, &scrub(), &read, NOW).unwrap_err();
+        assert!(refused.starts_with("could not reach the hub: ") && refused.contains(&format!(", {CHALLENGE_TRIES} times: the hub is slow or down, and nothing went. Bug a1b2c3 stays on this machine: send it again later from the board's bugs to send, or with kebbie issue report a1b2c3.")), "{refused}");
+        assert_eq!(seen.lock().unwrap().1, 0, "nothing went up");
+        assert!(issues::find(&dir, "a1b2c3").unwrap().report.is_none() && offers(&state, true).len() == 1, "still offered to send");
+    }
+
+    #[test]
+    fn an_upload_whose_answer_was_lost_is_not_sent_twice_and_says_it_may_have_arrived() {
+        let state = crate::sh::test_dir("report-lost");
+        let dir = issues::dir(&state);
+        issues::save(&dir, &bug("t", "it broke")).unwrap();
+        let read = payload(&bug("t", "it broke"), &scrub()).digest();
+        let (url, seen) = hanging_up(0, true);
+        let refused = send_in(&state, &Caller::User, "a1b2c3", &url, &scrub(), &read, NOW).unwrap_err();
+        assert!(refused.contains("while the report went up, so it may not have arrived. Bug a1b2c3 stays on this machine as unsent"), "{refused}");
+        let (challenges, posts, _) = seen.lock().unwrap().clone();
+        assert_eq!((challenges, posts), (1, 1), "one challenge and one upload, never a second");
+        assert!(issues::find(&dir, "a1b2c3").unwrap().report.is_none());
+    }
+
+    #[test]
+    fn a_batch_stops_trying_once_the_hub_cannot_be_reached() {
+        let state = crate::sh::test_dir("report-all-unreached");
+        let dir = issues::dir(&state);
+        let ids = ["b00000", "b00001"];
+        for id in ids {
+            issues::save(&dir, &Issue { id: id.to_string(), ..bug("t", "it broke") }).unwrap();
+        }
+        let read: Vec<(String, [u8; 32])> = ids.iter().map(|id| (id.to_string(), payload(&issues::find(&dir, id).unwrap(), &scrub()).digest())).collect();
+        let (url, _) = hanging_up(usize::MAX, false);
+        let start = std::time::Instant::now();
+        let pace = Pace { clock: &|| start, wait: &|_| panic!("an unreached hub is not waited out"), say: &|_| {} };
+        let batch = send_all_in(&state, &Caller::User, &read, &url, &scrub(), &pace, NOW).unwrap();
+        assert!(batch.sent.is_empty() && batch.failed.len() == 2, "{batch:?}");
+        assert!(batch.failed[0].1.contains("Bug b00000 stays on this machine"), "{batch:?}");
+        assert_eq!(batch.failed[1].1, "not tried, the hub could not be reached");
     }
 
     #[test]
