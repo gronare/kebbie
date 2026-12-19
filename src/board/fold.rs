@@ -4,13 +4,16 @@ use ratatui::text::{Line, Span};
 use crate::keys::{self, Act};
 use crate::notice::{Notice, Tone};
 use crate::status::{Group, Item};
-use super::widgets::{FAINT, MAUVE, MUTED, SURFACE, TEXT, bold, plural, style};
+use super::widgets::{FAINT, MAUVE, MUTED, PEACH, SURFACE, TEXT, bold, plural, style};
 use super::{App, Column};
 
-// The main board shows a project's task in its group only while it needs the user; the rest fold into one line per project.
+// The main board folds every project task but a parked one into its project's line; the user answers and pushes it on the project's own board.
 pub(super) fn folds(on_project_board: bool, item: &Item) -> Option<&str> {
-    let needs_user = matches!(item.group(), Group::NeedsYou | Group::ReadyToPush);
-    item.project.as_deref().filter(|_| !on_project_board && item.parked.is_none() && !needs_user)
+    item.project.as_deref().filter(|_| !on_project_board && item.parked.is_none())
+}
+
+pub(super) fn needs_user(items: &[&Item], questions: usize) -> bool {
+    questions > 0 || items.iter().any(|item| matches!(item.group(), Group::NeedsYou | Group::ReadyToPush))
 }
 
 pub(super) fn line_text(project: &str, items: &[&Item], questions: usize) -> String {
@@ -30,7 +33,8 @@ pub(super) fn line_text(project: &str, items: &[&Item], questions: usize) -> Str
 
 pub(super) fn project_line(project: &str, items: &[&Item], questions: usize, selected: bool, focused: bool) -> Line<'static> {
     let marker = if selected && focused { Span::styled("▌", bold(MAUVE)) } else { Span::raw(" ") };
-    let mut spans = vec![marker, Span::styled("▸ ", style(MUTED)), Span::styled(line_text(project, items, questions), style(TEXT))];
+    let color = if needs_user(items, questions) { PEACH } else { TEXT };
+    let mut spans = vec![marker, Span::styled("▸ ", style(MUTED)), Span::styled(line_text(project, items, questions), style(color))];
     if selected {
         spans.push(Span::styled(format!("  {} its Space", keys::map().label(Act::Options)), style(FAINT)));
     }
@@ -54,6 +58,16 @@ impl App {
     // A selection on a folded task that does not hold its project's line moves onto the line.
     pub(super) fn project_line_of(&self, index: usize) -> Option<usize> {
         self.project_hidden(index).then(|| self.tasks.get(index).and_then(|item| self.folded(item)).and_then(|project| self.first_of(project))).flatten()
+    }
+
+    pub(super) fn folded_prefix(&self) -> usize {
+        self.tasks.iter().take_while(|item| self.folded(item).is_some()).count()
+    }
+
+    pub(super) fn projects_need_user(&self) -> bool {
+        let mut projects: Vec<&str> = self.tasks.iter().filter_map(|item| self.folded(item)).collect();
+        projects.dedup();
+        projects.into_iter().any(|project| needs_user(&self.folded_items(project), self.questions_of_project(project)))
     }
 
     pub(super) fn folded_projects(&self) -> usize {
@@ -100,21 +114,32 @@ mod tests {
     }
 
     #[test]
-    fn a_projects_tasks_fold_into_one_line_last_unless_they_need_the_user() {
+    fn a_projects_tasks_fold_into_one_line_first_even_those_that_need_the_user() {
         let mut app = test_app(Vec::new());
         let asking = task("pay", Some("shop"), "blocked");
         assert_eq!(asking.group(), Group::NeedsYou);
         app.set_tasks(vec![task("cart", Some("shop"), "working"), asking, task("search", Some("shop"), "working"), task("fix", None, "working")]);
-        assert_eq!(app.tasks.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), ["pay", "fix", "cart", "search"], "the folded tasks come last, the one that asks stays in its group");
-        assert!(!app.project_hidden(2) && app.project_hidden(3), "the project's first folded task holds its line");
-        assert_eq!((app.folded_projects(), line_text("shop", &app.folded_items("shop"), 0)), (1, "shop · 2 working".to_string()));
-        app.work_selected = 2;
+        assert_eq!(app.tasks.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), ["pay", "cart", "search", "fix"], "the project's tasks come first, the one that asks among them");
+        assert!(!app.project_hidden(0) && app.project_hidden(1) && app.project_hidden(2), "the project's first folded task holds its line");
+        assert_eq!((app.folded_projects(), app.folded_prefix(), line_text("shop", &app.folded_items("shop"), 0)), (1, 3, "shop · 1 needs you · 2 working".to_string()));
+        app.work_selected = 0;
         assert_eq!(app.on_project_line().as_deref(), Some("shop"));
-        app.work_selected = 3;
+        app.work_selected = 2;
         app.settle_selection();
-        assert_eq!(app.work_selected, 2, "a selection on a task folded behind the line moves onto the line");
+        assert_eq!(app.work_selected, 0, "a selection on a task folded behind the line moves onto the line");
         app.project = Some("shop".to_string());
-        assert!(app.on_project_line().is_none() && !app.project_hidden(3), "the project's own board folds nothing");
+        assert!(app.on_project_line().is_none() && !app.project_hidden(2), "the project's own board folds nothing");
+    }
+
+    #[test]
+    fn a_task_ready_to_push_folds_too_and_a_parked_one_keeps_its_shelf() {
+        let mut parked = task("old", Some("shop"), "working");
+        parked.parked = Some(crate::tasks::Parked { until: None });
+        let mut ready = task("cart", Some("shop"), "idle");
+        crate::status::tests::in_phase(&mut ready, crate::phase::Phase::Ready { head: None });
+        assert_eq!(ready.group(), Group::ReadyToPush);
+        assert_eq!((folds(false, &ready), folds(false, &parked), folds(true, &ready)), (Some("shop"), None, None));
+        assert!(needs_user(&[&ready], 0) && needs_user(&[], 1) && !needs_user(&[&task("search", Some("shop"), "working")], 0), "the line lights up for a task that needs the user or a question");
     }
 
     #[test]
@@ -127,15 +152,16 @@ mod tests {
     }
 
     #[test]
-    fn the_main_board_draws_a_project_line_and_names_the_project_of_a_task_that_asks() {
+    fn the_main_board_draws_a_project_line_that_counts_what_needs_the_user() {
         let mut app = test_app(Vec::new());
         let mut asking = task("pay", Some("shop"), "blocked");
         asking.title = Some("Pay by card".to_string());
         app.set_tasks(vec![task("cart", Some("shop"), "working"), asking, task("search", Some("shop"), "working")]);
+        app.project_questions = vec![("shop".to_string(), 2)];
         let (rows, _) = super::super::test_support::render(&mut app, 120, 30);
         let text = rows.join("\n");
-        assert!(text.contains("shop · Pay by card"), "{text}");
-        assert!(text.contains("PROJECTS  1") && text.contains("▸ shop · 2 working"), "{text}");
-        assert!(!text.contains("cart") && !text.contains("search"), "the folded tasks have no rows: {text}");
+        let projects = rows.iter().position(|row| row.contains("PROJECTS  1")).expect(&text);
+        assert!(rows[projects + 1].contains("▸ shop · 1 needs you · 2 working · 2 questions"), "{text}");
+        assert!(!text.contains("Pay by card") && !text.contains("cart") && !text.contains("search") && !text.contains("NEEDS YOU"), "the folded tasks have no rows, the one that asks neither: {text}");
     }
 }

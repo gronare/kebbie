@@ -1401,3 +1401,15 @@ fn the_main_leads_digest_holds_nothing_of_a_project_whatever_reached_the_log() {
     assert!(["cart asks", "Which cart", "Go on", "went to shop.lead", "old cart", "Ship it"].iter().all(|said| !unread.contains(said)), "nothing of the project reaches the main lead: {unread}");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_message_names_the_open_project_it_belongs_to_by_its_lead_its_tasks_or_what_it_is_about() {
+    let dir = state("project-of");
+    shop_project(&dir);
+    let message = |from: &str, to: &str, text: &str, about: Option<&str>| Message { from: from.to_string(), to: to.to_string(), text: text.to_string(), about: about.map(str::to_string), ..fold(r#"{"id":"m","at":1,"from":"a","to":"b","text":"","state":"delivered"}"#).remove(0) };
+    assert_eq!(project_of(&dir, &message(USER_LABEL, "shop.lead", "Ship it", None)).as_deref(), Some("shop"));
+    assert_eq!(project_of(&dir, &message("kebbie", USER_LABEL, "Check it", Some(&crate::review::question_about("cart@api")))).as_deref(), Some("shop"), "kebbie's question about a project task");
+    assert_eq!(project_of(&dir, &message("kebbie", LEAD_LABEL, "cart@api is ready.", None)).as_deref(), Some("shop"));
+    assert_eq!(project_of(&dir, &message("pay@api", LEAD_LABEL, "billing.lead and pay@api", None)), None, "a closed or unknown project and a task outside one name none");
+    fs::remove_dir_all(&dir).unwrap();
+}

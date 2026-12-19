@@ -27,7 +27,7 @@ pub(crate) fn unread_in(dir: &Path) -> Result<String> {
     let seen = seen_count(&messages, fs::read_to_string(&mark).ok().as_deref().map(str::trim));
     crate::state::write(&mark, messages.last().map(|message| message.id.as_str()).unwrap_or_default())?;
     let parked = crate::tasks::parked_all(dir, now());
-    let copies: Vec<&Message> = copies_for_lead(&messages, seen).into_iter().filter(|message| !task_about(message).is_some_and(|task| parked.iter().any(|(address, _)| address == task)) && !of_a_project(dir, message)).collect();
+    let copies: Vec<&Message> = copies_for_lead(&messages, seen).into_iter().filter(|message| !task_about(message).is_some_and(|task| parked.iter().any(|(address, _)| address == task)) && project_of(dir, message).is_none()).collect();
     let told: Vec<&Message> = copies.iter().copied().filter(|message| is_told(message)).collect();
     let board: Vec<String> = copies.iter().filter(|message| is_copy(message)).map(|message| format!("- {}", indented(&message.text))).collect();
     let notices: Vec<&Message> = copies.iter().copied().filter(|message| message.fyi).collect();
@@ -59,11 +59,11 @@ pub(crate) fn unread_in(dir: &Path) -> Result<String> {
 }
 
 // An open project is its own lead's alone: what its lead or its tasks said, or was said about them, never reaches the main lead, whatever was written to the log.
-pub(crate) fn of_a_project(dir: &Path, message: &Message) -> bool {
-    let project_lead = |address: &str| crate::projects::of_lead(address).is_some_and(|project| crate::projects::load(dir, project).is_some());
-    let words = message.text.split(|character: char| !(character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.' | '@'))).map(|word| word.trim_end_matches('.'));
-    project_lead(&message.from) || project_lead(&message.to) || words.clone().any(project_lead)
-        || [message.from.as_str(), message.to.as_str()].into_iter().chain(words.filter(|word| word.contains('@'))).any(|address| address.contains('@') && super::lead_for_in(dir, address) != LEAD_LABEL)
+pub(crate) fn project_of(dir: &Path, message: &Message) -> Option<String> {
+    let project_lead = |address: &str| crate::projects::of_lead(address).filter(|project| crate::projects::load(dir, project).is_some()).map(str::to_string);
+    let words: Vec<&str> = [message.text.as_str(), message.about.as_deref().unwrap_or_default()].into_iter().flat_map(|text| text.split(|character: char| !(character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.' | '@')))).map(|word| word.trim_end_matches('.')).collect();
+    let named = [message.from.as_str(), message.to.as_str()].into_iter().chain(words.iter().copied());
+    named.clone().find_map(project_lead).or_else(|| named.filter(|address| address.contains('@')).find_map(|address| project_lead(&super::lead_for_in(dir, address))))
 }
 
 // The first task address a text names, as kebbie writes them: name@repo.

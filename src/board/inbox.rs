@@ -239,9 +239,9 @@ impl App {
         items.iter().map(|item| self.questions_on(item).len()).sum()
     }
 
-    // A folded project's line carries its tasks' questions; its lead's has a row of its own.
+    // A folded project's line counts its lead's and its tasks' questions, which the main board keeps off its rows.
     pub(super) fn questions_of_project(&self, project: &str) -> usize {
-        self.questions_waiting(&self.folded_items(project))
+        self.project_questions.iter().find(|(name, _)| name == project).map_or(0, |(_, count)| *count)
     }
 
     // The questions no task's row carries, a project lead's among them, by their place in the inbox; each gets a row of its own under Needs you.

@@ -152,7 +152,8 @@ impl App {
     pub(super) fn comment_boundary(&self) -> usize {
         let rank = |group: Group| self.groups.iter().position(|shown| *shown == group).unwrap_or(usize::MAX);
         let ready = rank(Group::ReadyToPush);
-        self.tasks.iter().position(|item| item.parked.is_some() || rank(item.group()) > ready).unwrap_or(self.tasks.len())
+        let start = self.folded_prefix();
+        start + self.tasks[start..].iter().position(|item| item.parked.is_some() || rank(item.group()) > ready).unwrap_or(self.tasks.len() - start)
     }
 
     pub(super) fn comments_changed(&mut self) {

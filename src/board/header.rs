@@ -19,12 +19,12 @@ fn is_check(app: &App, question: &crate::messages::Message) -> bool {
 }
 
 fn pills(app: &App, compact: bool) -> Vec<Span<'static>> {
-    let count = |group: Group| app.tasks.iter().filter(|item| item.group() == group).count();
+    let count = |group: Group| app.tasks.iter().filter(|item| item.group() == group && app.folded(item).is_none()).count();
     let (needs, working, review, ready) = (count(Group::NeedsYou) + app.devices.len() + app.work_asks().len() + app.questions_without_row(), count(Group::Working), count(Group::InReview), count(Group::ReadyToPush));
     let ci = count(Group::CiRunning);
     let checks = count(Group::ToCheck);
     let questions = app.questions.iter().filter(|question| !is_check(app, question)).count();
-    let accept: usize = app.tasks.iter().map(super::steps::accept_count).sum();
+    let accept: usize = app.tasks.iter().filter(|item| app.folded(item).is_none()).map(super::steps::accept_count).sum();
     let title = app.project.as_ref().map_or_else(|| "kebbie".to_string(), |project| format!("kebbie · {project}"));
     let mut spans = vec![Span::styled(title, bold(MAUVE)), Span::raw(if compact { "  " } else { "   " })];
     if compact {

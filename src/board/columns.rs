@@ -266,7 +266,7 @@ pub(super) fn work_lines(app: &mut App, width: usize, unfold: bool, height: usiz
     let groups = app.groups.clone();
     let rank = |group: Group| groups.iter().position(|shown| *shown == group).unwrap_or(usize::MAX);
     let mut machine = app.machine_lines.clone();
-    let needs_count = tasks.iter().enumerate().filter(|(index, other)| other.parked.is_none() && other.group() == Group::NeedsYou && app.shown(Column::Work, *index)).count();
+    let needs_count = tasks.iter().enumerate().filter(|(index, other)| other.parked.is_none() && app.folded(other).is_none() && other.group() == Group::NeedsYou && app.shown(Column::Work, *index)).count();
     let machine_count = machine.len();
     let put_machine = |lines: &mut Vec<Line<'static>>, machine: &mut Vec<String>, header: bool| {
         if machine.is_empty() {
@@ -306,10 +306,13 @@ pub(super) fn work_lines(app: &mut App, width: usize, unfold: bool, height: usiz
     };
     let mut in_projects = false;
     for (index, item) in tasks.iter().enumerate() {
+        if in_projects && current.is_none() && app.folded(item).is_none() && app.shown(Column::Work, index) {
+            lines.push(Line::default());
+        }
         if index == ask_boundary {
             put_asks(app, &mut lines, &mut rows, &mut selected_line, &mut current);
         }
-        if !machine.is_empty() && needs_count == 0 && current != Some(Group::NeedsYou) && (item.parked.is_some() || rank(item.group()) > rank(Group::NeedsYou)) && app.shown(Column::Work, index) {
+        if !machine.is_empty() && needs_count == 0 && current != Some(Group::NeedsYou) && app.folded(item).is_none() && (item.parked.is_some() || rank(item.group()) > rank(Group::NeedsYou)) && app.shown(Column::Work, index) {
             put_machine(&mut lines, &mut machine, true);
             current = Some(Group::NeedsYou);
         }
@@ -327,10 +330,7 @@ pub(super) fn work_lines(app: &mut App, width: usize, unfold: bool, height: usiz
         }
         if let Some(project) = app.folded(item) {
             if !in_projects {
-                if current.is_some() {
-                    lines.push(Line::default());
-                }
-                lines.push(group_line("PROJECTS", app.folded_projects(), MUTED));
+                lines.push(group_line("PROJECTS", app.folded_projects(), if app.projects_need_user() { PEACH } else { MUTED }));
                 in_projects = true;
             }
             let selected = index == app.work_selected && !off_tasks;
@@ -445,6 +445,9 @@ pub(super) fn work_lines(app: &mut App, width: usize, unfold: bool, height: usiz
         let bar = if selected { Span::styled("▌", style(if focused { MAUVE } else { FAINT })) } else { Span::raw(" ") };
         hang(&mut lines[start + 1..], bar, selected && focused);
         rows.push((start, lines.len(), Hit::Task(index)));
+    }
+    if in_projects && current.is_none() && asks > 0 {
+        lines.push(Line::default());
     }
     if ask_boundary >= tasks.len() {
         put_asks(app, &mut lines, &mut rows, &mut selected_line, &mut current);
@@ -1222,14 +1225,15 @@ mod tests {
         parked.name = "docs".to_string();
         parked.parked = Some(tasks::Parked { until: None });
         let mut app = test_app(vec![asking, working, folded, parked]);
-        app.questions = crate::messages::fold(&[QUESTION.to_string(), verify("k1", "billing@web"), verify("k2", "search@web"), verify("k3", "infra@web"), verify("k4", "docs@web"), verify("k5", &crate::projects::lead_address("hub")), verify("k6", "ended@web")].join("\n"));
+        let asked = crate::messages::fold(&[QUESTION.to_string(), verify("k1", "billing@web"), verify("k2", "search@web"), verify("k3", "infra@web"), verify("k4", "docs@web"), verify("k5", &crate::projects::lead_address("hub")), verify("k6", "ended@web")].join("\n"));
+        (app.questions, app.project_questions) = super::super::of_project(None, &app.tasks, asked);
         let (rows, _) = render(&mut app, 140, 50);
         let screen = rows.join("\n");
-        assert!(screen.contains("? 7 questions"), "{screen}");
+        assert!(screen.contains("? 5 questions"), "the main board counts no question of a folded project: {screen}");
         assert!(screen.contains("? ended@web") && screen.contains("a question · ⏎ opens it"), "a question whose asker has no row gets one of its own: {screen}");
         assert!(screen.contains("2 questions wait on you"), "the asking task's row counts kebbie's question beside its own: {screen}");
         assert!(screen.contains("1 question waits on you"), "a working task's row shows kebbie's question on it: {screen}");
-        assert!(screen.contains("hub · 1 working · 1 question") && screen.contains("? hub · lead"), "the folded project line counts its tasks' questions, its lead's stands on a row of its own: {screen}");
+        assert!(screen.contains("hub · 1 working · 2 questions") && !screen.contains("? hub · lead"), "the folded project line counts its tasks' and its lead's questions, and neither gets a row: {screen}");
         assert!(screen.contains("1 parked · 1 question"), "the parked line counts kebbie's question on a parked task: {screen}");
     }
 

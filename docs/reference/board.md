@@ -67,11 +67,11 @@ The context line reads `Lead context N% · L` on a narrow board. A click on it a
 
 Work:
 
+- First: [PROJECTS](#projects), a line per project with its own lead, which holds all of its tasks.
 - A task's halves in other repos sit next to each other.
 - Under READY TO PUSH: [COMMENTS](#comments), the comments colleagues left on commits kebbie pushed, while any waits for you.
 - Under the groups: the [parked line](#parked) while you have parked tasks.
 - In place of the On branch group: the [waiting for main line](#on-branch-waiting-for-main) while tasks wait for their branch to reach main.
-- Last: [PROJECTS](#projects), a line per project whose tasks need nothing from you.
 - Under the tasks: the [bugs and wishes to send](#bugs-and-wishes-to-send), folded into one row until you open them, and the main checkouts with files changed outside any task.
 - A folded row, the parked line, the waiting for main line, the comments, the bugs and wishes to send or the fixed block, is selected like a task: `⏎` or a click on it once selected opens it, and `esc` on a row inside folds it back with the selection on the row.
 - After an update's recheck fixed some bugs, `✓ Fixed in kebbie <version>: N bugs you ran into` with their titles, below the bugs and wishes to send. `i` shows the list and clears the block. `↓` selects it like a row, and `⏎` on it offers **Show the list** or **Hide this**, which clears it without the list; it does not come back.
@@ -183,7 +183,7 @@ A task with [stages](commands.md#kebbie-stages-name-titlerequirement-) shows one
 
 Beside a task's own question, kebbie asks you four things itself, in the inbox (`i`) and on the phone, each answered with its number key: a stage's verification, a check a task asked with `kebbie ask --verify`, and a check a task named for once its change is out (`kebbie report --verify-after-push`), which the task tries itself first after its push and which reaches you only with the task's reason why it needs you, closing the task on Verified (`1` Verified, `2` Not yet, `3` Something is wrong with what you saw, `w` in your own words), and whether to close a task it would otherwise leave to you (`1` Close, `2` Not yet). Not yet on a verification leaves it waiting; on a close it lets the task be. A check a task asks reaches you only once kebbie's read-only reader has judged that only you can make it; one a probe could make goes back to the task. None holds the task's messages, and only the check after a push holds the task: it stays open under [To check](#to-check) until you answer Verified. kebbie asks to close a task that reports ready with nothing to push, a routine's findings with nothing committed, and a task you pushed through its last commit and kept open; a task landed on main beside its own open question or prompt is the lead's to settle and close, so kebbie tells the lead and asks you nothing; a task that named a check with `--verify-after-push` is followed through CI as a whole push instead, and asks you Verified rather than whether to close it. An answer from the phone waits on the hub up to a week for a machine that sleeps. A question of kebbie's about a task that has left its repo's worktrees, closed, dropped or removed by hand, leaves the inbox with it, at the latest on the keeper's next round.
 
-The status line's `? N questions` counts every question, kebbie's among them, and every one of them shows where its task does: a task's row holding more than the one its `you:` line names, or only kebbie's, adds `2 questions wait on you` in yellow under the row; a parked or folded task's question counts on the parked line and the project's line. A question whose asker has no row on the board, such as a project lead's, or kebbie's own question whether to restart a session, gets a row of its own under Needs you, `? shop · lead   a plan to approve · ⏎ opens it`: `⏎` opens the questions window at it, where `o` opens its plan. It counts in `● need you` too, and is listed by `N` and `kebbie next`. `s` opens the questions window at the row's first question, and `i` holds them all.
+The status line's `? N questions` counts every question, kebbie's among them, and every one of them shows where its task does: a task's row holding more than the one its `you:` line names, or only kebbie's, adds `2 questions wait on you` in yellow under the row; a parked task's question counts on the parked line, and a project's on the project's line. A question whose asker has no row on the board, such as a project lead's on its project's board, or kebbie's own question whether to restart a session, gets a row of its own under Needs you, `? shop · lead   a plan to approve · ⏎ opens it`: `⏎` opens the questions window at it, where `o` opens its plan. It counts in `● need you` too, and is listed by `N` and `kebbie next`. `s` opens the questions window at the row's first question, and `i` holds them all.
 
 While Claude waits on a prompt of its own, such as a permission or trust question, the `you:` line says `answer Claude's prompt in its Space or through the lead`. `g` takes you to its Space, and the lead has the question and its options in its chat. A Codex task on a start-up question says what Codex asks, as `answer Codex in its Space: it asks whether you trust its folder`. See [Claude's own prompts in a task](../explanation/lead-and-away-mode.md#claudes-own-prompts-in-a-task).
 
@@ -348,13 +348,13 @@ Task keys on the parked line act on the line only, `Z` among them: `⏎` shows t
 
 ### Projects
 
-A task started in a project (`kebbie start --project`) stands in its group, with the project's name before its title (`shop · Checkout`), only while it needs you: under Needs you or Ready to push. The project's other tasks fold into one line per project under PROJECTS, last on the board.
+On the main board, a project's tasks stay off your groups: every task started in a project (`kebbie start --project`) but a parked one folds into its project's line under PROJECTS, first on the board, the tasks that need you or are ready to push among them. The line and the PROJECTS heading turn peach while something in the project waits on you.
 
 | Shown | Meaning |
 |---|---|
-| `▸ shop · 2 working · 1 queued · 1 question` | The project's line: its folded tasks, counted by group, and the questions waiting on them; its lead's question stands on a row of its own under Needs you. Select it and press `⏎`, or click it twice, to open the project's Space. |
+| `▸ shop · 1 needs you · 1 ready to push · 2 working · 2 questions` | The project's line: its tasks, counted by group, and the questions its lead and its tasks wait on you with, which get no rows of their own on the main board. Select it and press `⏎`, or click it twice, to open the project's Space, where you answer and push on its board. |
 
-Task keys on a project's line act on the line only. The project's own board, in its Space, folds nothing: it shows the project's tasks in their groups, and only the questions of its lead and its tasks. See [`kebbie project`](commands.md#kebbie-project-name).
+Task keys on a project's line act on the line only. The status line's counts leave the project's tasks and questions out, and the [messages panel](#messages-panel) leaves out what its lead and its tasks said or were told. The project's own board, in its Space, folds nothing: it shows the project's tasks in their groups, only the questions of its lead and its tasks, and only the project's messages. See [`kebbie project`](commands.md#kebbie-project-name).
 
 ## Comments
 

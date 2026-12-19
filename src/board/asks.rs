@@ -62,7 +62,8 @@ impl App {
     pub(super) fn ask_boundary(&self) -> usize {
         let rank = |group: Group| self.groups.iter().position(|shown| *shown == group).unwrap_or(usize::MAX);
         let needs = rank(Group::NeedsYou);
-        self.tasks.iter().position(|item| item.parked.is_some() || rank(item.group()) > needs).unwrap_or(self.tasks.len())
+        let start = self.folded_prefix();
+        start + self.tasks[start..].iter().position(|item| item.parked.is_some() || rank(item.group()) > needs).unwrap_or(self.tasks.len() - start)
     }
 
     // The focused row, while there is one to focus; a stale focus is dropped.

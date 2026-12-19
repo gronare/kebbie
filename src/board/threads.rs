@@ -76,7 +76,7 @@ fn spawn_body_reader() {
     });
 }
 
-pub(super) fn spawn_refresher(board_pane: Option<String>) -> (Receiver<std::result::Result<Snapshot, String>>, Sender<()>) {
+pub(super) fn spawn_refresher(board_pane: Option<String>, project: Option<String>) -> (Receiver<std::result::Result<Snapshot, String>>, Sender<()>) {
     let (snapshot_tx, snapshot_rx) = mpsc::channel();
     let (refresh_tx, refresh_rx) = mpsc::channel::<()>();
     spawn_body_reader();
@@ -103,7 +103,7 @@ pub(super) fn spawn_refresher(board_pane: Option<String>) -> (Receiver<std::resu
             }
             let snapshot = status::gather_with_checkouts().map(|(items, checkouts)| {
                 let questions = questions::open_now(&messages::load()).into_iter().cloned().chain(lead::state_dir().map(|state| crate::kebbie_questions::as_messages(&state)).unwrap_or_default()).collect();
-                Snapshot { checkouts, items, messages: messages::recent(200), questions, offers: super::bug_report::load_offers(), comments: crate::comments::board(), fixed: super::bug_report::load_fixed(), usage: usage::load(), ongoing: load_ongoing(), lead_chat: board_pane.as_deref().and_then(lead::chat_hidden), restart_auto: config::restart_settings().map_or(true, |(auto, _)| auto), lead_context: usage::lead_context(), lead_context_limit: config::lead_context_limit().unwrap_or(config::DEFAULT_LEAD_CONTEXT), devices: lead::state_dir().map(|state| crate::hub::devices::requests(&state, messages::now())).unwrap_or_default(), backlog: crate::backlog::load(), machine: lead::state_dir().map(|state| machine_lines_in(&state, messages::now())).unwrap_or_default(), overdue_promises: lead::state_dir().map(|state| crate::tasks::promises_overdue(&state, messages::now())).unwrap_or_default(), model_moves: lead::state_dir().map(|state| crate::agent_check::model_offer(&state, &crate::profiles::list_in(&crate::profiles::dir()).0)).unwrap_or_default() }
+                Snapshot { checkouts, items, messages: board_messages(project.as_deref()), questions, offers: super::bug_report::load_offers(), comments: crate::comments::board(), fixed: super::bug_report::load_fixed(), usage: usage::load(), ongoing: load_ongoing(), lead_chat: board_pane.as_deref().and_then(lead::chat_hidden), restart_auto: config::restart_settings().map_or(true, |(auto, _)| auto), lead_context: usage::lead_context(), lead_context_limit: config::lead_context_limit().unwrap_or(config::DEFAULT_LEAD_CONTEXT), devices: lead::state_dir().map(|state| crate::hub::devices::requests(&state, messages::now())).unwrap_or_default(), backlog: crate::backlog::load(), machine: lead::state_dir().map(|state| machine_lines_in(&state, messages::now())).unwrap_or_default(), overdue_promises: lead::state_dir().map(|state| crate::tasks::promises_overdue(&state, messages::now())).unwrap_or_default(), model_moves: lead::state_dir().map(|state| crate::agent_check::model_offer(&state, &crate::profiles::list_in(&crate::profiles::dir()).0)).unwrap_or_default() }
             });
             if crate::keeper::current_owner() == crate::keeper::Owner::Board && carded.is_none_or(|at: Instant| at.elapsed() >= Duration::from_secs(crate::vault_card::EVERY)) && let (Ok(snapshot), Ok(state)) = (&snapshot, crate::lead::state_dir()) {
                 carded = Some(Instant::now());
@@ -116,6 +116,19 @@ pub(super) fn spawn_refresher(board_pane: Option<String>) -> (Receiver<std::resu
         }
     });
     (snapshot_rx, refresh_tx)
+}
+
+fn board_messages(project: Option<&str>) -> Vec<Message> {
+    let recent = messages::recent(200);
+    match lead::state_dir() {
+        Ok(state) if project.is_some() || !crate::projects::all(&state).is_empty() => messages_of(project, recent, |message| messages::project_of(&state, message)),
+        _ => recent,
+    }
+}
+
+// The main board's panel leaves an open project's messages to that project's board, which shows only its own.
+pub(super) fn messages_of(project: Option<&str>, messages: Vec<Message>, project_of: impl Fn(&Message) -> Option<String>) -> Vec<Message> {
+    messages.into_iter().filter(|message| project_of(message).as_deref() == project).collect()
 }
 
 // Each line shows under Needs you, so only what waits on the user belongs here.
@@ -310,6 +323,18 @@ mod tests {
         let index = vault::Index::of_snapshot(std::sync::Arc::new(crate::vault_snapshot::parse(raw, None).unwrap()), None);
         let read = ongoing_in(Ok(index), &links, "devbox").unwrap();
         assert_eq!(read.iter().map(|note| (note.key.as_str(), note.task.as_deref())).collect::<Vec<_>>(), [("Projects/audit.md", Some("audit@api"))]);
+    }
+
+    #[test]
+    fn the_main_boards_panel_leaves_a_projects_messages_to_the_projects_board() {
+        let said = |id: &str| crate::messages::fold(&format!(r#"{{"id":"{id}","at":1,"from":"a","to":"b","text":"{id}","state":"delivered"}}"#)).remove(0);
+        let project_of = |message: &Message| (message.text == "shop").then(|| "shop".to_string());
+        let ids = |kept: Vec<Message>| kept.into_iter().map(|message| message.text).collect::<Vec<_>>();
+        assert_eq!(ids(messages_of(None, vec![said("shop"), said("mine")], project_of)), ["mine"]);
+        assert_eq!(ids(messages_of(Some("shop"), vec![said("shop"), said("mine")], project_of)), ["shop"]);
+        let refresher = include_str!("threads.rs");
+        let refresher = &refresher[refresher.find("pub(super) fn spawn_refresher(").unwrap()..];
+        assert!(refresher[..refresher.find("\n}\n").unwrap()].contains("messages: board_messages(project.as_deref())"), "the snapshot's messages pass through the filter");
     }
 
     #[test]

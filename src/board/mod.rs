@@ -221,6 +221,7 @@ struct App {
     message_back: usize,
     after_message: Option<(String, Mode)>,
     questions: Vec<Message>,
+    project_questions: Vec<(String, usize)>,
     answering: Option<(String, Receiver<Result<String>>)>,
     sending: Option<(Vec<String>, Receiver<Result<String>>)>,
     offers: Vec<bug_report::Offer>,
@@ -464,7 +465,7 @@ impl App {
     fn set_tasks(&mut self, items: Vec<Item>) {
         let rank = |item: &Item| self.groups.iter().position(|group| *group == item.group()).unwrap_or(usize::MAX);
         let mut tasks: Vec<Item> = items.into_iter().filter(Item::is_task).filter(|item| self.project.is_none() || item.project == self.project).collect();
-        tasks.sort_by_key(|item| (self.folded(item).map(str::to_string), rank(item)));
+        tasks.sort_by_key(|item| (self.folded(item).is_none(), self.folded(item).map(str::to_string), rank(item)));
         self.tasks = tasks;
     }
 
@@ -1381,7 +1382,7 @@ impl App {
             column: Column::Work, tasks: Vec::new(), checkouts: Vec::new(), backlog, found: Vec::new(), work_selected: 0, backlog_selected: 0,
             mode: Mode::Normal, overlay, project: None, loaded: false, error: None, screens: Default::default(), refresh, quit: false, leaving: false, wanted_task: None, hits: Vec::new(), links: Vec::new(),
             page: Page::Work, areas: area_page::Page::new(sources.clone()), routines: routine_page::Page::new(config::path(), config::repos_dir()), settings: settings_page::Page::new(settings_page::Paths::current(), None), sources, fetch_failures: Vec::new(), away: false,
-            messages: Vec::new(), fold: Fold::Line, seen: 0, fold_file: None, in_messages: false, message_back: 0, after_message: None, questions: Vec::new(), answering: None, sending: None, offers: Vec::new(), offer_panel: Default::default(), reporter: Default::default(), fixed: None, fixed_seen: 0, usage: None, ongoing: Vec::new(), groups: Group::ALL.to_vec(), ongoing_at: OngoingAt::default(), next_question: false, tab_questions: false, open_shelves: Vec::new(),
+            messages: Vec::new(), fold: Fold::Line, seen: 0, fold_file: None, in_messages: false, message_back: 0, after_message: None, questions: Vec::new(), project_questions: Vec::new(), answering: None, sending: None, offers: Vec::new(), offer_panel: Default::default(), reporter: Default::default(), fixed: None, fixed_seen: 0, usage: None, ongoing: Vec::new(), groups: Group::ALL.to_vec(), ongoing_at: OngoingAt::default(), next_question: false, tab_questions: false, open_shelves: Vec::new(),
             details: HashMap::new(), detail_requests: None, detail_results: None, asked_details: HashMap::new(),
             graphics: Graphics::Off, images: HashMap::new(), cell_guessed: false, viewer: None, focus_tint: background::focus_tint(None), decoded: HashMap::new(), image_requests: None, image_results: None, plans: HashMap::new(), plan_links: HashMap::new(), plan_reads: Default::default(), card_read: None, card_reader: false,
             updates: Vec::new(), updater: std::sync::Arc::new(|| update::run(&crate::doctor::Env::current().claude_dir, false, &crate::release::Request::Channel).map(|outcome| outcome.details.join("\n"))), update: None, progress_file: None, recheck: None, stale: Vec::new(), stale_at: 0, restart_after_update: false,
@@ -1398,12 +1399,22 @@ fn runs_routines(overlay: bool, project: Option<&str>) -> bool {
     !overlay && project.is_none()
 }
 
-// A project's board asks only what its lead and its tasks ask.
-fn of_project(project: Option<&str>, tasks: &[Item], questions: Vec<crate::messages::Message>) -> Vec<crate::messages::Message> {
-    let Some(project) = project else { return questions };
-    let lead = crate::projects::lead_address(project);
-    let ours = |question: &crate::messages::Message| question.from == lead || tasks.iter().map(subtasks::address_of).any(|address| question.from == address || crate::questions::kebbies_about(question, &address));
-    questions.into_iter().filter(ours).collect()
+// A project's board asks only what its lead and its tasks ask; the main board leaves a folded project's questions to its line, which counts them.
+fn of_project(project: Option<&str>, tasks: &[Item], questions: Vec<Message>) -> (Vec<Message>, Vec<(String, usize)>) {
+    let project_of = |question: &Message| crate::projects::of_lead(&question.from).map(str::to_string).or_else(|| tasks.iter().find(|item| { let address = subtasks::address_of(item); question.from == address || crate::questions::kebbies_about(question, &address) }).and_then(|item| item.project.clone()));
+    let Some(project) = project else {
+        let mut counts: Vec<(String, usize)> = Vec::new();
+        let kept = questions.into_iter().filter(|question| {
+            let Some(folded) = project_of(question).filter(|name| tasks.iter().any(|item| fold::folds(false, item) == Some(name.as_str()))) else { return true };
+            match counts.iter_mut().find(|(name, _)| *name == folded) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((folded, 1)),
+            }
+            false
+        }).collect();
+        return (kept, counts);
+    };
+    (questions.into_iter().filter(|question| project_of(question).as_deref() == Some(project)).collect(), Vec::new())
 }
 
 // A project whose file is gone keeps no repo, so its board shows nothing rather than everything.
@@ -1418,7 +1429,7 @@ pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
     let sources = config::sources()?;
     // A warning printed to stderr while the board draws lands inside its screen; kebbie doctor shows unknown keys.
     config::report_unknown_keys_quietly();
-    let (snapshots, refresh) = spawn_refresher(std::env::var("HERDR_PANE_ID").ok().filter(|_| !overlay));
+    let (snapshots, refresh) = spawn_refresher(std::env::var("HERDR_PANE_ID").ok().filter(|_| !overlay), project.clone());
     spawn_ci_watcher(refresh.clone());
     let mut app = App::new(sources, backlog::load(), overlay, refresh);
     let helper = !runs_routines(overlay, project.as_deref());
@@ -1533,7 +1544,7 @@ pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
                             app.message_back = app.messages.len() - 1 - index;
                         }
                         app.message_back = app.message_back.min(app.messages.len().saturating_sub(1));
-                        app.questions = of_project(app.project.as_deref(), &app.tasks, snapshot.questions);
+                        (app.questions, app.project_questions) = of_project(app.project.as_deref(), &app.tasks, snapshot.questions);
                         app.offers = snapshot.offers;
                         app.offers_changed();
                         app.comments = snapshot.comments;
@@ -1762,7 +1773,7 @@ mod tests {
     }
 
     #[test]
-    fn a_projects_board_shows_its_tasks_and_only_their_questions_and_its_leads() {
+    fn a_projects_questions_show_on_its_own_board_and_only_as_a_count_on_the_main_boards_line() {
         let mut cart = crate::status::tests::task(Some("idle"), None, 0);
         cart.project = Some("shop".to_string());
         let other = crate::status::tests::task(Some("idle"), None, 0);
@@ -1772,9 +1783,13 @@ mod tests {
         assert_eq!(app.tasks.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), [cart.name.as_str()]);
         let asked = |from: &str| crate::messages::fold(&format!(r#"{{"id":"q-{from}","at":10,"from":"{from}","to":"lead","text":"Which?","state":"asked","question":{{"options":[{{"label":"One","meaning":"a"}},{{"label":"Two","meaning":"b"}}],"recommend":1}}}}"#)).remove(0);
         let questions = vec![asked("shop.lead"), asked(&subtasks::address_of(&cart)), asked("other@web"), asked("billing.lead")];
-        let kept = of_project(Some("shop"), &app.tasks, questions.clone());
-        assert_eq!(kept.iter().map(|question| question.from.as_str()).collect::<Vec<_>>(), ["shop.lead", subtasks::address_of(&cart).as_str()]);
-        assert_eq!(of_project(None, &app.tasks, questions).len(), 4, "the main board asks everything");
+        let (kept, counts) = of_project(Some("shop"), &app.tasks, questions.clone());
+        assert_eq!((kept.iter().map(|question| question.from.as_str()).collect::<Vec<_>>(), counts), (vec!["shop.lead", subtasks::address_of(&cart).as_str()], Vec::new()));
+        let mut main = test_app(Vec::new());
+        main.set_tasks(vec![cart.clone(), Item { name: "other".to_string(), ..crate::status::tests::task(Some("idle"), None, 0) }]);
+        let (kept, counts) = of_project(None, &main.tasks, questions);
+        assert_eq!(kept.iter().map(|question| question.from.as_str()).collect::<Vec<_>>(), ["other@web", "billing.lead"], "the main board leaves shop's questions to its line, and a project with no line keeps its lead's row");
+        assert_eq!(counts, [("shop".to_string(), 2)]);
     }
 
     #[test]
