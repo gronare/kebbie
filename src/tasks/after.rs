@@ -555,6 +555,7 @@ pub(crate) fn tick_in(state: &Path, log: &[Message], now: u64, begin: Begin, tel
                 tell(Told::Blocked { address: address.clone(), repo: wait.repo.clone(), text: blocked_text(&wait, &reason) });
                 notes.push(format!("after: {address}: {reason}"));
             }
+            Next::Start if crate::disk_trim::holds_starts(state, now) => {}
             Next::Start if fix(&wait.task) && fixing >= crate::faults::watch::AT_ONCE => {}
             Next::Start => {
                 if !claim(state, &address) {
@@ -1274,6 +1275,23 @@ mod tests {
         crate::verify_after::name(&state, "fault-aa0002@kebbie", "the queue starts").unwrap();
         assert!(crate::verify_after::hold(&state, "fault-aa0002@kebbie", Some("abc Fix the queue")).is_some());
         assert_eq!(fixes_building(&facts, &fix, &none), 0, "nor one out and waiting on the user's verification");
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn a_queued_task_waits_while_the_disk_is_short_and_starts_once_a_round_finds_room() {
+        let state = crate::sh::test_dir("after-disk-short");
+        crate::faults::started_fix(&state, "fault-aa0001").unwrap();
+        save(&state, &Wait { starts_at: Some(100), after: Vec::new(), ..wait_for("fault-aa0001", "kebbie", &[]) }).unwrap();
+        save(&state, &Wait { starts_at: Some(100), after: Vec::new(), ..wait_for("docs", "kebbie", &[]) }).unwrap();
+        let short = crate::disk_trim::Short { line: "Disk under /p: 20.0 GB free of 242.0 GB, below 30 GB (disk.trim_below)".to_string(), level: crate::disk_trim::Level::Low };
+        crate::disk_trim::record_in(&state, Some(&short), 290);
+        let (started, _) = ticked(&state, &[], 300);
+        assert!(started.is_empty(), "neither a fix nor any other queued task starts on a disk trimming could not bring back");
+        assert_eq!(all(&state).len(), 2, "both keep their place in the queue");
+        crate::disk_trim::record_in(&state, None, 400);
+        let (started, _) = ticked(&state, &[], 410);
+        assert_eq!(started.len(), 2, "a round that found room lets them start by themselves");
         fs::remove_dir_all(state).unwrap();
     }
 

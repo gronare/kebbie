@@ -135,6 +135,11 @@ pub fn board_line_in(state: &Path, now: u64) -> Option<String> {
     (now.saturating_sub(record.at) <= SHOWN_FOR).then_some(record.line).flatten()
 }
 
+// A queued task starts only while the last round left room, as it would build on a disk kebbie could not trim back above disk.trim_below.
+pub fn holds_starts(state: &Path, now: u64) -> bool {
+    board_line_in(state, now).is_some()
+}
+
 fn seen_now(repos: &[PathBuf]) -> Vec<Seen> {
     let mut seen = Vec::new();
     for repo in repos {
@@ -187,7 +192,7 @@ fn round(limit: Limit, critical: Limit, world: &World) -> (Vec<String>, Option<S
 }
 
 #[cfg(test)]
-fn record_in(state: &Path, short: Option<&Short>, now: u64) {
+pub(crate) fn record_in(state: &Path, short: Option<&Short>, now: u64) {
     record_told(state, short, short.map_or(Level::Room, |short| short.level), now);
 }
 

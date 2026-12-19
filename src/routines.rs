@@ -534,7 +534,7 @@ pub fn tick(dir: &Path) -> Vec<String> {
             notify(&repo_path(&routine.repo).unwrap_or_else(|_| dir.to_path_buf()), crate::notify::Event::RoutineFailed, &address, format!("routine {} failed: {address} closed before it reported", routine.title));
             notes.push(format!("routine {}: {address} closed before it reported", routine.id));
         }
-        if decide(routine, &state, open, now, offset) == Decision::Start {
+        if decide(routine, &state, open, now, offset) == Decision::Start && !crate::disk_trim::holds_starts(dir, now) {
             notes.push(start_run(routine, dir, now, offset).unwrap_or_else(|error| error));
         }
     }

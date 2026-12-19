@@ -15,6 +15,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### Fixed
 
 - When trimming leaves the disk below disk.trim_below, the lead hears it in its chat, once while the disk stays low and again below disk.builds_below, so space is freed before builds stop.
+- Queued tasks and routines, fault fixes among them, do not start while trimming leaves the disk below disk.trim_below; they keep their place and start once there is room.
 - The phone keeps a machine's whole board when kebbie updates ahead of the hub: kebbie sends the board in the shape the hub's app reads, a check after a push under Needs you until the hub serves To check, and the H window and kebbie hub status say so.
 - The lead and the phone hear once of a prompt kebbie cannot read as a menu, however the task's screen scrolls above it.
 - What you type into a Codex task's composer or a question's answer field is never offered to the lead as a menu's options, so kebbie choose can't submit your half-typed answer: the lead hears once that the task waits on a question answered in its Space, without your words.
