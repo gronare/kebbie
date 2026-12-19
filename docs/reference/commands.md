@@ -472,6 +472,8 @@ The keeper closes it as `done` does, and the lead hears one line, when:
 
 Just before it closes a task, the keeper asks herdr again and leaves the task if its Claude has started a turn.
 
+A close that fails partway, after the task's end is on record, is tried again every minute: the task hears `ended (done)` once, however many tries it takes, and once more as the close goes through only when it reported after its end, and the lead hears once, at the first failed try, what stopped it. `kebbie done --landed` counts the tries on its line.
+
 When one of these does not hold, the row says so in place:
 
 - `landed on main · kebbie closes it after this turn` beside a turn, which closes once the turn ends;

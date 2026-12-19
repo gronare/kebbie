@@ -165,6 +165,14 @@ fn closed_before(repo: &Path, name: Option<&str>, state: &Path) -> Option<Notice
     Some(super::left_spaces::close_in(state, repo).lines.into_iter().fold(closed, |closed, line| closed.detail("space", line)))
 }
 
+// A close retried after its release failed finds its end on record since the slot was claimed, and the task hears it ended once; Some(true) when the task spoke since that end.
+pub(super) fn ended_since_claimed(state: &Path, slot: &Slot, address: &str) -> Option<bool> {
+    let claimed = super::pool::task_record(&slot.path).and_then(|record| record.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok())?;
+    let log = messages::load_in(state);
+    let end = log.iter().rposition(|message| message.to == address && message.at >= claimed.as_secs() && messages::ended_how(message) == Some("done"))?;
+    Some(log[end + 1..].iter().any(|message| message.from == address))
+}
+
 #[cfg(test)]
 pub(super) fn finish(repo: &Path, slot: &Slot, upstream: &str, state: &Path, vault: Option<&crate::vault_cli::Cli>) -> Result<Notice> {
     finish_landed(repo, slot, upstream, state, vault, None, None)
@@ -184,8 +192,15 @@ pub(super) fn finish_landed(repo: &Path, slot: &Slot, upstream: &str, state: &Pa
         return Notice::new(Tone::You, format!("Not closed: some of its commits are not on {main}")).you("Push them first, or drop the task.").detail("task", task).detail("commits", missing.join("\n")).err();
     }
     // The end goes on record before the worktree is freed, so a close cut off past here never leaves a task that is neither open nor done.
-    messages::log_end_in(state, task, &name_of(repo), "done", landed, None).map_err(|error| format!("Not closed: kebbie could not record that {task} is done, so its worktree stays as it is: {error}"))?;
+    let ended = ended_since_claimed(state, slot, &peers::address(task, &name_of(repo)));
+    if ended.is_none() {
+        messages::log_end_in(state, task, &name_of(repo), "done", landed, None).map_err(|error| format!("Not closed: kebbie could not record that {task} is done, so its worktree stays as it is: {error}"))?;
+    }
     let freed = release(repo, slot, upstream)?;
+    // What the task reported after its end would show as the latest report of a later task by the name: the end that closes it goes on record after it.
+    if ended == Some(true) && let Err(error) = messages::log_end_in(state, task, &name_of(repo), "done", landed, None) {
+        eprintln!("Could not record that {task} is done: {error}");
+    }
     let address = peers::address(task, &name_of(repo));
     forget_address(state, &address);
     let mut said = Vec::new();
@@ -860,6 +875,54 @@ mod tests {
         let end = messages::load_in(&state).into_iter().rfind(|message| message.ended && message.to == peers::address("billing", &name_of(&dir)));
         assert_eq!(end.as_ref().and_then(messages::ended_how), Some("done"), "a close cut off while it frees the worktree has the task done on record, so a task waiting for it never reads it as gone");
         assert_eq!(end.and_then(|end| end.landed).as_deref(), Some("abc1234 Bill in cents"));
+        cleanup(dir, origin, &slot);
+    }
+
+    fn locked_record(slot: &Slot) -> (std::path::PathBuf, std::fs::Permissions) {
+        let git_dir = crate::tasks::pool::task_record(&slot.path).unwrap().parent().unwrap().to_path_buf();
+        let writable = std::fs::metadata(&git_dir).unwrap().permissions();
+        let mut locked = writable.clone();
+        locked.set_readonly(true);
+        std::fs::set_permissions(&git_dir, locked).unwrap();
+        (git_dir, writable)
+    }
+
+    fn ends(state: &Path, address: &str) -> usize {
+        messages::load_in(state).into_iter().filter(|message| message.ended && message.to == address).count()
+    }
+
+    #[test]
+    fn a_close_retried_after_its_release_failed_records_the_task_done_once() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        git(&dir, &["update-ref", &format!("refs/remotes/{upstream}"), "billing"]).unwrap();
+        let state = state_of(&dir);
+        let address = peers::address("billing", &name_of(&dir));
+        let (git_dir, writable) = locked_record(&slot);
+        for _ in 0..3 {
+            assert!(finish_landed(&dir, &slot, &upstream, &state, None, Some("abc1234 Bill in cents"), None).is_err(), "the release stops partway");
+        }
+        assert_eq!(ends(&state, &address), 1, "the keeper retries a close whose release failed every minute, and the task hears it ended once");
+        std::fs::set_permissions(&git_dir, writable).unwrap();
+        messages::append_in(&state, &json!({ "id": "r1", "at": messages::now(), "from": address, "to": "lead", "text": "ended", "report": { "state": "idle", "next": "nothing" } }), u64::MAX).unwrap();
+        finish_landed(&dir, &slot, &upstream, &state, None, Some("abc1234 Bill in cents"), None).unwrap();
+        assert_eq!(ends(&state, &address), 2, "a task that reported after its end gets the end that closes it after the report");
+        assert!(!messages::latest_reports(&messages::load_in(&state)).contains_key(&address), "its report never shows for a later task by the name");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_task_claimed_again_since_its_end_ends_again() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        git(&dir, &["update-ref", &format!("refs/remotes/{upstream}"), "billing"]).unwrap();
+        let state = state_of(&dir);
+        let address = peers::address("billing", &name_of(&dir));
+        let (git_dir, writable) = locked_record(&slot);
+        assert!(finish_landed(&dir, &slot, &upstream, &state, None, None, None).is_err());
+        std::fs::set_permissions(&git_dir, writable).unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options().write(true).open(crate::tasks::pool::task_record(&slot.path).unwrap()).unwrap().set_modified(later).unwrap();
+        finish_landed(&dir, &slot, &upstream, &state, None, None, None).unwrap();
+        assert_eq!(ends(&state, &address), 2, "the end before the slot was claimed belongs to the task's earlier life");
         cleanup(dir, origin, &slot);
     }
 

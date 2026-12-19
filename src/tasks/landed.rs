@@ -244,8 +244,20 @@ fn drop_mark(state: &Path, address: &str) {
     let _ = fs::remove_file(told_file(state, address));
 }
 
+fn failed_file(state: &Path, address: &str) -> PathBuf {
+    dir(state).join(format!("{address}.failed"))
+}
+
+// The lead hears of a close that failed past its end record at its first failed try, never again at each retry.
+fn failed_close(state: &Path, address: &str) -> u32 {
+    let tries = fs::read_to_string(failed_file(state, address)).ok().and_then(|text| text.trim().parse::<u32>().ok()).unwrap_or(0) + 1;
+    let _ = crate::state::write(&failed_file(state, address), tries.to_string());
+    tries
+}
+
 pub(crate) fn forget(state: &Path, address: &str) {
     drop_mark(state, address);
+    let _ = fs::remove_file(failed_file(state, address));
     super::red_ci::forget(state, address);
     keep_open(state, address, false);
 }
@@ -439,6 +451,7 @@ pub(super) fn pass(state: &Path, world: &World, close: Close, tell: &mut dyn FnM
                     match close(repo, task) {
                         Ok(_) => {
                             drop_mark(state, &address);
+                            let _ = fs::remove_file(failed_file(state, &address));
                             if let Some(red) = settled.or(red) {
                                 super::red_ci::over(state, &red);
                             }
@@ -455,8 +468,13 @@ pub(super) fn pass(state: &Path, world: &World, close: Close, tell: &mut dyn FnM
                         }
                         Err(error) => {
                             drop_mark(state, &address);
-                            if find_task(repo, Some(task), repo).is_ok() {
-                                notes.push(format!("landed: {address} could not be closed: {error}"));
+                            if let Ok(open) = find_task(repo, Some(task), repo) {
+                                let past_its_end = super::finish::ended_since_claimed(state, &open, &address).is_some() && !crate::lead::state_dir().is_ok_and(|dir| super::finish::closing(&dir, &address));
+                                let tries = if past_its_end { failed_close(state, &address) } else { 0 };
+                                if tries == 1 {
+                                    tell(&address, messages::ToLead::LandedAsking, &format!("{address} landed on {main}, but kebbie could not close it: {error}. kebbie tries again each minute; settle the cause, or close it with kebbie done {task} in {}.", name_of(repo)));
+                                }
+                                notes.push(if past_its_end { format!("landed: {address} could not be closed, try {tries}: {error}") } else { format!("landed: {address} could not be closed: {error}") });
                             }
                         }
                     }
@@ -633,6 +651,35 @@ mod tests {
         assert!(!branch_exists(&dir, "billing"), "closed as done: {notes:?}");
         let address = peers::address("billing", &name_of(&dir));
         assert_eq!(told.borrow().as_slice(), [format!("{address} landed on {} outside kebbie's push, so kebbie closed it as done.", upstream.trim_start_matches("origin/"))], "the lead hears one line");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_landed_task_whose_close_keeps_failing_hears_it_ended_once_and_the_lead_hears_once() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        on_main(&dir, &slot, &upstream);
+        let address = peers::address("billing", &name_of(&dir));
+        let git_dir = crate::tasks::pool::task_record(&slot.path).unwrap().parent().unwrap().to_path_buf();
+        let writable = std::fs::metadata(&git_dir).unwrap().permissions();
+        let mut locked = writable.clone();
+        locked.set_readonly(true);
+        std::fs::set_permissions(&git_dir, locked).unwrap();
+        let repos = [dir.clone()];
+        let told = RefCell::new(Vec::new());
+        let mut notes = Vec::new();
+        for _ in 0..3 {
+            notes = pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, what, text| told.borrow_mut().push((what, text.to_string())));
+        }
+        std::fs::set_permissions(&git_dir, writable).unwrap();
+        let ends = messages::load_in(&state).into_iter().filter(|message| message.ended && message.to == address).count();
+        assert_eq!(ends, 1, "three rounds whose close failed in its release log the task's end once");
+        assert_eq!(told.borrow().len(), 1, "the lead hears of the failing close once: {:?}", told.borrow());
+        assert!(told.borrow()[0].0 == messages::ToLead::LandedAsking && told.borrow()[0].1.contains("could not close it"), "{:?}", told.borrow());
+        assert!(notes.iter().any(|note| note.contains("try 3")), "the keeper's note counts the tries: {notes:?}");
+        pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, what, text| told.borrow_mut().push((what, text.to_string())));
+        assert!(!branch_exists(&dir, "billing"), "the cause gone, the next round closes it");
+        assert!(!failed_file(&state, &address).exists(), "a close that went through forgets its failed tries");
         cleanup(dir, origin, &slot);
     }
 
