@@ -14,6 +14,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- The lead and the phone hear once of a prompt kebbie cannot read as a menu, however the task's screen scrolls above it.
 - What you type into a Codex task's composer or a question's answer field is never offered to the lead as a menu's options, so kebbie choose can't submit your half-typed answer: the lead hears once that the task waits on a question answered in its Space, without your words.
 - A restart of a long Claude session no longer stops on Claude Code's "Resume from summary / Resume full session as-is" menu: kebbie picks the full session itself, so a task restarted for a Claude Code update keeps its conversation and is ready without you.
 - An investigator's decision on an obstacle names only commands the task's own hooks run: one naming a refused command goes back to the investigator once, then to the lead, never to the task. A Codex task removes a path the shell computes, since the rule guards against Claude Code's permission prompt, which Codex does not show for it.

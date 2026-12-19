@@ -136,6 +136,11 @@ pub fn fingerprint(address: &str, menu: &Menu) -> String {
     hash(&[address, &menu.question, &menu.options.join("\n")])
 }
 
+// Nothing on a screen kebbie cannot read tells the prompt from the work scrolling above it, so the id holds while the task waits and the lead hears it once.
+fn unreadable_id(address: &str, agent: Agent) -> String {
+    hash(&[address, agent.name(), "unreadable"])
+}
+
 fn indented(text: &str) -> String {
     text.lines().map(|line| format!("  {line}")).collect::<Vec<_>>().join("\n")
 }
@@ -150,7 +155,7 @@ pub fn relay_text(address: &str, screen: &str, agent: Agent, asks: Option<&str>)
     let Some(menu) = parse_for(screen, agent) else {
         let tail = tail(screen, agent);
         let text = format!("{address} waits on its {name}'s own prompt, which kebbie could not read as a menu. {READ_FROM_SCREEN} Its screen ends:\n{}\nThe answer is in its Space (g on the board); tell the user.", indented(&tail));
-        return (hash(&[address, &tail]), text);
+        return (unreadable_id(address, agent), text);
     };
     let id = fingerprint(address, &menu);
     let options: Vec<String> = menu.options.iter().enumerate().map(|(index, label)| {
@@ -572,6 +577,28 @@ mod tests {
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(!told[0].contains("I think"), "{}", told[0]);
         std::fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_prompt_is_told_once_however_the_work_above_it_scrolls() {
+        let state = crate::sh::test_dir("menu-unreadable");
+        let told = RefCell::new(Vec::new());
+        let blocked = blocked("hub@kebbie", Agent::Codex, None);
+        let screen = |ran: usize| format!("{}\n  ? 1 question\n    shift+left to answer\n\n› Ask Codex to do anything\n\n  ? for shortcuts                       {}% context left", (1..=ran).map(|run| format!("• Ran cargo test step {run}\n  └ ok")).collect::<Vec<_>>().join("\n"), 100 - ran);
+        let run = |blocked: &[Blocked], screen: &str| pass(&state, blocked, |_| Ok(screen.to_string()), |text| { told.borrow_mut().push(text.to_string()); Ok(()) });
+        for ran in 1..=6 {
+            run(&blocked, &screen(ran));
+        }
+        run(&blocked, "Which images?\n❯ 1. [ ] logo.png\n  2. [x] icon.png\n  3. Submit\n");
+        assert_eq!(told.borrow().len(), 1, "an unreadable prompt is known by its task alone, so another one while the task still waits is not told: {:?}", told.borrow());
+        run(&blocked, CODEX_APPROVAL);
+        assert_eq!(told.borrow().len(), 2, "a menu that replaces it is a new prompt");
+        run(&blocked, &screen(7));
+        assert_eq!(told.borrow().len(), 3, "the unreadable prompt back after a menu is told again");
+        run(&[], &screen(7));
+        run(&blocked, &screen(8));
+        assert_eq!(told.borrow().len(), 4, "a task that stopped waiting and waits again is told again");
+        let _ = fs::remove_dir_all(state);
     }
 
     #[test]
