@@ -1831,7 +1831,8 @@ dependencies = [
  "kebbie-hub",
  "kebbie-hub-api",
  "kebbie-hub-fakes",
- "kebbie-hub-protocol",
+ "kebbie-hub-protocol 0.1.0 (git+https://github.com/gronare/kebbie-hub?rev=42048e30c3cf0652c706c5bd9638662cb561938b)",
+ "kebbie-hub-protocol 0.1.0 (git+https://github.com/gronare/kebbie-hub?rev=cda1e00c1d8505ac6be05c2b08a3f986eb26c76a)",
  "libc",
  "qrcodegen",
  "ratatui",
@@ -1871,7 +1872,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "kebbie-hub-api",
- "kebbie-hub-protocol",
+ "kebbie-hub-protocol 0.1.0 (git+https://github.com/gronare/kebbie-hub?rev=42048e30c3cf0652c706c5bd9638662cb561938b)",
  "openssl",
  "p256",
  "reqwest",
@@ -1893,7 +1894,7 @@ version = "0.1.0"
 source = "git+https://github.com/gronare/kebbie-hub?rev=42048e30c3cf0652c706c5bd9638662cb561938b#42048e30c3cf0652c706c5bd9638662cb561938b"
 dependencies = [
  "base64 0.23.1",
- "kebbie-hub-protocol",
+ "kebbie-hub-protocol 0.1.0 (git+https://github.com/gronare/kebbie-hub?rev=42048e30c3cf0652c706c5bd9638662cb561938b)",
  "serde",
  "webauthn-rs-proto",
 ]
@@ -1910,7 +1911,7 @@ dependencies = [
  "hkdf",
  "hmac",
  "kebbie-hub-api",
- "kebbie-hub-protocol",
+ "kebbie-hub-protocol 0.1.0 (git+https://github.com/gronare/kebbie-hub?rev=42048e30c3cf0652c706c5bd9638662cb561938b)",
  "p256",
  "reqwest",
  "serde",
@@ -1925,6 +1926,23 @@ dependencies = [
 name = "kebbie-hub-protocol"
 version = "0.1.0"
 source = "git+https://github.com/gronare/kebbie-hub?rev=42048e30c3cf0652c706c5bd9638662cb561938b#42048e30c3cf0652c706c5bd9638662cb561938b"
+dependencies = [
+ "aes-gcm",
+ "base64 0.23.1",
+ "ed25519-dalek",
+ "getrandom 0.4.3",
+ "hkdf",
+ "hpke",
+ "rand_core 0.10.1",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+]
+
+[[package]]
+name = "kebbie-hub-protocol"
+version = "0.1.0"
+source = "git+https://github.com/gronare/kebbie-hub?rev=cda1e00c1d8505ac6be05c2b08a3f986eb26c76a#cda1e00c1d8505ac6be05c2b08a3f986eb26c76a"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",

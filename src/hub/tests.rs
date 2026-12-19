@@ -151,6 +151,23 @@ fn an_unchanged_board_is_posted_again_well_within_the_day_a_board_lives() {
 }
 
 #[test]
+fn a_hub_that_names_no_board_shape_gets_a_board_its_app_reads_and_status_says_what_it_left_out() {
+    let hub = open_hub(|_| {});
+    let mut browser = member(&hub);
+    let state = connected_state(&hub, &mut browser);
+    let board = super::shape::tests::to_check();
+    assert_eq!(board.items[0].group, kebbie_hub_protocol::Group::ToCheck);
+    relay::relay(&state, &board, now()).unwrap().unwrap();
+    let (_, opened) = &hub.boards(&mut browser)[0];
+    assert_eq!(opened.items[0].group, kebbie_hub_protocol::Group::NeedsYou, "the hub's app reads no To check, so the check goes out as Needs you");
+    assert!(opened.items[0].kebbie_questions.as_ref().unwrap().iter().all(|question| question.check.is_none()));
+    let posted = relay::load(&state);
+    assert_eq!((posted.reads, posted.reads_at.is_some(), posted.error), (0, true, None));
+    let shown = super::status_text(&state, Some("mac"), now()).unwrap();
+    assert!(shown.contains("shape:    The hub's app reads an older board"), "{shown}");
+}
+
+#[test]
 fn a_machine_connected_by_a_typed_code_posts_no_board_and_says_to_reconnect_from_the_link() {
     let hub = open_hub(|_| {});
     let mut browser = member(&hub);

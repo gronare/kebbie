@@ -7,9 +7,11 @@ use sha2::{Digest, Sha256};
 
 use super::http::{CALL, Client, HubError};
 use super::identity::{self, Identity};
+use super::shape;
 use crate::sh::Result;
 
 pub const HEARTBEAT: u64 = 60;
+pub const READS_EVERY: u64 = 600;
 const FILE: &str = "relay.json";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -21,6 +23,8 @@ pub struct Relay {
     pub error: Option<String>,
     pub error_at: Option<u64>,
     pub not_enabled: bool,
+    pub reads: u32,
+    pub reads_at: Option<u64>,
 }
 
 impl Relay {
@@ -39,18 +43,26 @@ struct Stored {
     error_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plan_inactive: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    reads: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reads_at: Option<u64>,
+}
+
+fn is_zero(reads: &u32) -> bool {
+    *reads == 0
 }
 
 impl From<Stored> for Relay {
     fn from(stored: Stored) -> Relay {
-        Relay { rev: stored.rev, posted_at: stored.posted_at, fingerprint: stored.fingerprint, error: stored.error, error_at: stored.error_at, not_enabled: stored.plan_inactive.is_some() }
+        Relay { rev: stored.rev, posted_at: stored.posted_at, fingerprint: stored.fingerprint, error: stored.error, error_at: stored.error_at, not_enabled: stored.plan_inactive.is_some(), reads: stored.reads, reads_at: stored.reads_at }
     }
 }
 
 impl From<Relay> for Stored {
     fn from(relay: Relay) -> Stored {
         let plan_inactive = relay.not_enabled_error().map(str::to_string);
-        Stored { rev: relay.rev, posted_at: relay.posted_at, fingerprint: relay.fingerprint, error: relay.error, error_at: relay.error_at, plan_inactive }
+        Stored { rev: relay.rev, posted_at: relay.posted_at, fingerprint: relay.fingerprint, error: relay.error, error_at: relay.error_at, plan_inactive, reads: relay.reads, reads_at: relay.reads_at }
     }
 }
 
@@ -113,6 +125,13 @@ pub fn relay(state: &Path, board: &Board, now: u64) -> Result<Option<u64>> {
 pub fn relay_at(dir: &Path, board: &Board, now: u64) -> Result<Option<u64>> {
     let Some(identity) = identity::load_at(dir)?.filter(|identity| identity.account.is_some()) else { return Ok(None) };
     let mut relay = load_at(dir);
+    if relay.reads_at.is_none_or(|at| now.saturating_sub(at) >= READS_EVERY)
+        && let Ok(reads) = Client::new(&identity.url, None, CALL).get::<shape::Reads>("/v1/hub")
+    {
+        (relay.reads, relay.reads_at) = (reads.board, Some(now));
+        save(dir, &relay)?;
+    }
+    let board = &shape::reduce(board.clone(), relay.reads);
     let print = fingerprint(board, &identity);
     let heartbeat_due = relay.posted_at.is_none_or(|at| now.saturating_sub(at) >= HEARTBEAT);
     if relay.fingerprint.as_deref() == Some(print.as_str()) && !heartbeat_due {

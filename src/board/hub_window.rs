@@ -523,6 +523,9 @@ fn overview(window: &Window, leaving: bool) -> Vec<Line<'static>> {
     if relay.not_enabled {
         lines.push(muted("Everything here keeps working; the board goes out again once the hub enables it."));
     }
+    if sent == Sent::Yes {
+        lines.extend(crate::hub::shape::left_out(relay.reads).map(muted));
+    }
     lines.extend(window.told.iter().map(muted));
     lines.push(Line::default());
     lines.extend(drawn(card::connected_text(&joined.name, &joined.url, "this", joined.account.is_some()).split_off(2).into_iter().map(|row| row.into_iter().map(|(said, kind)| (said.trim_start().to_string(), kind)).collect()).collect()));
@@ -877,6 +880,15 @@ mod tests {
         assert!(shown.contains("Leave the hub? This machine stops posting its board, and the keys go.") && shown.contains("y leave the hub · any other key keeps it"), "{shown}");
         press(&mut app, key(KeyCode::Char('x')));
         assert!(screen(&mut app, 110, 40).contains("l leave the hub · esc close"), "anything but y keeps it");
+    }
+
+    #[test]
+    fn the_window_says_when_the_hub_reads_an_older_board_than_kebbie_speaks() {
+        let now = crate::messages::now();
+        let older = screen(&mut opened(joined(relay::Relay { posted_at: Some(now - 30), ..Default::default() })), 160, 40);
+        assert!(older.contains("The hub's app reads an older board"), "{older}");
+        let current = screen(&mut opened(joined(relay::Relay { posted_at: Some(now - 30), reads: crate::hub::shape::SPEAKS, ..Default::default() })), 160, 40);
+        assert!(!current.contains("reads an older board"), "{current}");
     }
 
     #[test]

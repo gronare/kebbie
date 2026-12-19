@@ -88,7 +88,7 @@ The open task shows its agent with the model its profile names, its recipe and t
 
 A task that works in [subtasks](work-in-steps.md) lists them under its row as on the board: the pushed ones as a count, then each subtask with its number, title, state (planned, in progress, ready, accepted or pushed), the reason one was added and its commits. The task also shows its push order and how far the pushable run reaches. With [`task.require_accept`](work-in-steps.md#require-every-subtask-accepted) on, the row says how many subtasks wait for your accept and which one is next, and the top of the board counts them across tasks as `◆ N to accept`; without it, the phone says accepting each subtask is optional and push takes what is committed. You accept a subtask on the machine, with `kebbie accept` or in the review split, or in its review on the phone.
 
-The board kebbie sends needs a hub whose web app reads it: an older one refuses the board, so update the hub first, then kebbie. An older kebbie keeps working with a newer hub, without Next and the rest.
+kebbie sends only a board the hub's web app reads. Every 10 minutes it asks the hub which board shape its app reads, and a hub that names none reads the shape from before To check: a check after a push then goes out under Needs you, without the commands the task ran and what landed, and the `H` window and `kebbie hub status` say so in a line. Once the hub updates, the next post carries the whole board. An older kebbie keeps working with a newer hub, without Next and the rest.
 
 Reading needs a passkey that can unlock the account's key, such as one in iCloud Keychain, Google Password Manager or 1Password. A passkey that cannot signs in, and the page says it can't unlock the boards.
 

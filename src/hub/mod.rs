@@ -16,6 +16,7 @@ pub mod qr;
 pub mod relay;
 pub mod report;
 pub mod review;
+pub mod shape;
 pub mod start;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -331,6 +332,7 @@ pub fn status_text(state: &Path, configured: Option<&str>, now: u64) -> Result<S
         Some(at) => format!("board:    rev {} posted {}", relay.rev, ago(Some(at), now)),
         None => "board:    not posted yet".to_string(),
     });
+    lines.extend(relay.posted_at.and(shape::left_out(relay.reads)).map(|left| format!("shape:    {left}")));
     if let Some(error) = &relay.error {
         lines.push(format!("error:    {error} ({})", ago(relay.error_at, now)));
     }

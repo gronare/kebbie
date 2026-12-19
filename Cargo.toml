@@ -37,6 +37,7 @@ yaml-rust2 = { version = "0.13", default-features = false }
 
 [dev-dependencies]
 kebbie-hub = { git = "https://github.com/gronare/kebbie-hub", rev = "42048e30c3cf0652c706c5bd9638662cb561938b" }
+kebbie-hub-protocol-baseline = { package = "kebbie-hub-protocol", git = "https://github.com/gronare/kebbie-hub", rev = "cda1e00c1d8505ac6be05c2b08a3f986eb26c76a" }
 kebbie-hub-fakes = { git = "https://github.com/gronare/kebbie-hub", rev = "42048e30c3cf0652c706c5bd9638662cb561938b" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros"] }
 
