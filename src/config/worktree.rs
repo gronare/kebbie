@@ -168,7 +168,7 @@ fn with_review(table: &Table, mut worktree: Worktree) -> Result<Worktree> {
 fn review_auto(review: &Table) -> Result<Option<ReviewAuto>> {
     let Some(name) = text(review, "auto", "review.auto")? else { return Ok(None) };
     ReviewAuto::ALL.into_iter().find(|choice| choice.key() == name).map(Some)
-        .ok_or(format!("review.auto: \"{name}\" is not a choice; use \"suggest\", \"run\" or \"require\""))
+        .ok_or(format!("review.auto: \"{name}\" is not a choice; use \"suggest\", \"run\", \"require\" or \"always\""))
 }
 
 fn with_notify(table: &Table, mut worktree: Worktree) -> Result<Worktree> {

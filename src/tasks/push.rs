@@ -2594,6 +2594,24 @@ mod tests {
     }
 
     #[test]
+    fn under_always_a_ready_task_the_assessor_passed_over_does_not_push_until_its_review_passes() {
+        use crate::assessment::{Assessment, settle};
+        use crate::config::ReviewAuto;
+        use crate::permit::Caller;
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let state = state_dir().unwrap();
+        let address = crate::peers::address("billing", &name_of(&dir));
+        settle(&state, &address, &slot.path, ReviewAuto::Require, Some(&Assessment { needed: false, reason: "docs only".to_string() }));
+        assert_eq!(authorize(&Caller::User, &dir, &slot, &upstream, Through::All), Ok("the user".to_string()), "under require no review leaves the push free");
+        assert!(crate::assessment::ready_in(&state, &address, &slot.path, ReviewAuto::Always).unwrap());
+        let refused = authorize(&Caller::User, &dir, &slot, &upstream, Through::All).unwrap_err();
+        assert!(refused.contains("its review is still running"), "{refused}");
+        crate::review::forget_in(&state, &address);
+        crate::assessment::forget_in(&state, &address);
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
     fn a_lead_on_settings_that_cannot_record_the_users_word_is_told_so_at_the_push_gate() {
         use crate::permit::Caller;
         let state = crate::sh::test_dir("wordpush-old-settings");

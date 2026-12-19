@@ -684,7 +684,7 @@ pub fn in_review(state: &Path, address: &str) -> bool {
     verdict_file(state, address).exists() || running_in(state, address) || marked(state, address, "wanted").exists() || required_in(state, address)
 }
 
-// review.auto = "require" sent it: its push waits for a pass, through a review that fails or gives no verdict, until you withdraw it.
+// review.auto = "require" or "always" sent it: its push waits for a pass, through a review that fails or gives no verdict, until you withdraw it.
 pub fn require(state: &Path, address: &str, worktree: &Path) -> Result<()> {
     crate::state::write(&marked(state, address, "required"), "")?;
     want(state, address, worktree)

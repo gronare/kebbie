@@ -439,7 +439,8 @@ fn review_auto_suggests_by_default_and_a_repo_wins_over_the_machine() {
     let own = settings(&repo("[review]\nauto = \"require\"\n"), &machine("[review]\nauto = \"run\"\n"));
     assert_eq!(own.review_auto, Setting { value: ReviewAuto::Require, layer: Layer::Repo });
     assert_eq!(settings(&Worktree::default(), &machine("[review]\nauto = \"run\"\n")).review_auto.value, ReviewAuto::Run);
-    assert!(parse_repo("[review]\nauto = \"yes\"\n", "app.toml").unwrap_err().contains("review.auto: \"yes\" is not a choice; use \"suggest\", \"run\" or \"require\""));
+    assert_eq!(settings(&Worktree::default(), &machine("[review]\nauto = \"always\"\n")).review_auto.value, ReviewAuto::Always);
+    assert!(parse_repo("[review]\nauto = \"yes\"\n", "app.toml").unwrap_err().contains("review.auto: \"yes\" is not a choice; use \"suggest\", \"run\", \"require\" or \"always\""));
     assert!(unknown_repo("[review]\nskip = []\n").contains("review.skip: unknown key; known keys here: model, auto"));
     let shown = describe(&Loaded { machine: PathBuf::from("/c.toml"), repo: None, settings: defaults });
     assert!(shown.contains("review.auto = \"suggest\"  (default)\n  What kebbie does when the assessor"), "{shown}");
@@ -1155,6 +1156,7 @@ fn about(key: &str) -> String {
 #[test]
 fn review_auto_suggest_says_the_lead_hears_the_suggestion_and_sends_a_review_only_on_the_users_word() {
     let about = about("review.auto");
+    assert!(about.contains("\"always\" asks no assessor: every ready report with work not yet in review starts the reviewer and holds the push until it passes"), "{about}");
     assert!(about.contains("\"suggest\" tells the lead review suggested and its reason and shows it in the review menu") && about.contains("nothing starts until you send it, or the lead on your word"), "{about}");
 }
 

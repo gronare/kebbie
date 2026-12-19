@@ -205,7 +205,7 @@ task = "Pin hub to {sha} and deploy it: bump the rev, then move the image tag in
 | `review.profile` | `"reviewer"` | either | The review profile that reviews by default; its verdict holds the push. |
 | `review.second` | none | either | A second opinion: a review profile offered with `s` in the board's `v` menu, or `"always <profile>"` to run it with every review. It never holds the push. |
 | `review.model` | none | either | The model the reviewer `review.profile` names runs on. |
-| `review.auto` | `"suggest"` | either | What kebbie does with work the assessor says needs a review: `"suggest"`, `"run"` or `"require"`. |
+| `review.auto` | `"suggest"` | either | What kebbie does with work the assessor says needs a review: `"suggest"`, `"run"` or `"require"`; or `"always"`, a held review for every ready task with no assessor. |
 
 `docs.required`: a task's Claude updates the README and `docs/` when its change alters what a user sees or does, by the [`kebbie:keep-docs`](skills.md) skill. The reviewer, in the rules check on a ready report and in `kebbie review`, fails a branch that changes such behaviour and leaves it undescribed in the README or `docs/`. `kebbie doctor` suggests it for a repo that is public on GitHub. See [Keep docs in step with changes](../how-to/keep-docs-in-step.md).
 
@@ -220,8 +220,9 @@ task = "Pin hub to {sha} and deploy it: bump the rev, then move the image tag in
 - `"suggest"`: the lead hears `review suggested: <why>`, and nothing starts until you send it, or the lead on your word. Review is optional: the task stays under Ready to push either way.
 - `"run"`: the reviewer starts by itself; the push is not held.
 - `"require"`: the push is held from the ready report on, until the reviewer passes.
+- `"always"`: no assessor runs. Every ready report whose work is not in review already starts the reviewer, and the push is held until it passes, as under `"require"`, whatever an earlier assessment of the same code said. Use it when every task under Ready to push must have passed review. It acts on a ready report, so a task already under Ready to push when you set it, or one in a `"run"` review, is held only once it reports ready again.
 
-An assessment with no answer reads as `review not assessed`, a suggestion in every mode. A task you withdraw from review is not assessed again until you send it. See [An assessor judges whether the work needs a review](../explanation/review-gate.md#an-assessor-judges-whether-the-work-needs-a-review).
+An assessment with no answer reads as `review not assessed`, a suggestion in every mode. A task you withdraw from review is not assessed or sent again until you send it, under `"always"` too. See [An assessor judges whether the work needs a review](../explanation/review-gate.md#an-assessor-judges-whether-the-work-needs-a-review).
 
 ### Investigation
 

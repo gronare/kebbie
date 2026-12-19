@@ -249,23 +249,25 @@ impl AlsoNoticed {
     }
 }
 
-// What kebbie does with work the assessor says needs a review: suggest it, start the reviewer, or also hold the push until it passes.
+// What kebbie does with work the assessor says needs a review (suggest it, start the reviewer, or also hold the push until it passes), or always: every ready report goes to a held review with no assessor asked.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum ReviewAuto {
     #[default]
     Suggest,
     Run,
     Require,
+    Always,
 }
 
 impl ReviewAuto {
-    pub const ALL: [ReviewAuto; 3] = [ReviewAuto::Suggest, ReviewAuto::Run, ReviewAuto::Require];
+    pub const ALL: [ReviewAuto; 4] = [ReviewAuto::Suggest, ReviewAuto::Run, ReviewAuto::Require, ReviewAuto::Always];
 
     pub fn key(self) -> &'static str {
         match self {
             ReviewAuto::Suggest => "suggest",
             ReviewAuto::Run => "run",
             ReviewAuto::Require => "require",
+            ReviewAuto::Always => "always",
         }
     }
 }

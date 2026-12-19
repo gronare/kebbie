@@ -6,7 +6,7 @@ kebbie has two kinds of review, and they answer different questions. The review 
 
 ## kebbie checks the commit form itself
 
-kebbie checks each commit's form in code, whichever rules skill is in effect: a ready report is refused while a commit lacks a subject under 72 characters, a blank line and a body, and so is marking a subtask done. A ready report starts no Claude of its own: the rest of your rules skill is read in a full review, when you, the lead or [`review.auto`](#you-choose-what-a-suggestion-does) send the task to one.
+kebbie checks each commit's form in code, whichever rules skill is in effect: a ready report is refused while a commit lacks a subject under 72 characters, a blank line and a body, and so is marking a subtask done. A ready report starts no Claude of its own, except the reviewer under `review.auto = "always"`: the rest of your rules skill is read in a full review, when you, the lead or [`review.auto`](#you-choose-what-a-suggestion-does) send the task to one.
 
 The lead and kebbie itself push a task under your push permission once its commits hold that form, no test or lint run is owed on HEAD and its latest test run is not red, or once `kebbie approve` covers its commits.
 
@@ -91,7 +91,7 @@ Like a pass, a run belongs to the code, so a clean rebase or a squash keeps it c
 
 ## An assessor judges whether the work needs a review
 
-A full review costs a Claude run and some waiting, so not every task gets one. Whether one pays is a judgement of the work, not of its file names, so under `review.auto` `"run"` or `"require"` a short, read-only assessor makes it on a ready report. Under `"suggest"`, the default, no assessor runs: a review waits for you or the lead to ask for one. It is a fresh Claude, started by the keeper from its own environment, that never wrote the code.
+A full review costs a Claude run and some waiting, so not every task gets one. Whether one pays is a judgement of the work, not of its file names, so under `review.auto` `"run"` or `"require"` a short, read-only assessor makes it on a ready report. Under `"suggest"`, the default, no assessor runs: a review waits for you or the lead to ask for one. Under `"always"` no assessor runs either, because every ready task gets the review. It is a fresh Claude, started by the keeper from its own environment, that never wrote the code.
 
 It reads the task's whole work since it started, the subtasks already pushed included, with what kebbie measured: the files and lines changed, the test files, migration and schema files, and the number of commits. Its instructions, `roles/review-assess.md`, name what makes work worth a second reading: its size, its complexity, many tests changed, the database, business logic such as money or permissions, security, and agent instructions.
 
@@ -108,6 +108,7 @@ A task asks you to check something with `kebbie ask --verify`, `kebbie report --
 - `"suggest"`, the default, assesses nothing and starts nothing: you or the lead send a task to review with `v`.
 - `"run"` starts the reviewer by itself and lets the push go meanwhile.
 - `"require"` holds the push from the ready report on, through the assessment and the review, until the reviewer passes.
+- `"always"` asks no assessor: every ready report sends the task to review and holds the push until the reviewer passes, so nothing reaches Ready to push without the green check. Withdrawing it with `v`, or a review kebbie stopped sending back, lets the push go as under `"require"`.
 
 ## A finding only you can settle
 

@@ -236,10 +236,7 @@ pub fn parse(answer: &str) -> Option<Assessment> {
 // A ready report asks from the task's own process, so the keeper starts the assessor from its own environment.
 // Code already assessed, or being assessed, is not asked again, so a turn the assessment itself sets off does not start another.
 pub fn ask(state: &Path, address: &str, worktree: &Path, auto: ReviewAuto) -> Result<bool> {
-    let upstream = default_branch(&main_checkout(worktree)?)?;
-    if crate::review::in_review(state, address) || crate::review::withdrawn_in(state, address) || ahead_behind(worktree, &upstream)?.0 == 0 {
-        return Ok(false);
-    }
+    let Some(upstream) = unreviewed(state, address, worktree)? else { return Ok(false) };
     let code = code(state, address, worktree, &upstream)?;
     if record_in(state, address).is_some_and(|record| record.code == code) {
         return Ok(false);
@@ -249,31 +246,54 @@ pub fn ask(state: &Path, address: &str, worktree: &Path, auto: ReviewAuto) -> Re
     Ok(true)
 }
 
+fn unreviewed(state: &Path, address: &str, worktree: &Path) -> Result<Option<String>> {
+    let upstream = default_branch(&main_checkout(worktree)?)?;
+    let sent = crate::review::in_review(state, address) || crate::review::withdrawn_in(state, address) || ahead_behind(worktree, &upstream)?.0 == 0;
+    Ok((!sent).then_some(upstream))
+}
+
+// review.auto = "always": the ready report itself sends the work to a held review, whatever an earlier assessment of the same code said.
+pub fn require_review(state: &Path, address: &str, worktree: &Path) -> Result<bool> {
+    if unreviewed(state, address, worktree)?.is_none() {
+        return Ok(false);
+    }
+    crate::review::require(state, address, worktree)?;
+    Ok(true)
+}
+
 fn mode_of(payload: &str) -> ReviewAuto {
     ReviewAuto::ALL.into_iter().find(|auto| auto.key() == payload.trim()).unwrap_or_default()
 }
 
 // Under require, a push waits for the assessment too, as it would for the review it may ask for.
 pub fn holds_push(state: &Path, address: &str) -> Option<&'static str> {
-    (mode_of(&QUEUE.asked(state, address)?.payload) == ReviewAuto::Require).then_some("its need for a review is being assessed")
+    matches!(mode_of(&QUEUE.asked(state, address)?.payload), ReviewAuto::Require | ReviewAuto::Always).then_some("its need for a review is being assessed")
 }
 
-// Only review.auto run or require has a ready report assessed: under suggest nothing would act on the assessor's word, so a review waits for someone to ask for one.
+// Only review.auto run or require has a ready report assessed: under suggest nothing would act on the assessor's word, so a review waits for someone to ask for one; under always the review starts with no assessor.
 pub fn on_ready(cwd: &Path) -> String {
+    let mut auto = ReviewAuto::default();
     let asked = (|| {
         let repo = main_checkout(cwd)?;
-        let auto = config::resolve(Some(&repo))?.settings.review_auto.value;
-        if auto == ReviewAuto::Suggest {
-            return Ok(false);
-        }
+        auto = config::resolve(Some(&repo))?.settings.review_auto.value;
         let slot = tasks::find_task(&repo, None, cwd)?;
         let address = peers::address(tasks::task_of(&slot), &name_of(&repo));
-        ask(&crate::lead::state_dir()?, &address, &slot.path, auto)
+        ready_in(&crate::lead::state_dir()?, &address, &slot.path, auto)
     })();
-    match asked {
-        Ok(true) => " An independent assessor reads your work to judge whether it needs a review; the board and the lead get its word.".to_string(),
-        Ok(false) => String::new(),
-        Err(error) => format!(" Whether it needs a review could not be asked: {error}."),
+    match (asked, auto) {
+        (Ok(true), ReviewAuto::Always) => " This repo sends every ready task to review (review.auto = \"always\"): the reviewer reads your work now, and the push waits for its pass; the lead hears its verdict.".to_string(),
+        (Ok(true), _) => " An independent assessor reads your work to judge whether it needs a review; the board and the lead get its word.".to_string(),
+        (Ok(false), _) => String::new(),
+        (Err(error), ReviewAuto::Always) => format!(" It could not be sent to review: {error}."),
+        (Err(error), _) => format!(" Whether it needs a review could not be asked: {error}."),
+    }
+}
+
+pub fn ready_in(state: &Path, address: &str, worktree: &Path, auto: ReviewAuto) -> Result<bool> {
+    match auto {
+        ReviewAuto::Suggest => Ok(false),
+        ReviewAuto::Always => require_review(state, address, worktree),
+        ReviewAuto::Run | ReviewAuto::Require => ask(state, address, worktree, auto),
     }
 }
 
@@ -355,10 +375,10 @@ pub(crate) fn settle(state: &Path, address: &str, worktree: &Path, auto: ReviewA
         eprintln!("kebbie: {address}'s note did not take its review: {error}");
     }
     let started = match (assessment, auto) {
+        (_, ReviewAuto::Always) | (Some(Assessment { needed: true, .. }), ReviewAuto::Require) => crate::review::require(state, address, worktree).map(|_| " The reviewer reads it now, and its push waits for the pass."),
         (Some(Assessment { needed: true, .. }), ReviewAuto::Run) => crate::review::advise(state, address, worktree).map(|_| " The reviewer reads it now; its push is not held."),
-        (Some(Assessment { needed: true, .. }), ReviewAuto::Require) => crate::review::require(state, address, worktree).map(|_| " The reviewer reads it now, and its push waits for the pass."),
         (Some(Assessment { needed: true, .. }), ReviewAuto::Suggest) | (None, _) => Ok(" Send it to review with kebbie review when the user wants one."),
-        _ => Ok(""),
+        (Some(Assessment { needed: false, .. }), ReviewAuto::Suggest | ReviewAuto::Run | ReviewAuto::Require) => Ok(""),
     };
     let said = format!("{address}: {reason}.{}", started.unwrap_or(" The reviewer could not be asked for; send it with kebbie review."));
     // The lead's push is refused while the assessor reads, so this notice is the only word that tells the lead a permitted no-review task is now its to push.
@@ -482,6 +502,30 @@ mod tests {
         assert!(!ask(&state, &address, &slot.path, ReviewAuto::Suggest).unwrap(), "the ready report after the task noted its assessment finds the same code");
         commit(&slot.path, "e", "Add e");
         assert!(ask(&state, &address, &slot.path, ReviewAuto::Suggest).unwrap(), "changed code is assessed again");
+        forget_in(&state, &address);
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn always_sends_every_ready_report_to_a_held_review_even_one_the_assessor_said_needs_none() {
+        let (dir, origin, slot, _) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let address = peers::address("billing", &name_of(&dir));
+        let held = || crate::review::shown_in(&state, &address, |_| true).map(|shown| (shown.running, shown.held));
+        assert!(ready_in(&state, &address, &slot.path, ReviewAuto::Require).unwrap());
+        QUEUE.unwant(&state, &address);
+        settle(&state, &address, &slot.path, ReviewAuto::Require, Some(&Assessment { needed: false, reason: "docs only".to_string() }));
+        assert_eq!(held(), None, "under require a no-review word leaves the push free");
+        assert!(ready_in(&state, &address, &slot.path, ReviewAuto::Always).unwrap(), "the same code, already assessed, is sent all the same");
+        assert_eq!(held(), Some((true, true)), "the reviewer is wanted and the push waits for its pass");
+        assert!(QUEUE.asked(&state, &address).is_none() && holds_push(&state, &address).is_none(), "no assessor is asked");
+        assert!(!ready_in(&state, &address, &slot.path, ReviewAuto::Always).unwrap(), "a task in review is not sent twice");
+        assert!(crate::review::withdraw_in(&state, &address));
+        assert!(!ready_in(&state, &address, &slot.path, ReviewAuto::Always).unwrap(), "a task you withdrew stays out until you send it");
+        crate::review::forget_in(&state, &address);
+        assert!(settle(&state, &address, &slot.path, ReviewAuto::Always, Some(&Assessment { needed: false, reason: "docs only".to_string() })).contains("its push waits for the pass"), "an assessment settled under always still requires the review");
+        assert_eq!(held(), Some((true, true)));
+        crate::review::forget_in(&state, &address);
         forget_in(&state, &address);
         cleanup(dir, origin, &slot);
     }
