@@ -17,6 +17,7 @@ pub enum Rank {
     Free,
     WaitsForPush,
     Finished,
+    MidWork,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,23 +29,24 @@ pub struct Seen {
     pub rank: Rank,
 }
 
-// A task is trimmed only when its Claude is known not to be working and its phase is known to be past the work; anything unread keeps it, as does a task that may go back to its work: Idle (a blocked report among them) and every needs-you but a report, a check or nothing to push.
+// A task is trimmed only when its Claude is known not to be working; anything unread keeps it, as does one starting or closing. A task that may go back to its work (Idle, a blocked report among them, a turn ended mid-work, and every needs-you but a report, a check or nothing to push) ranks last, trimmed only on a disk below disk.builds_below, where it could not build anyway.
 pub fn rank_of(phase: Option<&Phase>, agent: Option<&str>) -> Option<Rank> {
     if !matches!(agent, Some("idle" | "done" | "blocked")) {
         return None;
     }
     match phase? {
-        Phase::Starting | Phase::Working | Phase::Closing | Phase::Idle => None,
+        Phase::Starting | Phase::Closing => None,
+        Phase::Working | Phase::Idle => Some(Rank::MidWork),
         Phase::Ready { .. } | Phase::Staged { .. } | Phase::Pushing { .. } | Phase::CiRunning { .. } => Some(Rank::WaitsForPush),
         Phase::CiRed { .. } | Phase::OnBranch { .. } => Some(Rank::Finished),
         Phase::NeedsYou(why) => match why {
             Why::Report | Why::Verify | Why::NothingToPush => Some(Rank::Finished),
-            Why::Question | Why::Unreported | Why::Stopped | Why::Failed | Why::Unreadable | Why::LeftLine | Why::NotStaged | Why::Unseen | Why::Cancelled | Why::Blocked => None,
+            Why::Question | Why::Unreported | Why::Stopped | Why::Failed | Why::Unreadable | Why::LeftLine | Why::NotStaged | Why::Unseen | Why::Cancelled | Why::Blocked => Some(Rank::MidWork),
         },
     }
 }
 
-// Free worktrees first, then tasks waiting for a push, then finished ones; never one whose task builds or waits for a build slot.
+// Free worktrees first, then tasks waiting for a push, then finished ones, then those waiting mid-work; never one whose task builds or waits for a build slot.
 pub fn order(seen: Vec<Seen>, building: impl Fn(&str) -> bool) -> Vec<Seen> {
     let mut kept: Vec<Seen> = seen.into_iter().filter(|seen| seen.address.as_deref().is_none_or(|address| !building(address))).collect();
     kept.sort_by_key(|seen| seen.rank);
@@ -167,13 +169,14 @@ struct World<'a> {
     trim: &'a dyn Fn(&Seen) -> Vec<(String, u64)>,
 }
 
-// Below disk.trim_below on any watched disk, the build cache's among them, it trims the worktrees on a disk below the limit in order, checking each again just before, until the disk is above the limit; what comes back short is the disk left lowest, critical once it is below disk.builds_below too.
+// Below disk.trim_below on any watched disk, the build cache's among them, it trims the worktrees on a disk below the limit in order, checking each again just before, until the disk is above the limit, a task waiting mid-work only while it is below disk.builds_below; what comes back short is the disk left lowest, critical once it is below disk.builds_below too.
 fn round(limit: Limit, critical: Limit, world: &World) -> (Vec<String>, Option<Short>) {
     let short = || world.disks.iter().filter_map(|path| Some((path, (world.space)(path)?))).filter(|(_, space)| space.below(limit)).min_by_key(|(_, space)| space.free);
     let mut notes = Vec::new();
     if world.trims && short().is_some() {
         for seen in order((world.seen)(), world.building) {
-            if !(world.space)(&seen.path).is_some_and(|space| space.below(limit)) {
+            let floor = if seen.rank == Rank::MidWork { critical } else { limit };
+            if !(world.space)(&seen.path).is_some_and(|space| space.below(floor)) {
                 continue;
             }
             let still_quiet = || (world.seen)().iter().any(|now| now.path == seen.path);
@@ -272,9 +275,10 @@ mod tests {
         assert_eq!(rank_of(Some(&ready), None), None, "a Claude herdr does not show is not known to be quiet");
         assert_eq!(rank_of(Some(&ready), Some("unknown")), None, "a pane herdr gives no status is not known to be quiet");
         assert_eq!(rank_of(None, Some("idle")), None, "a task without a kept phase is not known to be past its work");
-        for phase in [Phase::Starting, Phase::Working, Phase::Closing] {
+        for phase in [Phase::Starting, Phase::Closing] {
             assert_eq!(rank_of(Some(&phase), Some("idle")), None, "{phase:?}");
         }
+        assert_eq!(rank_of(Some(&Phase::Working), Some("working")), None);
     }
 
     #[test]
@@ -288,11 +292,33 @@ mod tests {
     }
 
     #[test]
-    fn a_task_waiting_mid_work_on_an_answer_a_decision_or_a_fix_keeps_its_build() {
-        assert_eq!(rank_of(Some(&Phase::Idle), Some("blocked")), None, "a blocked report waits on an obstacle's decision or the lead, mid-work");
+    fn a_task_waiting_mid_work_on_an_answer_a_decision_or_a_fix_ranks_last() {
+        assert_eq!(rank_of(Some(&Phase::Idle), Some("blocked")), Some(Rank::MidWork), "a blocked report waits on an obstacle's decision or the lead, mid-work");
+        assert_eq!(rank_of(Some(&Phase::Working), Some("idle")), Some(Rank::MidWork), "a turn ended mid-work");
         for why in Why::ALL.into_iter().filter(|why| !matches!(why, Why::Report | Why::Verify | Why::NothingToPush)) {
-            assert_eq!(rank_of(Some(&Phase::NeedsYou(why)), Some("idle")), None, "{why:?}");
+            assert_eq!(rank_of(Some(&Phase::NeedsYou(why)), Some("idle")), Some(Rank::MidWork), "{why:?}");
         }
+    }
+
+    #[test]
+    fn a_task_waiting_mid_work_is_trimmed_last_and_only_below_the_build_limit() {
+        let trimmed = std::cell::RefCell::new(Vec::new());
+        let free = std::cell::Cell::new(5 * GB);
+        let space = |_: &Path| Some(Space { free: free.get(), total: 200 * GB });
+        let seen = || vec![seen("wt2", Some("asks@app"), Rank::MidWork), seen("wt3", Some("asks-too@app"), Rank::MidWork), seen("wt1", Some("done@app"), Rank::Finished)];
+        let trim = |seen: &Seen| {
+            trimmed.borrow_mut().push(seen.label.clone());
+            free.set(free.get() + 4 * GB);
+            vec![("target".to_string(), 4 * GB)]
+        };
+        let world = World { trims: true, space: &space, disks: vec![PathBuf::from("/p/app")], seen: &seen, building: &|_| false, in_use: &|_| false, trim: &trim };
+        let (_, short) = round(Limit::Gb(30), Limit::Gb(10), &world);
+        assert_eq!(*trimmed.borrow(), ["wt1", "wt2"], "the finished task goes first; one waiting mid-work only while the disk is below 10 GB, which 13 GB free is not");
+        assert_eq!(short.map(|short| short.level), Some(Level::Low));
+        trimmed.borrow_mut().clear();
+        free.set(15 * GB);
+        round(Limit::Gb(30), Limit::Gb(10), &world);
+        assert_eq!(*trimmed.borrow(), ["wt1"], "above the build limit a task waiting mid-work keeps its build");
     }
 
     #[test]
