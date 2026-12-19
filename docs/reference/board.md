@@ -213,7 +213,7 @@ A listed test command inside a loop, a condition or `xargs` is not recorded eith
 | Going out | On its way out without you: in its repo's push line, or ready with the lead holding [push permission](../how-to/let-the-lead-push.md) for it. |
 | CI running | Pushed, with its worktree kept until every workflow run for the pushed commit is green and the task's check after the push holds; then it closes as done. A run cancelled for a newer run on the default branch follows that run, and one cancelled while the repo's [`ci.deploy_window`](configuration.md#ci-updates-and-the-keeper) was shut is re-run once it opens. |
 | On branch, waiting for main | Pushed to a branch in a repo with [`push.branch`](configuration.md#push), its own or one tasks share, or found at rest with its commits on another branch of origin, kept open until its commits are on the default branch; then kebbie closes it as done. Folded into one line, as Parked is. See [On branch, waiting for main](#on-branch-waiting-for-main). |
-| Waiting for work | Started without work, blocked on something outside you, or kept open with nothing left on top. |
+| Waiting for work | Started without work, blocked for less than 30 minutes, or kept open with nothing left on top. |
 | Waiting on | Running, and waiting for other tasks to land. See [Waiting on](#waiting-on). |
 | Queued | Waiting to start after other tasks or at a time, with no worktree, Space or Claude. |
 | To check | Out, with green CI, waiting only on your check after its push, last on the Work page and in grey. See [To check](#to-check). |
@@ -306,7 +306,7 @@ The group folds into one line, as [Parked](#parked) does: `◌ 2 waiting for mai
 ### Waiting for work
 
 - Started without a prompt, or its start never reached its Claude.
-- Reported blocked on something outside you. A pushed task that reported blocked still moves to Needs you when its CI is cancelled, cannot be read, or shows no run, and a blocked report after that keeps it there.
+- Reported blocked, for up to 30 minutes. A blocked task with no wait kebbie ends itself, neither a [`kebbie wait`](commands.md#kebbie-wait-name---on-task) nor an obstacle, then moves to Needs you as `blocked 30m with no wait kebbie can end · answer it or tell the lead`, and its lead, the project's lead for a project's task, hears what it reported. A pushed task that reported blocked moves to Needs you at once when its CI is cancelled, cannot be read, or shows no run. A blocked report after either keeps it there; the lead's word, a decision or your prompt takes it up again.
 - Pushed in part with `keep open` and nothing left on top.
 - Kept open and its red CI dismissed.
 

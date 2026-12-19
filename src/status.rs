@@ -450,6 +450,7 @@ impl Item {
             Phase::NeedsYou(Why::Failed) => Some("kebbie could not finish its push or close it; the lead has why".to_string()),
             Phase::NeedsYou(Why::LeftLine) => Some(self.left_note()),
             Phase::NeedsYou(Why::Unseen) => self.ci.as_ref().map(crate::ci::Watch::note),
+            Phase::NeedsYou(Why::Blocked) => Some(format!("blocked {} with no wait kebbie can end · answer it or tell the lead", crate::keeper::span(messages::now().saturating_sub(self.report.as_ref().map_or(0, |report| report.at))))),
             Phase::NeedsYou(Why::Verify) => self.check.as_ref().map(|held| format!("check: {} · answer Verified to close it", held.what)),
             Phase::NeedsYou(Why::NotStaged) => Some(format!("kebbie could not put it on local main again within {} minutes; stage it once the main checkout is clear", tasks::STAGE_WAIT / 60)),
             _ => None,
@@ -557,13 +558,14 @@ impl Item {
         if self.wants_you_now() {
             return Group::NeedsYou;
         }
-        if self.waits_on.is_some() && matches!(phase, Phase::Idle | Phase::Ready { .. } | Phase::Staged { .. } | Phase::NeedsYou(Why::Report | Why::Unreported | Why::NothingToPush)) {
+        if self.waits_on.is_some() && matches!(phase, Phase::Idle | Phase::Ready { .. } | Phase::Staged { .. } | Phase::NeedsYou(Why::Report | Why::Unreported | Why::NothingToPush | Why::Blocked)) {
             return Group::WaitingOn;
         }
         match phase {
             Phase::Starting | Phase::Working | Phase::Closing => Group::Working,
             Phase::Idle if self.obstacle.as_ref().is_some_and(|obstacle| obstacle.state != crate::obstacle::State::Asked) => Group::Working,
             Phase::Idle => Group::Idle,
+            Phase::NeedsYou(Why::Blocked) if self.obstacle.as_ref().is_some_and(|obstacle| obstacle.state != crate::obstacle::State::Asked) => Group::Working,
             Phase::NeedsYou(Why::LeftLine) if self.lead_pushes() && self.left_times <= tasks::REPUSHES => Group::GoingOut,
             Phase::NeedsYou(Why::Failed) if self.lead_pushes() && self.git.as_ref().is_some_and(|git| git.ahead > 0) => Group::GoingOut,
             Phase::NeedsYou(Why::Verify) => Group::ToCheck,
@@ -2641,6 +2643,20 @@ pub(crate) mod tests {
         item.obstacle = Some(crate::obstacle::Shown { state: crate::obstacle::State::Asked, ..item.obstacle.clone().unwrap() });
         assert_eq!(item.group(), Group::Idle, "an obstacle that asked you shows under Needs you once its question is on the row");
         assert!(item.summary().starts_with("obstacle · asked you"));
+    }
+
+    #[test]
+    fn a_task_blocked_too_long_shows_under_needs_you_with_why_until_a_wait_or_an_obstacle_takes_it() {
+        let mut item = task(Some("idle"), Some("blocked"), 1);
+        reported(&mut item, "blocked", messages::now() - crate::tasks::BLOCKED_WAIT);
+        in_phase(&mut item, Phase::NeedsYou(Why::Blocked));
+        assert_eq!(item.group(), Group::NeedsYou, "never back under Waiting for work");
+        assert_eq!(item.summary(), "blocked 30m with no wait kebbie can end · answer it or tell the lead · 1 commit");
+        item.obstacle = Some(crate::obstacle::Shown { id: "o1".to_string(), state: crate::obstacle::State::Investigating, text: "the index stores titles only".to_string() });
+        assert_eq!(item.group(), Group::Working, "an obstacle raised since is kebbie's to work on");
+        item.obstacle = None;
+        item.waits_on = Some(tasks::WaitsOn { after: vec![("deploy@gitops".to_string(), "working".to_string())], names: Vec::new(), line: "Waits for deploy".to_string() });
+        assert_eq!(item.group(), Group::WaitingOn, "a wait recorded since ends by itself");
     }
 
     #[test]

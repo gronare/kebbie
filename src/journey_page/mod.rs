@@ -101,6 +101,7 @@ fn why_label(why: &str) -> &str {
         "unseen" => "CI not seen",
         "unreadable" => "CI unreadable",
         "cancelled" => "CI cancelled",
+        "blocked" => "blocked too long",
         "done" => "done",
         "dropped" => "dropped",
         other => other,

@@ -73,6 +73,7 @@ fn every_routine() -> Vec<Routine> {
         Routine::everyone("after", crate::tasks::AFTER_EVERY, |ctx| { ctx.notes.extend(crate::tasks::after_tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("promises", crate::tasks::PROMISES_EVERY, |ctx| { ctx.notes.extend(crate::tasks::promises_tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("waiting", crate::tasks::AFTER_EVERY, |ctx| { ctx.notes.extend(crate::tasks::waiting_tick(&crate::lead::state_dir()?)); Ok(()) }),
+        Routine::everyone("blocked", crate::tasks::BLOCKED_EVERY, |ctx| { ctx.notes.extend(crate::tasks::blocked_tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("landed", crate::tasks::LANDED_EVERY, |ctx| { ctx.notes.extend(crate::tasks::landed_tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("spaces", crate::tasks::LEFT_SPACES_EVERY, |ctx| { ctx.notes.extend(crate::tasks::left_spaces_tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("programs", crate::tasks::LEFTOVERS_EVERY, |ctx| { ctx.notes.extend(crate::tasks::leftovers_tick()); Ok(()) }),
@@ -652,6 +653,11 @@ mod tests {
 
     fn routine(name: &'static str, every: u64) -> Routine {
         Routine::everyone(name, every, |_| Ok(()))
+    }
+
+    #[test]
+    fn the_keeper_runs_the_routine_that_moves_a_long_blocked_task_to_needs_you() {
+        assert!(routines_for(false).iter().any(|routine| routine.name == "blocked" && routine.every == crate::tasks::BLOCKED_EVERY));
     }
 
     #[test]

@@ -39,7 +39,7 @@ pub fn rank_of(phase: Option<&Phase>, agent: Option<&str>) -> Option<Rank> {
         Phase::CiRed { .. } | Phase::OnBranch { .. } => Some(Rank::Finished),
         Phase::NeedsYou(why) => match why {
             Why::Report | Why::Verify | Why::NothingToPush => Some(Rank::Finished),
-            Why::Question | Why::Unreported | Why::Stopped | Why::Failed | Why::Unreadable | Why::LeftLine | Why::NotStaged | Why::Unseen | Why::Cancelled => None,
+            Why::Question | Why::Unreported | Why::Stopped | Why::Failed | Why::Unreadable | Why::LeftLine | Why::NotStaged | Why::Unseen | Why::Cancelled | Why::Blocked => None,
         },
     }
 }

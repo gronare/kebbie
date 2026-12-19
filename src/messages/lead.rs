@@ -44,6 +44,7 @@ pub enum ToLead {
     RedCi,
     CiOutside,
     ChainBlocked,
+    TaskBlocked,
     NoteUnsettled,
     TaskStopped,
     Permission,
@@ -58,11 +59,11 @@ pub enum ToLead {
 
 impl ToLead {
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [ToLead; 36] = [
+    pub const ALL: [ToLead; 37] = [
         ToLead::TaskStarted, ToLead::TaskRestarted, ToLead::TaskEnded, ToLead::Pushed, ToLead::PushCancelled, ToLead::PushRebasing, ToLead::Staged, ToLead::Landed, ToLead::LandedAsking,
         ToLead::CiGreen, ToLead::CiHanded, ToLead::CiDismissed, ToLead::RebaseHanded, ToLead::RebaseStuck, ToLead::ReviewPassed, ToLead::ReviewAgain, ToLead::ReviewWithdrawn,
         ToLead::RulesBreak, ToLead::Notice, ToLead::Findings, ToLead::RulesCheck, ToLead::Prompt, ToLead::PushFailed, ToLead::PushToLog, ToLead::RedCi,
-        ToLead::CiOutside, ToLead::ChainBlocked, ToLead::NoteUnsettled, ToLead::TaskStopped, ToLead::Permission, ToLead::Away, ToLead::TaskMessage, ToLead::QuestionCopy, ToLead::BacklogItem, ToLead::Promise, ToLead::FaultVerdict,
+        ToLead::CiOutside, ToLead::ChainBlocked, ToLead::TaskBlocked, ToLead::NoteUnsettled, ToLead::TaskStopped, ToLead::Permission, ToLead::Away, ToLead::TaskMessage, ToLead::QuestionCopy, ToLead::BacklogItem, ToLead::Promise, ToLead::FaultVerdict,
     ];
 
     // The one table: whether the lead has something to do, and the kind its log record carries (the away summary reads "push" and "after").
@@ -96,6 +97,7 @@ impl ToLead {
             ToLead::RedCi => (Asks, Some("ci")),
             ToLead::CiOutside => (Asks, Some("ci")),
             ToLead::ChainBlocked => (Asks, Some("after")),
+            ToLead::TaskBlocked => (Asks, Some("blocked")),
             ToLead::NoteUnsettled => (Asks, None),
             ToLead::TaskStopped => (Asks, Some("recover")),
             ToLead::Permission => (Asks, None),

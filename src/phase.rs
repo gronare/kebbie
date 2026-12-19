@@ -20,10 +20,11 @@ pub enum Why {
     Unseen,
     Cancelled,
     Verify,
+    Blocked,
 }
 
 impl Why {
-    pub(crate) const ALL: [Why; 12] = [Why::Report, Why::Question, Why::NothingToPush, Why::Unreported, Why::Stopped, Why::Failed, Why::Unreadable, Why::LeftLine, Why::NotStaged, Why::Unseen, Why::Cancelled, Why::Verify];
+    pub(crate) const ALL: [Why; 13] = [Why::Report, Why::Question, Why::NothingToPush, Why::Unreported, Why::Stopped, Why::Failed, Why::Unreadable, Why::LeftLine, Why::NotStaged, Why::Unseen, Why::Cancelled, Why::Verify, Why::Blocked];
 
     fn key(self) -> &'static str {
         match self {
@@ -39,6 +40,7 @@ impl Why {
             Why::Unseen => "unseen",
             Why::Cancelled => "cancelled",
             Why::Verify => "verify",
+            Why::Blocked => "blocked",
         }
     }
 
@@ -221,7 +223,7 @@ pub fn next(current: Option<&Phase>, event: &Event) -> Option<Phase> {
             _ => return None,
         },
         Event::Resumed => match current {
-            Some(Phase::Idle | Phase::NeedsYou(Why::Report | Why::Unreported) | Phase::Ready { .. }) => Phase::Working,
+            Some(Phase::Idle | Phase::NeedsYou(Why::Report | Why::Unreported | Why::Blocked) | Phase::Ready { .. }) => Phase::Working,
             _ => return None,
         },
         Event::TurnEndedUnreported => match current {
@@ -232,7 +234,7 @@ pub fn next(current: Option<&Phase>, event: &Event) -> Option<Phase> {
             ("needs-you", _) => Phase::NeedsYou(Why::Report),
             _ if *pushing => Phase::Pushing { ahead: match current { Some(Phase::Pushing { ahead }) => *ahead, _ => 0 } },
             (_, Some(Phase::Closing)) => return None,
-            ("blocked", Some(Phase::NeedsYou(Why::Cancelled | Why::Unreadable | Why::Unseen))) => return None,
+            ("blocked", Some(Phase::NeedsYou(Why::Cancelled | Why::Unreadable | Why::Unseen | Why::Blocked))) => return None,
             ("blocked", _) => Phase::Idle,
             (_, Some(Phase::CiRunning { .. })) => return None,
             (_, Some(Phase::OnBranch { sha, .. })) if head.is_some_and(|head| head == sha) => return None,
@@ -358,6 +360,20 @@ pub fn record(state: &Path, address: &str, by: &str, event: &Event) -> Option<Ph
         _ => next(current.map(|record| &record.phase), event),
     })
 }
+
+// A blocked report at `blocked_at` that still holds the task Idle needs the user once it has waited `wait` seconds unanswered; true says this call moved it.
+pub fn blocked_too_long(state: &Path, address: &str, blocked_at: u64, now: u64, wait: u64) -> bool {
+    let mut moved = false;
+    update_record(state, address, "blocked", |current| {
+        current.filter(|record| record.phase == Phase::Idle && blocked_at + REPORT_SLACK >= record.since && now.saturating_sub(blocked_at) >= wait)?;
+        moved = true;
+        Some(Phase::NeedsYou(Why::Blocked))
+    });
+    moved
+}
+
+// The report's log line and the phase it moves are written a moment apart.
+const REPORT_SLACK: u64 = 5;
 
 // A push git refused puts back the phase it had before, unless something moved it since the push wrote `written`.
 pub fn put_back(state: &Path, address: &str, written: &Phase, before: Option<Record>) {
