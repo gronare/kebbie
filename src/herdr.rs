@@ -212,6 +212,25 @@ pub fn layout(pane_id: &str) -> Result<Value> {
 }
 
 // `pane current` answers for the pane that calls it; the focused pane is the one `pane list` marks focused.
+// herdr focuses a pane only by its neighbour, so the pane is reached from whichever side has one.
+pub fn focus_pane(pane: &str) -> Result<()> {
+    if focused_pane()?.as_deref() == Some(pane) {
+        return Ok(());
+    }
+    if let Some(tab) = tab_of(pane)? {
+        focus_tab(&tab)?;
+    }
+    for (side, back) in [("left", "right"), ("right", "left"), ("up", "down"), ("down", "up")] {
+        if let Some(neighbour) = neighbour(pane, side)? {
+            focus_beside(&neighbour, back)?;
+            if focused_pane()?.as_deref() == Some(pane) {
+                return Ok(());
+            }
+        }
+    }
+    if focused_pane()?.as_deref() == Some(pane) { Ok(()) } else { Err(format!("herdr did not move the focus to {pane}")) }
+}
+
 pub fn focused_pane() -> Result<Option<String>> {
     Ok(focused_in(&call(&["pane", "list"])?["panes"]))
 }

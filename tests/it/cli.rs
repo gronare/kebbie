@@ -2582,11 +2582,15 @@ fn opening_a_project_whose_space_stands_without_its_lead_opens_it_anew_with_the_
 }
 
 #[test]
-fn opening_a_project_whose_lead_runs_only_goes_to_its_space() {
+fn opening_a_project_whose_lead_runs_goes_to_its_space_and_its_board() {
     let lab = Lab::new("project-lead-running");
     project_lead_space(&lab, r#"{"workspace_id":"w_old","label":"shop.lead","focused":false}"#);
     fs::write(lab.root.join("answers/agent-list.json"), r#"{"result":{"agents":[{"name":"shop-lead","agent":"claude","workspace_id":"w_old","pane_id":"w_old:p2"}]}}"#).unwrap();
+    fs::write(lab.root.join("answers/pane-list.json"), r#"{"result":{"panes":[{"pane_id":"w_old:p1","focused":true},{"pane_id":"w_old:p2","focused":false}]}}"#).unwrap();
     let opened = lab.run(&["project", "open", "shop"]);
     assert_eq!(stdout(&opened).trim(), "The Space shop.lead is open already.", "{}", stderr(&opened));
-    assert_eq!(changes(&lab), [["workspace", "focus", "w_old"]]);
+    assert_eq!(changes(&lab), [["workspace", "focus", "w_old"]], "the cursor already on its board stays there");
+    fs::remove_file(lab.root.join("answers/pane-list.json")).unwrap();
+    let opened = lab.run(&["project", "open", "shop"]);
+    assert!(stdout(&opened).starts_with("The Space shop.lead is open already. kebbie found no pane for its board"), "a herdr that will not say where the cursor is still leaves the Space open: {}{}", stdout(&opened), stderr(&opened));
 }

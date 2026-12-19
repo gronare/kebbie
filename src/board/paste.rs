@@ -86,7 +86,7 @@ fn pass_on(target: Target, text: &str) -> Result<()> {
         Target::Task { workspace, pane } => {
             herdr::paste(&pane, text)?;
             herdr::focus_workspace(&workspace)?;
-            super::space::focus_pane(&pane)
+            crate::herdr::focus_pane(&pane)
         }
         Target::Nowhere => crate::notice::Notice::new(crate::notice::Tone::NotNow, "The paste has nowhere to go").next("This Space has no Claude, and no text field is open on the board.").err(),
     }

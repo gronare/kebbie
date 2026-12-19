@@ -36,7 +36,7 @@ pub(super) fn project_line(project: &str, items: &[&Item], questions: usize, sel
     let color = if needs_user(items, questions) { PEACH } else { TEXT };
     let mut spans = vec![marker, Span::styled("▸ ", style(MUTED)), Span::styled(line_text(project, items, questions), style(color))];
     if selected {
-        spans.push(Span::styled(format!("  {} its Space", keys::map().label(Act::Options)), style(FAINT)));
+        spans.push(Span::styled(format!("  {} its board", keys::map().label(Act::Options)), style(FAINT)));
     }
     let line = Line::from(spans);
     if selected { line.style(Style::new().bg(SURFACE)) } else { line }
@@ -98,7 +98,7 @@ impl App {
 }
 
 pub(super) fn not_on_the_line(project: &str) -> crate::sh::Result<String> {
-    Notice::new(Tone::NotNow, format!("That is the line of the project {project}")).next(format!("{} opens its Space, where its tasks are.", keys::map().label(Act::Options))).ok()
+    Notice::new(Tone::NotNow, format!("That is the line of the project {project}")).next(format!("{} opens its board, where its tasks are.", keys::map().label(Act::Options))).ok()
 }
 
 #[cfg(test)]
@@ -162,6 +162,9 @@ mod tests {
         let text = rows.join("\n");
         let projects = rows.iter().position(|row| row.contains("PROJECTS  1")).expect(&text);
         assert!(rows[projects + 1].contains("▸ shop · 1 needs you · 2 working · 2 questions"), "{text}");
+        app.work_selected = 0;
+        let (rows, _) = super::super::test_support::render(&mut app, 120, 30);
+        assert!(rows.iter().any(|row| row.contains("▸ shop") && row.contains("⏎ its board")), "the selected line names where ⏎ takes the user: {}", rows.join("\n"));
         assert!(!text.contains("Pay by card") && !text.contains("cart") && !text.contains("search") && !text.contains("NEEDS YOU"), "the folded tasks have no rows, the one that asks neither: {text}");
     }
 }

@@ -43,7 +43,9 @@ pub fn open(state: &Path, project: &Project) -> Result<String> {
     if let Some(space) = space_of(&address)? {
         if crate::lead::lead_agent(&herdr::agents()?, &space).is_some() {
             herdr::focus_workspace(&space)?;
-            return Ok(format!("The Space {address} is open already."));
+            let panes: Vec<(String, Option<Vec<String>>)> = herdr::panes_in(&space).unwrap_or_default().into_iter().filter_map(|pane| pane["pane_id"].as_str().map(str::to_string)).map(|pane| { let argv = herdr::foreground(&pane).ok().flatten(); (pane, argv) }).collect();
+            let board = board_pane_in(&panes, &project.name);
+            return Ok(on_board(format!("The Space {address} is open already."), board.as_deref()));
         }
         herdr::close_workspace(&space)?;
     }
@@ -66,7 +68,22 @@ pub fn open(state: &Path, project: &Project) -> Result<String> {
     let args = ["--append-system-prompt-file", &role.to_string_lossy(), "--settings", &settings.to_string_lossy(), &first].map(str::to_string);
     Agent::Claude.start(&address, &chat, &args.iter().map(String::as_str).collect::<Vec<_>>(), true)?;
     herdr::focus_workspace(&space.workspace_id)?;
-    Ok(format!("The Space {address} opened: the project's board on the left, its lead on the right."))
+    Ok(on_board(format!("The Space {address} opened: the project's board on the left, its lead on the right."), Some(&board)))
+}
+
+// The project's board pane: the one running its board, else the Space's first pane, where open started it.
+fn board_pane_in(panes: &[(String, Option<Vec<String>>)], project: &str) -> Option<String> {
+    let runs_board = |argv: &[String]| argv.windows(3).any(|words| words[0] == "board" && words[1] == "--project" && words[2] == project);
+    panes.iter().find(|(_, argv)| argv.as_deref().is_some_and(runs_board)).or(panes.first()).map(|(pane, _)| pane.clone())
+}
+
+// The user answers on the project's board, so the cursor goes there; a failed move still leaves the Space open.
+fn on_board(said: String, board: Option<&str>) -> String {
+    match board.map(herdr::focus_pane) {
+        Some(Ok(())) => said,
+        Some(Err(error)) => format!("{said} kebbie could not put the cursor on its board: {error}"),
+        None => format!("{said} kebbie found no pane for its board."),
+    }
 }
 
 pub fn shut(address: &str) -> Result<()> {
@@ -79,6 +96,15 @@ pub fn shut(address: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cursor_goes_to_the_pane_running_the_projects_board_else_the_spaces_first() {
+        let argv = |words: &[&str]| Some(words.iter().map(|word| word.to_string()).collect::<Vec<_>>());
+        let panes = vec![("w1:p1".to_string(), argv(&["claude", "--settings", "s.json"])), ("w1:p2".to_string(), argv(&["/opt/kebbie", "board", "--project", "billing"])), ("w1:p3".to_string(), argv(&["/opt/kebbie", "board", "--project", "shop"]))];
+        assert_eq!(board_pane_in(&panes, "shop").as_deref(), Some("w1:p3"));
+        assert_eq!(board_pane_in(&[("w1:p1".to_string(), None), ("w1:p2".to_string(), argv(&["claude"]))], "shop").as_deref(), Some("w1:p1"), "a board restarting runs nothing yet; open started it in the first pane");
+        assert_eq!(board_pane_in(&[], "shop"), None);
+    }
 
     fn shop(from: Option<&str>) -> Project {
         Project { name: "shop".to_string(), goal: "A shop that sells prints".to_string(), from: from.map(str::to_string), repos: vec!["api".to_string(), "web".to_string()], started: 7, questions: None }

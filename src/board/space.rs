@@ -78,25 +78,6 @@ fn open_review_pane(workspace: &str) -> Option<String> {
     review_pane_in(&panes)
 }
 
-// herdr focuses a pane only by its neighbour, so the pane is reached from whichever side has one.
-pub(super) fn focus_pane(pane: &str) -> Result<()> {
-    if herdr::focused_pane()?.as_deref() == Some(pane) {
-        return Ok(());
-    }
-    if let Some(tab) = herdr::tab_of(pane)? {
-        herdr::focus_tab(&tab)?;
-    }
-    for (side, back) in [("left", "right"), ("right", "left"), ("up", "down"), ("down", "up")] {
-        if let Some(neighbour) = herdr::neighbour(pane, side)? {
-            herdr::focus_beside(&neighbour, back)?;
-            if herdr::focused_pane()?.as_deref() == Some(pane) {
-                return Ok(());
-            }
-        }
-    }
-    if herdr::focused_pane()?.as_deref() == Some(pane) { Ok(()) } else { Err(format!("herdr did not move the focus to {pane}")) }
-}
-
 // The folder scripts/review.sh keeps a review in, named after the Claude pane it opened beside.
 fn review_dir(state: &std::path::Path, pane: &str) -> PathBuf {
     state.join("reviews").join(pane.replace([':', '/'], "_"))
@@ -165,7 +146,7 @@ fn open_review_in(path: &std::path::Path, agent: &str, script: &std::path::Path,
             let _ = std::fs::write(super::review::subtask_file(&review_dir(&state, agent)), number.to_string());
         }
         let _ = herdr::focus_workspace(workspace);
-        return focus_pane(&pane).map(|_| String::new()).map_err(|error| Notice::new(Tone::NotNow, "The review is open in its Space, but kebbie could not focus it").detail("error", &error).to_string());
+        return herdr::focus_pane(&pane).map(|_| String::new()).map_err(|error| Notice::new(Tone::NotNow, "The review is open in its Space, but kebbie could not focus it").detail("error", &error).to_string());
     }
     let mut command = std::process::Command::new("sh");
     command.arg(script).arg("split").current_dir(path).env("HERDR_PANE_ID", agent);
