@@ -223,12 +223,25 @@ fn disk(table: &Table) -> Result<Disk> {
     };
     let (trim_below, builds_below) = (limit("trim_below")?, limit("builds_below")?);
     crate::disk::ordered(trim_below.unwrap_or(crate::disk::DEFAULT_TRIM_BELOW), builds_below.unwrap_or(crate::disk::DEFAULT_BUILDS_BELOW))?;
-    let usable = match disk.get("usable").map(|value| value.as_str().map(|text| crate::disk::Limit::parse(text, "disk.usable"))) {
+    let usable = match disk.get("usable").map(usable_gb) {
         None => None,
-        Some(Some(Ok(crate::disk::Limit::Gb(gb)))) => Some(gb),
-        Some(_) => return Err("disk.usable: must be the space the disk can really hold, in GB, as \"180 GB\"".to_string()),
+        Some(Some(gb)) => Some(gb),
+        Some(None) => return Err("disk.usable: must be the space the disk can really hold, in GB, as \"180 GB\"".to_string()),
     };
     Ok(Disk { trim_below, builds_below, usable })
+}
+
+// A bare number, 170 or "170", reads as GB, since a share of the disk says nothing about what it holds.
+fn usable_gb(value: &Value) -> Option<u64> {
+    let gb = match value {
+        Value::Integer(gb) => u64::try_from(*gb).ok(),
+        Value::String(text) => text.trim().parse().ok().or_else(|| match crate::disk::Limit::parse(text, "disk.usable") {
+            Ok(crate::disk::Limit::Gb(gb)) => Some(gb),
+            _ => None,
+        }),
+        _ => None,
+    };
+    gb.filter(|gb| *gb >= 1)
 }
 
 fn link_networks(table: &Table) -> Result<Option<Vec<LinkNetwork>>> {
@@ -360,13 +373,105 @@ fn per_repo(key: &str) -> String {
 }
 
 pub fn parse_machine(text: &str, source: &str) -> Result<Machine> {
-    let table = table(text, source)?;
+    machine_from(&table(text, source)?, source)
+}
+
+// A wrong value costs only its own key: each key an error names is set aside and takes its default, as an unknown key would, and only a file that is no TOML, or an error that names no key, fails.
+pub fn parse_machine_setting_aside(text: &str, source: &str) -> Result<(Machine, Vec<String>)> {
+    setting_aside(table(text, source)?, source, machine_from)
+}
+
+pub(super) fn setting_aside<T>(mut table: Table, source: &str, parse: impl Fn(&Table, &str) -> Result<T>) -> Result<(T, Vec<String>)> {
+    let mut set_aside = Vec::new();
+    let mut entries_gone: Vec<(String, usize)> = Vec::new();
+    loop {
+        let error = match parse(&table, source) {
+            Ok(parsed) => return Ok((parsed, set_aside)),
+            Err(error) => error,
+        };
+        let Some(key) = named_key(&error, source).filter(|key| set_aside.len() < SET_ASIDE_MOST && !guards(key)) else { return Err(error) };
+        match entry_of(&key) {
+            Some((array, index)) => {
+                if !remove_key(&mut table, &format!("{array}[{index}]")) {
+                    return Err(error);
+                }
+                let first = original_index(&entries_gone, &array, index);
+                set_aside.push(error.replacen(&format!("{array}[{index}]"), &format!("{array}[{first}]"), 1));
+                entries_gone.push((array, first));
+            }
+            None if remove_named(&mut table, &key) => set_aside.push(error),
+            None => return Err(error),
+        }
+    }
+}
+
+const SET_ASIDE_MOST: usize = 64;
+
+// A key that holds back a push, a review or an accept fails closed, since its default would let through what the file meant to stop.
+const GUARDS: [&str; 6] = ["review", "docs", "tests", "push", "ci", "task.require_accept"];
+
+fn guards(key: &str) -> bool {
+    GUARDS.iter().any(|guard| key == *guard || key.strip_prefix(guard).is_some_and(|rest| rest.starts_with('.')))
+}
+
+// An entry of [[routines]] or a job says what kebbie runs, so a wrong field sets the whole entry aside, never just the field.
+fn entry_of(key: &str) -> Option<(String, usize)> {
+    let end = key.find(']')?;
+    let (array, index) = key[..end].split_once('[')?;
+    Some((array.to_string(), index.parse().ok()?))
+}
+
+// The index an entry had in the file, before the entries set aside ahead of it were taken out.
+fn original_index(gone: &[(String, usize)], array: &str, index: usize) -> usize {
+    let mut earlier: Vec<usize> = gone.iter().filter(|(name, _)| name == array).map(|(_, first)| *first).collect();
+    earlier.sort_unstable();
+    earlier.into_iter().fold(index, |at, removed| if removed <= at { at + 1 } else { at })
+}
+
+// Every error parse_machine gives starts with the source and then the key it is about, as "config.toml: disk.usable: must be …".
+fn named_key(error: &str, source: &str) -> Option<String> {
+    let rest = error.strip_prefix(source)?.strip_prefix(": ")?;
+    let key = &rest[..rest.find(": ")?];
+    (!key.is_empty() && key.chars().all(|character| character.is_ascii_alphanumeric() || "_-.[]".contains(character))).then(|| key.to_string())
+}
+
+// A required key that is missing is named too, so when the key is not there its nearest enclosing table goes instead.
+fn remove_named(table: &mut Table, key: &str) -> bool {
+    let mut path = key;
+    loop {
+        if remove_key(table, path) {
+            return true;
+        }
+        let Some((shorter, _)) = path.rsplit_once('.') else { return false };
+        path = shorter;
+    }
+}
+
+// A key is a dotted path, and a part such as routines[0] names an entry of an array of tables.
+fn remove_key(table: &mut Table, key: &str) -> bool {
+    let (first, rest) = key.split_once('.').map_or((key, None), |(first, rest)| (first, Some(rest)));
+    let (name, index) = match first.strip_suffix(']').and_then(|part| part.split_once('[')) {
+        Some((name, index)) => match index.parse::<usize>() {
+            Ok(index) => (name, Some(index)),
+            Err(_) => return false,
+        },
+        None => (first, None),
+    };
+    match (index, rest) {
+        (None, None) => table.remove(name).is_some(),
+        (None, Some(rest)) => table.get_mut(name).and_then(Value::as_table_mut).is_some_and(|inner| remove_key(inner, rest)),
+        (Some(index), None) => table.get_mut(name).and_then(Value::as_array_mut).filter(|entries| index < entries.len()).map(|entries| entries.remove(index)).is_some(),
+        (Some(index), Some(rest)) => table.get_mut(name).and_then(Value::as_array_mut).and_then(|entries| entries.get_mut(index)).and_then(Value::as_table_mut).is_some_and(|inner| remove_key(inner, rest)),
+    }
+}
+
+fn machine_from(table: &Table, source: &str) -> Result<Machine> {
     let fail = |error: String| format!("{source}: {error}");
     if let Some(docs) = table.get("docs") {
         let required = docs.as_table().is_some_and(|docs| docs.contains_key("required"));
         return Err(fail(if required { per_repo("docs.required") } else { format!("docs: [docs] is a repo config's table, with the one key required; set it in {}/<repo>.toml", repos_dir().display()) }));
     }
-    let worktree = layers(&table).map_err(fail)?;
+    let worktree = layers(table).map_err(fail)?;
     if let Some(key) = unset_keys(&worktree).first() {
         return Err(fail(format!("{key}: must not be empty; leave it out of config.toml, and set it to \"\" in a repo config to unset it for that repo")));
     }
@@ -390,7 +495,7 @@ pub fn parse_machine(text: &str, source: &str) -> Result<Machine> {
     if worktree.tests_lint_command.is_some() {
         return Err(fail(format!("tests.lint_command: each repo has its own lint, so it lives in its repo config; set it in {}/<repo>.toml", repos_dir().display())));
     }
-    crate::routines::parse_list(&table, None, source).map_err(fail)?;
-    let Board { sources, groups, ongoing, template, next_question, tab_questions } = board(&table).map_err(fail)?;
-    Ok(Machine { keys: keys(&table).map_err(fail)?, sources, groups, ongoing, template, next_question, tab_questions, channel: update(&table).map_err(fail)?, agent_updates: agent_updates(&table).map_err(fail)?, restart: restart(&table).map_err(fail)?, keeper: enabled_in(&table, "keeper").map_err(fail)?, worker: enabled_in(&table, "worker").map_err(fail)?, link_networks: link_networks(&table).map_err(fail)?, recover: enabled_in(&table, "recover").map_err(fail)?, machine_name: machine_name(&table).map_err(fail)?, hub_url: hub_url(&table).map_err(fail)?, hub_commands: hub_commands(&table).map_err(fail)?, hub_trust: hub_choice(&table, "trust", &HubTrust::ALL.map(|trust| (trust.key(), trust))).map_err(fail)?, hub_auto_approve: hub_choice(&table, "auto_approve", &AutoApprove::ALL.map(|auto| (auto.key(), auto))).map_err(fail)?, hub_approve_from: hub_choice(&table, "approve_from", &ApproveFrom::ALL.map(|from| (from.key(), from))).map_err(fail)?, report: report(&table).map_err(fail)?, propose_issues: propose_issues(&table).map_err(fail)?, fault_watcher: fault_watcher(&table).map_err(fail)?, lead_profile: lead_profile(&table).map_err(fail)?, writer_profile: writer_profile(&table).map_err(fail)?, ideas_machine: ideas_machine(&table).map_err(fail)?, builds: builds(&table).map_err(fail)?, disk: disk(&table).map_err(fail)?, worktree })
+    crate::routines::parse_list(table, None, source).map_err(fail)?;
+    let Board { sources, groups, ongoing, template, next_question, tab_questions } = board(table).map_err(fail)?;
+    Ok(Machine { keys: keys(table).map_err(fail)?, sources, groups, ongoing, template, next_question, tab_questions, channel: update(table).map_err(fail)?, agent_updates: agent_updates(table).map_err(fail)?, restart: restart(table).map_err(fail)?, keeper: enabled_in(table, "keeper").map_err(fail)?, worker: enabled_in(table, "worker").map_err(fail)?, link_networks: link_networks(table).map_err(fail)?, recover: enabled_in(table, "recover").map_err(fail)?, machine_name: machine_name(table).map_err(fail)?, hub_url: hub_url(table).map_err(fail)?, hub_commands: hub_commands(table).map_err(fail)?, hub_trust: hub_choice(table, "trust", &HubTrust::ALL.map(|trust| (trust.key(), trust))).map_err(fail)?, hub_auto_approve: hub_choice(table, "auto_approve", &AutoApprove::ALL.map(|auto| (auto.key(), auto))).map_err(fail)?, hub_approve_from: hub_choice(table, "approve_from", &ApproveFrom::ALL.map(|from| (from.key(), from))).map_err(fail)?, report: report(table).map_err(fail)?, propose_issues: propose_issues(table).map_err(fail)?, fault_watcher: fault_watcher(table).map_err(fail)?, lead_profile: lead_profile(table).map_err(fail)?, writer_profile: writer_profile(table).map_err(fail)?, ideas_machine: ideas_machine(table).map_err(fail)?, builds: builds(table).map_err(fail)?, disk: disk(table).map_err(fail)?, worktree })
 }

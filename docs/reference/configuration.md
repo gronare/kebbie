@@ -22,8 +22,9 @@ Rules:
 - A key marked **config.toml only** in a repo config is an error that says so.
 - In a repo config, `""` unsets `worktree.setup_command`, `worktree.dev_server`, `worktree.dev_worker`, `worktree.release_command`, `review.model` and `ci.deploy` for that repo, so config.toml's value does not apply there, and `kebbie config` shows the key as `unset (repo config)`. In config.toml, `""` for these is an error: leave the key out. Other keys are turned off by a value of their own, such as `false`, `[]`, `"none"` for a profile, or `""` for `worktree.dev_url`.
 - An unknown key or table in either file is ignored, with one line on stderr that names the file and the key, so a key from a newer kebbie never stops this one. `kebbie doctor` lists them as warnings.
-- A known key with a value of the wrong type is an error that names the file and the key.
-- Unknown keys inside an `[[actions]]` or `[[routines]]` entry are errors, since that entry says what kebbie runs.
+- A known key with a wrong value is set aside: every command still runs, with that key at its default and one line on stderr that names the file, the key and what it takes. `kebbie doctor`, `kebbie config` and the settings page fail on the file and name the key, and while a key in config.toml is set aside the hub's gates stay closed, as for a file that does not parse.
+- A key under `review`, `docs`, `tests`, `push` or `ci`, or `task.require_accept`, is never set aside: its default would let through a push or a review the file meant to hold, so a wrong value there stops the commands that read the file, as does a file that is not TOML.
+- Unknown keys inside an `[[actions]]` or `[[routines]]` entry are errors, since that entry says what kebbie runs: `kebbie doctor` names them, and every other command sets the whole entry aside, named by its place in the file.
 - `kebbie update` reads only `update.channel` from config.toml, so nothing else in the file stops an update.
 - Either file may be a symlink. `kebbie config` and `kebbie doctor` show each link with its target, and `kebbie doctor` reports a broken one.
 
@@ -348,7 +349,7 @@ commands = ["answer", "prompt", "idea"]
 - A device whose key changed is a new device to approve, and the device it was keeps its own approval. Compare the key under Account on the device with the one kebbie shows.
 - `"24h"` for `hub.auto_approve` approves a waiting device 24 hours after its first command unless you deny it first; `"never"` keeps it waiting until you approve it.
 - `"devices"` for `hub.approve_from` lets a device you approved on this machine approve or deny a waiting one, from its notification or the phone's board, as well as `N` and `kebbie hub devices`; `"machine"` takes that decision only here. A waiting device never decides on another, and under `hub.commands = []` no device does. See [Approve a new device from another device](../how-to/see-your-board-on-your-phone.md#approve-a-new-device-from-another-device).
-- While config.toml does not parse, the machine takes no commands through the hub, lets no device in by time or by account, and takes device decisions only here. The keeper's log, `kebbie hub status` and `kebbie doctor` say so until the file parses again.
+- While config.toml does not parse, or has a key set aside, the machine takes no commands through the hub, lets no device in by time or by account, and takes device decisions only here. The keeper's log, `kebbie hub status` and `kebbie doctor` say so until the file parses again.
 
 ### CI, updates and the keeper
 
@@ -376,7 +377,7 @@ commands = ["answer", "prompt", "idea"]
 | `builds.commands` | `["cargo"]` | config.toml only | The commands that take a build slot: a program, and the words its arguments start with, such as `"npm run build"`. |
 | `disk.trim_below` | `"30 GB"` | config.toml only | Free space, as `"30 GB"` or `"15%"` of the disk, below which the keeper trims build output from worktrees nobody uses. See [Disk space](#disk-space). |
 | `disk.builds_below` | `"10 GB"` | config.toml only | Free space below which a task's build does not start. Below `disk.trim_below` when both use the same unit. See [Disk space](#disk-space). |
-| `disk.usable` | none | config.toml only | The space the disk under the worktrees can really hold, as `"180 GB"`, for a thinly provisioned disk whose storage runs out before the disk is full. The free space and both limits count within it. See [Disk space](#disk-space). |
+| `disk.usable` | none | config.toml only | The space the disk under the worktrees can really hold, as `"180 GB"` (a bare `180` or `"180"` reads as GB too), for a thinly provisioned disk whose storage runs out before the disk is full. The free space and both limits count within it. See [Disk space](#disk-space). |
 
 `ci.watch` needs origin on GitHub and `gh` logged in. `false` closes the task right after the push, as for a repo without useful CI. See [Watch CI after a push](../explanation/trunk-based.md#ci-after-the-push).
 

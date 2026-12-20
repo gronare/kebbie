@@ -278,5 +278,5 @@ pub fn show(cwd: &Path, repo: Option<&str>) -> Result<String> {
         }
         None => main_checkout(cwd).ok().map(|_| cwd.to_path_buf()),
     };
-    Ok(format!("{}\n{}", describe(&resolve(repo.as_deref())?), crate::hub::config_line(crate::lead::state_location().ok().as_deref())))
+    Ok(format!("{}\n{}", describe(&super::resolve_checked_at(super::path(), repo.as_deref().map(super::repo_file))?), crate::hub::config_line(crate::lead::state_location().ok().as_deref())))
 }

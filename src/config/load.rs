@@ -2,15 +2,28 @@ use std::path::Path;
 
 use toml::Table;
 
-use super::{parse_machine, parse_repo, path, read, short_hostname, unknown_in_file, unknown_in_machine_file, update, warn_once, AgentUpdates, ApproveFrom, AutoApprove, Channel, HubCommands, HubTrust, LinkNetwork, Machine, Report, Worktree, DEFAULT_KEEPER, DEFAULT_PROPOSE_ISSUES, DEFAULT_RECOVER, REPO_KEYS};
+use super::{parse_machine, parse_machine_setting_aside, parse_repo, parse_repo_setting_aside, path, read, short_hostname, unknown_in_file, unknown_in_machine_file, update, warn_once, warn_set_aside, AgentUpdates, ApproveFrom, AutoApprove, Channel, HubCommands, HubTrust, LinkNetwork, Machine, Report, Worktree, DEFAULT_KEEPER, DEFAULT_PROPOSE_ISSUES, DEFAULT_RECOVER, REPO_KEYS};
 use crate::sh::Result;
 
 pub fn load_machine(path: &Path) -> Result<Machine> {
-    check_machine(path).map(|(machine, unknown)| warn_once(machine, &unknown))
+    load_machine_setting_aside(path).map(|(machine, _)| machine)
+}
+
+// What every command reads: a key with a wrong value is set aside with a warning rather than stopping the command, and the second value names each key set aside.
+pub fn load_machine_setting_aside(path: &Path) -> Result<(Machine, Vec<String>)> {
+    let source = path.display().to_string();
+    let Some(text) = read(path)? else { return Ok((Machine::default(), Vec::new())) };
+    let (machine, set_aside) = parse_machine_setting_aside(&text, &source)?;
+    warn_set_aside(&set_aside);
+    Ok((warn_once(machine, &unknown_in_machine_file(&text, &source)), set_aside))
 }
 
 pub fn load_repo(path: &Path) -> Result<Worktree> {
-    check_repo(path).map(|(worktree, unknown)| warn_once(worktree, &unknown))
+    let source = path.display().to_string();
+    let Some(text) = read(path)? else { return Ok(Worktree::default()) };
+    let (worktree, set_aside) = parse_repo_setting_aside(&text, &source)?;
+    warn_set_aside(&set_aside);
+    Ok(warn_once(worktree, &unknown_in_file(&text, &source, &REPO_KEYS)))
 }
 
 pub fn check_machine(path: &Path) -> Result<(Machine, Vec<String>)> {
@@ -107,13 +120,14 @@ pub struct HubGates {
     pub from: ApproveFrom,
 }
 
-// What the hub's gates fall back to while config.toml does not parse: no commands, no device approved by time or by account, approvals only at the machine.
+// What the hub's gates fall back to while config.toml does not parse, or has a key set aside: no commands, no device approved by time or by account, approvals only at the machine.
 pub const CLOSED_GATES: HubGates = HubGates { commands: HubCommands::OFF, trust: HubTrust::Device, auto: AutoApprove::Never, from: ApproveFrom::Machine };
 
 // The command thread reads this each round, so a change takes effect on the next command; the error is why the gates are closed.
 pub fn hub_gates_in(path: &Path) -> (HubGates, Option<String>) {
-    match load_machine(path) {
-        Ok(machine) => (HubGates { commands: machine.hub_commands.unwrap_or_default(), trust: machine.hub_trust.unwrap_or_default(), auto: machine.hub_auto_approve.unwrap_or_default(), from: machine.hub_approve_from.unwrap_or_default() }, None),
+    match load_machine_setting_aside(path) {
+        Ok((_, set_aside)) if !set_aside.is_empty() => (CLOSED_GATES, Some(set_aside.join("; "))),
+        Ok((machine, _)) => (HubGates { commands: machine.hub_commands.unwrap_or_default(), trust: machine.hub_trust.unwrap_or_default(), auto: machine.hub_auto_approve.unwrap_or_default(), from: machine.hub_approve_from.unwrap_or_default() }, None),
         Err(error) => (CLOSED_GATES, Some(error)),
     }
 }

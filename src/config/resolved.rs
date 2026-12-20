@@ -255,6 +255,13 @@ pub fn resolve_file(repo: Option<PathBuf>) -> Result<Loaded> {
     resolve_at(path(), repo)
 }
 
+// What kebbie config and the settings page show: a key the commands set aside fails here and is named, since these are where you look to fix it.
+pub fn resolve_checked_at(machine: PathBuf, repo: Option<PathBuf>) -> Result<Loaded> {
+    super::check_machine(&machine)?;
+    repo.as_deref().map(super::check_repo).transpose()?;
+    resolve_at(machine, repo)
+}
+
 pub fn resolve_at(machine: PathBuf, repo: Option<PathBuf>) -> Result<Loaded> {
     let own = repo.as_deref().map(load_repo).transpose()?.unwrap_or_default();
     Ok(Loaded { settings: settings(&own, &load_machine(&machine)?), machine, repo })

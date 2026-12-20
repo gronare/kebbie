@@ -10,17 +10,27 @@ pub fn report_unknown_keys_quietly() {
     QUIET.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+pub const SET_ASIDE_FIX: &str = "set aside: kebbie uses that key's default until you fix it; kebbie doctor names it";
+
 pub(super) fn warn_once<T>(value: T, unknown: &[String]) -> T {
+    warn_lines(unknown, &format!("ignored: {UNKNOWN_FIX}, or fix the spelling"));
+    value
+}
+
+pub(super) fn warn_set_aside(set_aside: &[String]) {
+    warn_lines(set_aside, SET_ASIDE_FIX);
+}
+
+fn warn_lines(lines: &[String], why: &str) {
     static WARNED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     if QUIET.load(std::sync::atomic::Ordering::Relaxed) {
-        return value;
+        return;
     }
     let mut warned = WARNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    for line in unknown.iter().filter(|line| !warned.contains(line)).cloned().collect::<Vec<_>>() {
-        eprintln!("kebbie: {line} (ignored: {UNKNOWN_FIX}, or fix the spelling)");
+    for line in lines.iter().filter(|line| !warned.contains(line)).cloned().collect::<Vec<_>>() {
+        eprintln!("kebbie: {line} ({why})");
         warned.push(line);
     }
-    value
 }
 
 pub(super) const MACHINE_KEYS: [&str; 26] = ["board", "worktree", "task", "review", "investigate", "writer", "notify", "vault", "update", "restart", "keeper", "builds", "disk", "recover", "machine", "hub", "keys", "ci", "tests", "comments", "routines", "report", "issues", "lead", "worker", "link"];

@@ -202,7 +202,7 @@ impl Page {
 
     pub fn load(&mut self) {
         let repo = if self.tab == Tab::Repo { self.repo_file() } else { None };
-        match config::resolve_at(self.paths.machine.clone(), repo) {
+        match config::resolve_checked_at(self.paths.machine.clone(), repo) {
             Ok(loaded) => {
                 let tab = self.tab;
                 self.entries = config::entries(&loaded).into_iter().filter(|entry| match tab { Tab::Machine => entry.scope != Scope::Repo, Tab::Repo => entry.scope != Scope::Machine }).collect();

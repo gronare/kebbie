@@ -1171,14 +1171,41 @@ fn hub_ideas_machine_says_it_writes_out_every_new_backlog_item_not_only_the_phon
 }
 
 #[test]
-fn the_usable_size_of_the_disk_is_read_in_gb_and_anything_else_is_refused() {
+fn the_usable_size_of_the_disk_is_read_in_gb_and_anything_else_is_set_aside() {
     let dir = scratch("disk-usable");
     let config = dir.join("config.toml");
-    std::fs::write(&config, "[disk]\nusable = \"180 GB\"\n").unwrap();
-    assert_eq!(load_machine(&config).unwrap().disk.usable, Some(180));
-    assert!(check_machine(&config).unwrap().1.is_empty(), "disk.usable is a key kebbie knows");
-    for wrong in ["\"75%\"", "180", "\"lots\""] {
+    for given in ["\"180 GB\"", "\"180\"", "180"] {
+        std::fs::write(&config, format!("[disk]\nusable = {given}\n")).unwrap();
+        assert_eq!(load_machine(&config).unwrap().disk.usable, Some(180), "{given}");
+        assert!(check_machine(&config).unwrap().1.is_empty(), "disk.usable is a key kebbie knows");
+    }
+    for wrong in ["\"75%\"", "0", "\"lots\""] {
         std::fs::write(&config, format!("[disk]\nusable = {wrong}\n")).unwrap();
-        assert!(load_machine(&config).unwrap_err().contains("disk.usable: must be the space the disk can really hold, in GB"), "{wrong}");
+        assert!(check_machine(&config).unwrap_err().contains("disk.usable: must be the space the disk can really hold, in GB"), "doctor still names {wrong}");
+        let (machine, set_aside) = load_machine_setting_aside(&config).unwrap();
+        assert_eq!((machine.disk.usable, set_aside.len()), (None, 1), "{wrong} is set aside, not fatal");
+    }
+}
+
+#[test]
+fn a_wrong_value_sets_aside_only_its_own_key_and_every_command_still_reads_the_rest() {
+    let dir = scratch("set-aside");
+    let config = dir.join("config.toml");
+    std::fs::write(&config, "[machine]\nname = \"devbox\"\n[disk]\nusable = \"lots\"\ntrim_below = \"40 GB\"\n[builds]\nslots = 999\n[hub]\ncommands = \"all\"\n[[routines]]\nid = \"x\"\ntitle = \"X\"\nprompt = \"p\"\nevery = \"1h\"\n[[routines]]\nid = \"y\"\ntitle = \"Y\"\nprompt = \"p\"\nevery = \"1h\"\n").unwrap();
+    assert!(check_machine(&config).is_err(), "doctor still fails on the file");
+    let (machine, set_aside) = load_machine_setting_aside(&config).unwrap();
+    assert_eq!(machine.machine_name.as_deref(), Some("devbox"));
+    assert_eq!((machine.disk.usable, machine.disk.trim_below, machine.builds.slots), (None, Some(crate::disk::Limit::Gb(40)), None), "the keys beside the wrong ones are kept");
+    for key in ["disk.usable:", "builds.slots:", "routines[0]", "routines[1]"] {
+        assert!(set_aside.iter().any(|line| line.contains(key)), "{key} is named, by its place in the file: {set_aside:?}");
+    }
+    assert_eq!(set_aside.len(), 5, "hub.commands, and each routine as a whole: {set_aside:?}");
+    let (gates, why) = hub_gates_in(&config);
+    assert!(gates == CLOSED_GATES && why.is_some_and(|why| why.contains("disk.usable")), "a key set aside keeps the hub's gates closed, as a file that does not parse does");
+    std::fs::write(&config, "[disk\nusable = 1\n").unwrap();
+    assert!(load_machine(&config).is_err(), "a file that is no TOML names no key to set aside");
+    for guard in ["[review]\nauto = \"sometimes\"\n", "[task]\nrequire_accept = \"yes\"\n"] {
+        std::fs::write(&config, guard).unwrap();
+        assert!(load_machine(&config).is_err(), "a key that holds back a push or a review fails closed: {guard}");
     }
 }
