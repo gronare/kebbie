@@ -32,12 +32,21 @@ pub fn parse(state: Option<&str>, next: Option<&str>, card: bool, summary: &str)
     Ok((Report { state: state.to_string(), next: next.split_whitespace().collect::<Vec<_>>().join(" "), head: None, after: Vec::new() }, summary))
 }
 
-const ASKING: [&str; 8] = ["answer:", "say whether", "say which", "tell me", "let me know", "decide", "choose", "confirm whether"];
+const ASKING: [&str; 42] = [
+    "answer:", "answer yes", "answer no", "answer whether", "say whether", "say which", "say yes", "say no", "say if", "tell me", "let me know", "reply yes", "reply no", "reply with", "decide", "choose", "confirm whether", "confirm that", "confirm if",
+    "svara:", "svara ja", "svara nej", "svara om", "säg om", "säg vilken", "säg vilket", "säg ja", "säg nej", "säg till", "säg åt mig", "låt mig veta", "ge besked", "bekräfta att", "bekräfta om", "bestäm om", "bestäm vilken", "bestäm vilket", "välj mellan", "välj vilken", "välj vilket", "avgör om", "avgör vilken",
+];
+
+// A next that points at a question the user has nowhere to answer, whole words only, so "efterfrågan" is no question.
+fn names_the_question(next: &str) -> bool {
+    let words: Vec<&str> = next.split(|letter: char| !letter.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    words.contains(&"frågan") || words.windows(2).any(|pair| matches!(pair, ["the" | "my", "question"]))
+}
 
 // A question in a needs-you report's next leaves the user no card to answer on, so it goes through kebbie ask; the ask's own needs-you report is let through.
 fn question_goes_through_ask(report: &Report, asked: impl FnOnce() -> bool) -> Result<()> {
     let next = report.next.trim().to_lowercase();
-    let asks = next.ends_with('?') || ASKING.iter().any(|start| next.strip_prefix(start).is_some_and(|rest| rest.chars().next().is_none_or(|after| !after.is_alphanumeric())));
+    let asks = next.ends_with('?') || ASKING.iter().any(|start| next.strip_prefix(start).is_some_and(|rest| rest.chars().next().is_none_or(|after| !after.is_alphanumeric()))) || names_the_question(&next);
     if report.state != "needs-you" || !asks || asked() {
         return Ok(());
     }
@@ -848,12 +857,12 @@ mod tests {
     #[test]
     fn a_question_in_a_needs_you_report_is_refused_unless_kebbie_ask_put_it_on_the_board() {
         let report = |state: &str, next: &str| Report { state: state.to_string(), next: next.to_string(), head: None, after: Vec::new() };
-        for next in ["say whether to continue on the old API-based screens or leave this worktree as it is", "Which queue should refunds use?", "answer: which queue?", "decide between the two layouts"] {
+        for next in ["say whether to continue on the old API-based screens or leave this worktree as it is", "Which queue should refunds use?", "answer: which queue?", "decide between the two layouts", "Säg till att jag ska flytta taggen", "Svara Ja på frågan om att flytta taggen", "Svara Ja så verifierar jag imagen", "Bekräfta att diskgränsen ska sättas", "Välj mellan layout A och B", "confirm that the tag moves", "answer yes to move the tag", "reply with the queue name", "answer the question about the tag"] {
             let error = question_goes_through_ask(&report("needs-you", next), || false).unwrap_err();
             assert!(error.contains("kebbie ask --option"), "{next}: {error}");
         }
         assert_eq!(question_goes_through_ask(&report("needs-you", "answer: which queue?"), || true), Ok(()), "the ask's own question is open on the board");
-        for act in ["review the split, then push and close", "answer Claude's prompt in its Space", "pick up the phone and approve the login", "decided: nothing left, close it", "chooser"] {
+        for act in ["review the split, then push and close", "answer Claude's prompt in its Space", "pick up the phone and approve the login", "decided: nothing left, close it", "chooser", "svara på Claudes prompt i dess Space", "godkänn inloggningen i telefonen", "granska uppdelningen och tryck Push", "confirmed: push it", "confirm the login on your phone", "bekräfta inloggningen i BankID", "reply to the email from the bank", "välj Approve i appen", "the efterfrågan report is ready to read"] {
             assert_eq!(question_goes_through_ask(&report("needs-you", act), || false), Ok(()), "an act of the user's is what needs-you is for: {act}");
         }
         let source = include_str!("report.rs");
