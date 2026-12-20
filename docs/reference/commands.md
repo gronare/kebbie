@@ -988,7 +988,7 @@ After a ready report the keeper starts the reviewer. It checks the commits again
 | `kebbie restart` | Restart each stale Claude session or Codex task that is idle, not the pane you are in, and has no background work. Works with `restart.auto = false`. |
 | `kebbie restart --all` | Restart every idle session, stale or not. |
 | `kebbie keeper --status` | Whether the keeper runs, with its pid, binary, uptime, log and each of its routines' interval, last run and last error. |
-| `kebbie keeper --start` | Start the keeper in the background unless one runs. Says `off` while `keeper.enabled = false`. |
+| `kebbie keeper --start` | Start the keeper in the background unless one runs. Says `off` while `keeper.enabled = false`. Refused from a task's session, whose env blocks git push and empties your logins, so a `kebbie update` a task runs leaves the keeper to the board or your own terminal. |
 | `kebbie keeper --stop` | Stop the keeper. It finishes the routine under way first. |
 
 `--from` and `--stable` cannot be combined. On a `kebbie restart`, a task's Claude gets the arguments a start gives it: its profile's model and effort, its permission mode, and its role and settings written anew. After `kebbie keeper --stop`, the board or herdr's next startup starts the keeper again; `keeper.enabled = false` keeps it off.

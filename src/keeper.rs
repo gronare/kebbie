@@ -477,6 +477,8 @@ pub fn unpanicked<T>(run: impl FnOnce() -> crate::sh::Result<T>) -> crate::sh::R
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_| Err("panicked".to_string()))
 }
 
+const FROM_A_TASK: &str = "keeper: not started from a task's session, whose env blocks git push and empties the user's logins; the board starts it, or run kebbie keeper --start in your own terminal";
+
 fn spawn(exe: &Path, dir: &Path) -> Result<std::process::Child> {
     let log = crate::state::append_to(&dir.join(LOG)).map_err(|error| format!("{}: {error}", dir.join(LOG).display()))?;
     let mut command = Command::new(exe);
@@ -504,6 +506,9 @@ pub fn start_in(dir: &Path, exe: &Path, enabled: bool) -> Result<String> {
     }
     if let Some(running) = holder(dir) {
         return Ok(format!("keeper: already running (pid {})", running.pid.map_or("?".to_string(), |pid| pid.to_string())));
+    }
+    if crate::push_block::in_task_env() {
+        return Err(FROM_A_TASK.to_string());
     }
     let mut child = spawn(exe, dir)?;
     let pid = child.id();
@@ -573,6 +578,9 @@ fn pause(seconds: u64) {
 pub fn run() -> Result<String> {
     if !enabled() {
         return Err(OFF.to_string());
+    }
+    if crate::push_block::in_task_env() {
+        return Err(FROM_A_TASK.to_string());
     }
     let dir = crate::lead::state_dir()?;
     let exe = PathBuf::from(crate::peers::kebbie_command()?);

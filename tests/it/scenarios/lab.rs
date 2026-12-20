@@ -178,6 +178,10 @@ impl Lab {
 
     // Detached and without the test's PATH, so ps is the real one and the chain reads as the user's own shell.
     pub fn run_as_user(&self, args: &[&str]) -> Output {
+        self.run_as_user_with(&[], args)
+    }
+
+    pub fn run_as_user_with(&self, env: &[(String, String)], args: &[&str]) -> Output {
         use std::os::unix::process::ExitStatusExt;
         let quote = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
         let (out, err, code) = (self.root.join("user.out"), self.root.join("user.err"), self.root.join("user.code"));
@@ -185,7 +189,7 @@ impl Lab {
         let line = std::iter::once(KEBBIE).chain(args.iter().copied()).map(quote).collect::<Vec<_>>().join(" ");
         let script = self.root.join("user.sh");
         fs::write(&script, format!("sleep 1\n{line} > {} 2> {}\necho $? > {}.tmp && mv {}.tmp {}\n", quote(&out.to_string_lossy()), quote(&err.to_string_lossy()), code.display(), code.display(), code.display())).unwrap();
-        assert!(Command::new("sh").env_clear().envs(self.command().get_envs().filter(|(key, _)| *key != "PATH").filter_map(|(key, value)| Some((key, value?)))).current_dir(&self.root).arg("-c").arg(format!("sh < {} > /dev/null 2>&1 &", quote(&script.to_string_lossy()))).status().unwrap().success());
+        assert!(Command::new("sh").env_clear().envs(self.command().get_envs().filter(|(key, _)| *key != "PATH").filter_map(|(key, value)| Some((key, value?)))).envs(env.iter().map(|(name, value)| (name, value))).current_dir(&self.root).arg("-c").arg(format!("sh < {} > /dev/null 2>&1 &", quote(&script.to_string_lossy()))).status().unwrap().success());
         assert!(eventually(Duration::from_secs(60), || code.exists()), "kebbie {args:?} as the user never finished");
         let status: i32 = fs::read_to_string(&code).unwrap().trim().parse().unwrap();
         Output { status: std::process::ExitStatus::from_raw(status << 8), stdout: fs::read(&out).unwrap(), stderr: fs::read(&err).unwrap() }

@@ -270,6 +270,7 @@ pub fn push_from(path: &Path, refspecs: &[&str], state: &Path) -> Result<()> {
     let mut command = crate::sh::git_command();
     command.args(&hooks).args(crate::push_block::unblock_args(path)?).args(["push", "--quiet", "origin"]).args(refspecs).current_dir(path)
         .env(crate::push_block::TOKEN_VAR, &token.value);
+    crate::push_block::without_task_block(&mut command);
     let done = crate::git_remote::output(command, Some(path), "push", crate::git_remote::Ssh::Environment).map_err(|error| format!("git push: {error}"))?;
     if done.code == Some(0) { Ok(()) } else { Err(done.stderr.trim().to_string()) }
 }

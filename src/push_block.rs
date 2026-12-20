@@ -185,6 +185,38 @@ pub fn warn_if_off(block: Block) {
     }
 }
 
+// The GIT_CONFIG_* variables of a task's session, known by the block's scheme, which a kebbie started from that session inherits; a user's own GIT_CONFIG_* stays.
+pub fn inherited(vars: impl IntoIterator<Item = (String, String)>) -> Vec<String> {
+    let vars: Vec<(String, String)> = vars.into_iter().collect();
+    if !vars.iter().any(|(name, value)| name.starts_with("GIT_CONFIG_KEY_") && value.contains(BLOCKED_SCHEME)) {
+        return Vec::new();
+    }
+    vars.into_iter().map(|(name, _)| name).filter(|name| name == "GIT_CONFIG_COUNT" || name.starts_with("GIT_CONFIG_KEY_") || name.starts_with("GIT_CONFIG_VALUE_")).collect()
+}
+
+fn inherited_here() -> Vec<String> {
+    inherited(std::env::vars_os().map(|(name, value)| (name.to_string_lossy().to_string(), value.to_string_lossy().to_string())))
+}
+
+// kebbie's own git for a push: a task's block in this process's env would turn its push URL into the refused scheme.
+pub fn without_task_block(command: &mut std::process::Command) -> &mut std::process::Command {
+    for name in inherited_here() {
+        command.env_remove(name);
+    }
+    command
+}
+
+// A kebbie started from a task's session, whose env no kebbie that runs as the user, as the keeper does, may carry: the logins it emptied cannot be read back.
+pub fn in_task_env() -> bool {
+    !inherited_here().is_empty()
+}
+
+fn own_git(dir: &Path, args: &[&str]) -> Result<String> {
+    let unset: Vec<String> = inherited_here().into_iter().flat_map(|name| ["-u".to_string(), name]).collect();
+    let line: Vec<&str> = unset.iter().map(String::as_str).chain(["git"]).chain(args.iter().copied()).collect();
+    crate::sh::run("env", &line, Some(dir))
+}
+
 // For kebbie's own push from a worktree: origin's URLs rewritten to where the main checkout pushes, a longer match than the block's rewrite.
 pub fn unblock_args(worktree: &Path) -> Result<Vec<String>> {
     let main = main_checkout(worktree)?;
@@ -193,13 +225,24 @@ pub fn unblock_args(worktree: &Path) -> Result<Vec<String>> {
         return Ok(Vec::new());
     }
     let url = git(worktree, &["config", "--get", "remote.origin.url"])?;
-    let target = git(&main, &["remote", "get-url", "--push", "origin"])?;
+    let target = own_git(&main, &["remote", "get-url", "--push", "origin"])?;
     Ok(vec!["-c".to_string(), format!("url.{target}.pushInsteadOf={url}")])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tasks_block_is_found_in_an_inherited_env_and_a_users_own_git_config_vars_are_not() {
+        let task: Vec<(String, String)> = env_vars(false).into_iter().chain([("HOME".to_string(), "/home/ada".to_string())]).collect();
+        let found = inherited(task.clone());
+        let config = task.iter().filter(|(name, _)| name.starts_with("GIT_CONFIG_")).count();
+        assert!(config > 2 && found.len() == config && found.contains(&"GIT_CONFIG_COUNT".to_string()), "{found:?}");
+        assert!(!found.contains(&"HOME".to_string()) && !found.contains(&SSH_AGENT.to_string()), "an empty agent is filled by the login import, not removed: {found:?}");
+        let own = [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "core.editor"), ("GIT_CONFIG_VALUE_0", "nvim")].map(|(name, value)| (name.to_string(), value.to_string()));
+        assert!(inherited(own).is_empty());
+    }
 
     fn run(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
         std::process::Command::new("git").args(args).current_dir(dir).env_remove(TOKEN_VAR).envs(env.iter().copied()).output().unwrap()
