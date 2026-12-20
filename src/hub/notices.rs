@@ -314,8 +314,12 @@ pub fn settle_in(dir: &Path, subject: Subject, name: &str) -> Result<()> {
 
 pub fn settle(subject: Subject, name: &str) {
     let Ok(state) = crate::lead::state_dir() else { return };
+    settle_at(&state, subject, name);
+}
+
+pub fn settle_at(state: &Path, subject: Subject, name: &str) {
     for dev in [false, true] {
-        let _ = settle_in(&identity::dir_of(&state, dev), subject, name);
+        let _ = settle_in(&identity::dir_of(state, dev), subject, name);
     }
 }
 

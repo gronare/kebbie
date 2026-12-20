@@ -293,6 +293,10 @@ pub fn copy_to_lead_locked(task: &str, text: &str, about: Option<&str>, sessions
     copy_to_lead_locked_in(&state_dir()?, task, text, about, sessions, &mut crate::inbox::prompt)
 }
 
+pub fn copy_to_lead_in(dir: &Path, task: &str, text: &str, about: Option<&str>, sessions: &[Session]) -> Result<()> {
+    copy_to_lead_locked_in(dir, task, text, about, sessions, &mut crate::inbox::prompt)
+}
+
 pub(super) fn copy_to_lead_locked_in(dir: &Path, task: &str, text: &str, about: Option<&str>, sessions: &[Session], type_into: TypeInto) -> Result<()> {
     if crate::projects::of_lead(task).is_some() {
         return Ok(());

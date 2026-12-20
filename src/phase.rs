@@ -183,6 +183,13 @@ pub fn by_user(prompt: &str) -> bool {
     !by_harness(prompt) && senders(prompt).is_none_or(|senders| senders.iter().any(|sender| sender == messages::USER_LABEL))
 }
 
+// A prompt the user typed into the task's pane themselves: no delivered message anywhere in it, wrapped or not, and no harness notice, tag, slash command or session summary.
+pub fn typed_by_user(prompt: &str) -> bool {
+    let prompt = prompt.trim();
+    !prompt.is_empty() && !prompt.starts_with(['/', '<', '[']) && senders(prompt).is_none() && !prompt.contains("\n[from ")
+        && !["<cross-session-message", "<agent-message", "<task-notification>", "Another Claude session sent a message", "This session is being continued"].iter().any(|mark| prompt.contains(mark))
+}
+
 // The senders of a delivered prompt, none when the user typed it.
 fn senders(prompt: &str) -> Option<Vec<String>> {
     let prompt = prompt.trim_start();
@@ -417,6 +424,15 @@ pub fn current(state: &Path, address: &str, derive: impl FnOnce() -> Phase) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_words_the_user_typed_count_as_typed_by_them() {
+        let lead = messages::delivered(crate::status::LEAD_LABEL, "show it in four poses");
+        assert!(typed_by_user("kör på") && typed_by_user("  looks good, build it\nwith the totals on top "));
+        for prompt in [lead.clone(), format!("<cross-session-message from=\"kebbie\">{lead}</cross-session-message>"), format!("Another Claude session sent a message:\n<cross-session-message from=\"kebbie\" from-name=\"kebbie\">\n{lead}\n</cross-session-message>"), format!("ok\n{lead}"), "<task-notification>\n<status>done</status>\n</task-notification>".to_string(), "/compact".to_string(), "<command-name>/clear</command-name>".to_string(), "This session is being continued from a previous conversation that ran out of context.".to_string(), "   ".to_string()] {
+            assert!(!typed_by_user(&prompt), "{prompt}");
+        }
+    }
 
     #[test]
     fn a_phase_reads_back_as_written_with_when_and_by_whom() {

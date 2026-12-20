@@ -161,7 +161,7 @@ fn read_plan(cli: Option<&crate::vault_cli::Cli>, key: &str, now: Instant) -> Op
     body
 }
 
-// Questions waiting on the user, oldest first: a task's later question, its end, its answer, a report of it other than needs-you, or a turn a prompt began in it settles one; a restart question waits only while kebbie still tracks its session.
+// Questions waiting on the user, oldest first: a task's later question, its end, its answer, a report of it other than needs-you, or a turn a prompt began in it settles one, though a mock stays through the lead's and kebbie's turns while the user comments, and the user's own words in the pane answer it; a restart question waits only while kebbie still tracks its session.
 pub fn open(messages: &[Message], prompted: impl Fn(&str) -> Option<u64>) -> Vec<&Message> {
     let mut open: Vec<&Message> = Vec::new();
     for message in messages {
@@ -176,11 +176,34 @@ pub fn open(messages: &[Message], prompted: impl Fn(&str) -> Option<u64>) -> Vec
     }
     open.retain(|question| match question.question.as_ref().and_then(|asked| asked.relayed) {
         Some(relayed) => relay_open(messages, question, relayed, &prompted),
-        None => still_asking(messages, question) && prompted(&question.from).is_none_or(|at| at <= question.at),
+        None => still_asking(messages, question) && (is_mock(question) || prompted(&question.from).is_none_or(|at| at <= question.at)),
     });
     let restarts = std::cell::OnceCell::new();
     open.retain(|question| question.kind.as_deref() != Some(crate::restart::QUESTION_KIND) || restarts.get_or_init(crate::restart::waiting_questions).contains(&question.id));
     open
+}
+
+fn is_mock(question: &Message) -> bool {
+    question.question.as_ref().is_some_and(|asked| asked.mock.is_some())
+}
+
+// The user's words typed into the task's pane while its own question waits are their answer, kept as one, so no push waits on a question the board no longer shows; a key is filled in only on the board.
+pub fn answered_in_pane(dir: &Path, me: &str, words: &str, sessions: &dyn Fn() -> Vec<peers::Session>) -> Result<bool> {
+    let waiting = |messages: &[Message]| open(messages, |address| report::prompted_in(dir, address)).into_iter().find(|question| question.from == me && question.kind.is_none() && !relayed(question)).cloned();
+    if waiting(&messages::load_in(dir)).is_none() {
+        return Ok(false);
+    }
+    let _lock = Lock::take_in(dir, true)?;
+    let Some(question) = waiting(&messages::load_in(dir)) else { return Ok(false) };
+    let question = &question;
+    let title = crate::plan_brief::title(&question.text);
+    let text = format!("The user's answer to \"{title}\", typed into your pane in their own words: {}", words.trim());
+    messages::append_in(dir, &json!({ "id": messages::new_id("answer"), "at": messages::now(), "from": USER_LABEL, "to": me, "text": text, "state": "delivered", "via": "pane", "about": question.id, "kind": "answer" }), messages::ROTATE_BYTES)?;
+    messages::append_in(dir, &json!({ "id": question.id, "at": messages::now(), "state": "answered" }), messages::ROTATE_BYTES)?;
+    messages::copy_to_lead_in(dir, me, &format!("{me} asked \"{title}\"; the user answered in its pane: {}", words.trim()), None, &sessions())?;
+    crate::hub::notices::settle_at(dir, crate::hub::notices::Subject::Question, me);
+    crate::phase::record(dir, me, "answer", &crate::phase::Event::Answered);
+    Ok(true)
 }
 
 // The ask's own needs-you report comes before the question in the log, so any report after it is a later one.
@@ -230,6 +253,27 @@ pub fn unanswered_of<'a>(messages: &'a [Message], address: &str) -> Option<&'a M
     let plan = asked.iter().rev().find(|message| message.question.as_ref().is_some_and(|question| question.plan.is_some()));
     let settled = |question: &Message| messages.iter().any(|message| message.about.as_deref() == Some(question.id.as_str()) && message.to == address);
     [asked.last(), plan].into_iter().flatten().copied().find(|message| message.question.as_ref().is_some_and(|question| !question.answered && question.relayed.is_none()) && !settled(message))
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Waiting {
+    OnBoard(String),
+    OffBoard { title: String, ask: String },
+}
+
+// The task's own question a ready report must wait on: one the board shows, or one that left it unanswered and so holds the push unseen.
+pub fn waiting_on(messages: &[Message], me: &str) -> Option<Waiting> {
+    if let Some(question) = open_now(messages).into_iter().find(|question| question.from == me && !relayed(question)) {
+        return Some(Waiting::OnBoard(crate::plan_brief::title(&question.text).to_string()));
+    }
+    let question = unanswered_of(messages, me)?;
+    let asked = question.question.as_ref()?;
+    let ask = match (&asked.plan, &asked.mock) {
+        (Some(_), _) => "kebbie ask --plan".to_string(),
+        (None, Some(url)) => format!("kebbie ask --mock {url}"),
+        (None, None) => "kebbie ask".to_string(),
+    };
+    Some(Waiting::OffBoard { title: crate::plan_brief::title(&question.text).to_string(), ask })
 }
 
 // What a push by kebbie or the lead waits on: the task's own question nobody settled, or kebbie's open question about the task, on its review or an obstacle.
@@ -554,7 +598,7 @@ pub fn ask(cwd: &Path, (options, recommend, open_question): (&[&str], Option<&st
     let me = peers::me(cwd).filter(|me| me != LEAD_LABEL).ok_or_else(|| peers::not_its_session(cwd).unwrap_or_else(|| "kebbie ask runs in a task's worktree".to_string()))?;
     let sessions = peers::sessions().unwrap_or_default();
     let _lock = Lock::take(true)?;
-    if open_now(&messages::load()).iter().any(|question| question.from == me && !relayed(question)) {
+    if open_now(&messages::load()).iter().any(|question| question.from == me && !relayed(question) && !(mock.is_some() && is_mock(question))) {
         return Err("Your earlier question still waits for the user; one question at a time, so stop your turn and wait for the answer.".to_string());
     }
     let project = crate::projects::of_lead(&me).and_then(|name| crate::projects::load(&state_dir().ok()?, name));
@@ -1104,6 +1148,51 @@ mod tests {
         report::record_turn(&state, task, Some(&messages::delivered(USER_LABEL, "build it")), asked_at + 1900);
         assert!(open(&waiting, prompted).is_empty(), "the user's prompt closes it");
         std::fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn the_users_words_typed_into_the_pane_answer_the_mock_so_no_push_waits_on_it_unseen() {
+        let task = "fault-415b74@kebbie-hub";
+        let dir = crate::sh::test_dir("pane-answer");
+        let line = |value: Value| messages::append_in(&dir, &value, messages::ROTATE_BYTES).unwrap();
+        line(json!({ "id": "r1", "at": 100, "from": task, "to": LEAD_LABEL, "text": "asked", "state": "logged", "report": { "state": "needs-you", "next": "review the mock" } }));
+        line(json!({ "id": "qm", "at": 100, "from": task, "to": "you", "text": "Is this the New sheet to build? https://claude.ai/artifact/abc", "state": "asked", "question": { "options": [{ "label": "Done", "meaning": "the mock is done" }], "recommend": 0, "mock": "https://claude.ai/artifact/abc" } }));
+        report::record_turn(&dir, task, Some(&messages::delivered(LEAD_LABEL, "show it in four poses")), 150);
+        report::record_turn(&dir, task, Some(&messages::delivered("kebbie", "The user commented in your mock")), 160);
+        let prompted = |address: &str| report::prompted_in(&dir, address);
+        assert_eq!(open(&messages::load_in(&dir), prompted).len(), 1, "the lead's and kebbie's turns leave the mock on the board while the user comments");
+        crate::word::note_typed_in(&dir, "Go on with the plan you were given", crate::typing::now_ms());
+        report::record_turn(&dir, task, Some("Go on with the plan you were given"), 170);
+        assert!(unanswered_of(&messages::load_in(&dir), task).is_some(), "a text kebbie typed into the pane is no answer of the user's");
+        report::record_turn(&dir, task, Some("kör på"), 200);
+        line(json!({ "id": "r2", "at": 300, "from": task, "to": LEAD_LABEL, "text": "ready", "state": "logged", "report": { "state": "ready", "next": "push" } }));
+        let after = messages::load_in(&dir);
+        assert_eq!(unanswered_of(&after, task), None, "the user's words in the pane answered it, so no push waits on it");
+        let answer = after.iter().find(|message| message.about.as_deref() == Some("qm") && message.to == task).expect("the answer is kept");
+        assert_eq!((answer.from.as_str(), answer.kind.as_deref()), (USER_LABEL, Some("answer")));
+        assert!(answer.text.contains("kör på"), "{}", answer.text);
+        assert!(after.iter().any(|message| message.to == LEAD_LABEL && message.text.contains("the user answered in its pane: kör på")), "the lead hears the answer");
+        let lead = "shop.lead";
+        line(json!({ "id": "ql", "at": 400, "from": lead, "to": "you", "text": "Approve the spec.", "state": "asked", "question": { "options": [{ "label": "Approve", "meaning": "build it" }], "recommend": 1, "plan": "vault:Projects/shop.md" } }));
+        report::record_turn(&dir, lead, Some("yes, card first"), 500);
+        assert!(unanswered_of(&messages::load_in(&dir), lead).is_some(), "a project lead's chat is no answer: it writes the user's answer down with kebbie answered");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_question_that_left_the_board_unanswered_makes_a_ready_report_ask_it_again() {
+        let task = "pay@web";
+        let report = |id: &str, at: u64, said: &str| json!({ "id": id, "at": at, "from": task, "to": LEAD_LABEL, "text": "reported", "state": "logged", "report": { "state": said, "next": "push" } });
+        let mock = json!({ "id": "qm", "at": 100, "from": task, "to": "you", "text": "The page https://claude.ai/artifact/abc", "state": "asked", "question": { "options": [{ "label": "Done", "meaning": "done" }], "recommend": 0, "mock": "https://claude.ai/artifact/abc" } });
+        let plan = record("p1", 100, task, &parse(&[], None, true, "Approve the image plan.").unwrap(), Some("vault:Projects/images.md"), None);
+        let waiting = log(&[report("r1", 100, "needs-you"), mock.clone()]);
+        assert!(matches!(waiting_on(&waiting, task), Some(Waiting::OnBoard(_))));
+        let closed = log(&[report("r1", 100, "needs-you"), mock.clone(), report("r2", 200, "working")]);
+        assert!(open(&closed, |_| None).is_empty());
+        assert_eq!(waiting_on(&closed, task), Some(Waiting::OffBoard { title: "The page https://claude.ai/artifact/abc".to_string(), ask: "kebbie ask --mock https://claude.ai/artifact/abc".to_string() }));
+        let closed_plan = log(&[report("r1", 100, "needs-you"), plan, report("r2", 200, "working")]);
+        assert!(matches!(waiting_on(&closed_plan, task), Some(Waiting::OffBoard { ask, .. }) if ask == "kebbie ask --plan"));
+        assert_eq!(waiting_on(&log(&[mock, state("qm", "answered")]), task), None);
     }
 
     #[test]

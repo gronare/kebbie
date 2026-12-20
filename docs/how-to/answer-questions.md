@@ -20,11 +20,11 @@ If a task asks for a key, such as an API key, the question reads `Fill in <NAME>
 
 If it is a plan, its text is the task's brief for you, in your vault's language: one sentence on what you approve, then what you get, what it costs, what is left out and what is already decided. The whole plan is below it on the board, and behind Read the whole plan on your phone. Each web address the question, its answers or its plan names, such as the link to a mockup you are asked to approve, gets a row of its own under the question, mocks first, so you click it without searching the plan; a link with its row is left out of the question's text and its answers, so you meet it once; your phone shows them as links on the question. The options are approve, approve with a comment, ask for changes, and reject with a comment. Approve then asks once more: press `y` to send it, or any other key to go back.
 
-If a task shows you a mockup, it waits as **Mock to review** under the task's row rather than as a question, with the threads you left open in it. Press `⏎` on the task and `o` to open the mock, then comment in the mock itself: the task gets each new thread from kebbie, revises the mock and answers you in the thread. When the mock is what you want, press `y` in the same menu, or Done on your phone, and the task writes its plan from it.
+If a task shows you a mockup, it waits as **Mock to review** under the task's row rather than as a question, with the threads you left open in it. Press `⏎` on the task and `o` to open the mock, then comment in the mock itself: the task gets each new thread from kebbie, revises the mock and answers you in the thread. The mock stays there while the task revises it, through the threads kebbie sends and the lead's messages. When the mock is what you want, press `y` in the same menu, or Done on your phone, and the task writes its plan from it.
 
 If a plan, or a question taller than its window, does not fit, `PageUp` and `PageDown` scroll it, in every question window.
 
-If you want the asking task's Space, press `g`. When you settle the question there instead, close it on the board with:
+If you want the asking task's Space, press `g`. What you type into the task's pane while its question or mock waits is your answer: kebbie keeps your words as it, the question leaves the board, the lead gets a copy, and no push waits on the question any longer. When you settle the question in some other way, close it on the board with:
 
 ```bash
 kebbie answered billing

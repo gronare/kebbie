@@ -49,13 +49,15 @@ fn resolves_conflict(me: &str) -> bool {
     state_dir().is_ok_and(|state| crate::tasks::pending_push(&state, me).is_some_and(|pending| pending.work == crate::tasks::PushWork::Conflict))
 }
 
-// A ready report would close the task's question on the board unanswered, and under a push permission send its work out without the user's word.
-fn ready_waits_on_question(report: &Report, waiting: impl FnOnce() -> Option<String>) -> Result<()> {
+// A ready report would close the task's question on the board unanswered, and under a push permission send its work out without the user's word; one that already left the board unanswered would hold the push where nothing shows it.
+fn ready_waits_on_question(report: &Report, waiting: impl FnOnce() -> Option<crate::questions::Waiting>) -> Result<()> {
+    use crate::questions::Waiting;
     if report.state != "ready" {
         return Ok(());
     }
     match waiting() {
-        Some(title) => Err(format!("Not reported ready: your question \"{title}\" still waits for the user's answer, and a ready report would take it off the board unanswered. Stop your turn and wait for the answer, which arrives as [from {USER_LABEL}]; report ready once it is settled.")),
+        Some(Waiting::OnBoard(title)) => Err(format!("Not reported ready: your question \"{title}\" still waits for the user's answer, and a ready report would take it off the board unanswered. Stop your turn and wait for the answer, which arrives as [from {USER_LABEL}]; report ready once it is settled.")),
+        Some(Waiting::OffBoard { title, ask }) => Err(format!("Not reported ready: your question \"{title}\" left the board before the user answered it, as a later report or a turn in your pane closed it, yet it still holds your push, and nothing on the board or in kebbie next shows it. Ask it again with {ask}, so it waits on the board, and report ready once the user has answered.")),
         None => Ok(()),
     }
 }
@@ -93,7 +95,7 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
     }
     if crate::routines::routine_of(&me).is_none() {
         question_goes_through_ask(&report, || crate::questions::open_now(&messages::load()).iter().any(|question| question.from == me || crate::questions::kebbies_about(question, &me)))?;
-        ready_waits_on_question(&report, || crate::questions::open_now(&messages::load()).into_iter().find(|question| question.from == me && !crate::questions::relayed(question)).filter(|_| !resolves_conflict(&me)).map(|question| crate::plan_brief::title(&question.text).to_string()))?;
+        ready_waits_on_question(&report, || crate::questions::waiting_on(&messages::load(), &me).filter(|_| !resolves_conflict(&me)))?;
     }
     card_goes_with(&report.state, card.is_some(), crate::routines::routine_of(&me).is_some())?;
     next_waits_on_no_accept(&report, || state_dir().and_then(|state| crate::tasks::subtasks_in(&state, cwd, false)).is_ok_and(|subtasks| subtasks.listed()), || main_checkout(cwd).is_ok_and(|repo| crate::tasks::accept_required(&repo)))?;
@@ -653,6 +655,9 @@ pub fn prompted_in(state: &Path, me: &str) -> Option<u64> {
 
 // Every prompt starts a turn the stop hook asks a report of; one of only notices, a background command's end or kebbie's own, leaves the task's question open.
 pub fn record_turn(state: &Path, me: &str, prompt: Option<&str>, at: u64) {
+    if let Some(words) = prompt.filter(|prompt| crate::phase::typed_by_user(prompt) && crate::projects::of_lead(me).is_none() && crate::word::source_of(state, prompt, crate::typing::now_ms()).is_some()) {
+        let _ = crate::questions::answered_in_pane(state, me, words, &|| peers::sessions().unwrap_or_default());
+    }
     let _ = crate::state::write(&state.join("turns").join(me), at.to_string());
     if !prompt.is_some_and(crate::phase::notices_only) {
         let _ = crate::state::write(&state.join(PROMPTED).join(me), at.to_string());
@@ -859,14 +864,17 @@ mod tests {
     }
 
     #[test]
-    fn a_ready_report_waits_while_the_tasks_own_question_is_open_on_the_board() {
+    fn a_ready_report_waits_while_the_tasks_own_question_is_open_on_the_board_or_holds_its_push_off_it() {
+        use crate::questions::Waiting;
         let report = |state: &str| Report { state: state.to_string(), next: "push".to_string(), head: None, after: Vec::new() };
-        let refused = ready_waits_on_question(&report("ready"), || Some("Approve the plan".to_string())).unwrap_err();
+        let refused = ready_waits_on_question(&report("ready"), || Some(Waiting::OnBoard("Approve the plan".to_string()))).unwrap_err();
         assert!(refused.contains("\"Approve the plan\" still waits for the user's answer") && refused.contains("wait for the answer"), "{refused}");
+        let off = ready_waits_on_question(&report("ready"), || Some(Waiting::OffBoard { title: "Is this the sheet?".to_string(), ask: "kebbie ask --mock https://claude.ai/artifact/abc".to_string() })).unwrap_err();
+        assert!(off.contains("\"Is this the sheet?\" left the board before the user answered it") && off.contains("still holds your push") && off.contains("Ask it again with kebbie ask --mock https://claude.ai/artifact/abc"), "{off}");
         assert_eq!(ready_waits_on_question(&report("ready"), || None), Ok(()));
         assert_eq!(ready_waits_on_question(&report("blocked"), || panic!("only a ready report looks")), Ok(()));
         let source = include_str!("report.rs");
-        assert!(source.contains(concat!("ready_waits_on_question(&report, || crate::questions::open_now(&messages::load()).into_iter().find(|question| question.from == me && !crate::questions::relayed(question)).filter(|_| !resolves_conflict(&me))", ".map(")), "kebbie report refuses through it; a question the lead marked answered, or the user's own push asking the task to resolve its conflict, lets it through");
+        assert!(source.contains(concat!("ready_waits_on_question(&report, || crate::questions::waiting_on(&messages::load(), &me).filter(|_| !resolves_conflict(&me))", ")?;")), "kebbie report refuses through it; the user's own push asking the task to resolve its conflict lets it through");
     }
 
     #[test]
