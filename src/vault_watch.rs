@@ -383,7 +383,7 @@ pub fn follow(cli: &Cli, state: &Path) -> String {
 // A watch child a former keeper left behind is stopped, so the vault is never followed twice.
 fn stop_leftover(state: &Path) {
     let Some(pid) = read(state)["child"].as_u64().filter(|pid| alive(*pid)) else { return };
-    let command = crate::sh::attempt("ps", &["-o", "command=", "-p", &pid.to_string()], None).ok().and_then(std::result::Result::ok).unwrap_or_default();
+    let command = crate::sh::attempt("ps", &["-ww", "-o", "command=", "-p", &pid.to_string()], None).ok().and_then(std::result::Result::ok).unwrap_or_default();
     // SAFETY: getpgid only reads the process's group.
     let leader = unsafe { libc::getpgid(pid as libc::pid_t) } == pid as libc::pid_t;
     if leader && command.contains(" watch --json") {

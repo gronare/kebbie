@@ -47,7 +47,7 @@ fn pid_file() -> Result<std::path::PathBuf> {
 // The update kebbie started is still running, so a second push waits for it rather than starting another beside it.
 fn updating() -> bool {
     let pid = pid_file().ok().and_then(|file| std::fs::read_to_string(file).ok()).unwrap_or_default().trim().to_string();
-    !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()) && crate::sh::run("ps", &["-p", &pid, "-o", "args="], None).is_ok_and(|args| args.split_whitespace().any(|word| word == "update"))
+    !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()) && crate::sh::args_of(&pid).is_ok_and(|args| args.split_whitespace().any(|word| word == "update"))
 }
 
 fn start_update() -> Result<()> {

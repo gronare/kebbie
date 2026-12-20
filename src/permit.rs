@@ -345,7 +345,7 @@ pub fn agent_above_in(processes: &[(u32, u32, String)], pid: u32) -> Option<crat
 }
 
 pub fn agent_above() -> Option<crate::agent::Agent> {
-    crate::sh::run(PS, &["-A", "-o", "pid=,ppid=,args="], None).ok().and_then(|table| agent_above_in(&processes(&table), std::process::id()))
+    process_table().ok().and_then(|table| agent_above_in(&processes(&table), std::process::id()))
 }
 
 // A terminal session: an interactive shell (no -c), a login, or a terminal multiplexer, herdr among them since the board runs straight under it; a shell running a script line is not one.
@@ -374,8 +374,15 @@ pub fn processes(table: &str) -> Vec<(u32, u32, String)> {
 // By its path in a release, so a ps first on a task's PATH cannot pass its Claude off as the user; test builds read the sealed ps on PATH.
 const PS: &str = if cfg!(debug_assertions) { "ps" } else { "/bin/ps" };
 
+// -ww: a hook runs with COLUMNS set, and ps cuts every line at it, which drops the lead's --settings and reads the lead as an agent.
+pub const TABLE: [&str; 4] = ["-ww", "-A", "-o", "pid=,ppid=,args="];
+
+fn process_table() -> Result<String> {
+    crate::sh::run(PS, &TABLE, None)
+}
+
 pub fn caller() -> Caller {
-    let found = match crate::sh::run(PS, &["-A", "-o", "pid=,ppid=,args="], None) {
+    let found = match process_table() {
         Ok(table) => caller_in(&processes(&table), std::process::id()),
         Err(_) => Caller::Agent,
     };
@@ -425,7 +432,7 @@ pub fn task_roles_in(processes: &[(u32, u32, String)], pid: u32) -> Option<PathB
 }
 
 fn task_roles() -> Option<PathBuf> {
-    crate::sh::run(PS, &["-A", "-o", "pid=,ppid=,args="], None).ok().and_then(|table| task_roles_in(&processes(&table), std::process::id()))
+    process_table().ok().and_then(|table| task_roles_in(&processes(&table), std::process::id()))
 }
 
 // A sandboxed task can start a chain that reads as the user or the lead, never one that writes kebbie's state.
@@ -465,7 +472,7 @@ pub fn plain_claude_in(processes: &[(u32, u32, String)], pid: u32) -> bool {
 pub const TASK_WITHOUT_ROLE: &str = "kebbie takes this for an agent because this task's Claude runs without kebbie's task role and settings, as after herdr resumed it on its own, so it is refused the task's own commands such as kebbie subtasks: tell the user so, and that kebbie restart, run outside this pane, restarts you with your role in this same conversation or says why it cannot; with restart.auto on, kebbie also does it once you are idle and out of focus. Retry the command after the restart";
 
 fn under_plain_claude() -> bool {
-    crate::sh::run(PS, &["-A", "-o", "pid=,ppid=,args="], None).is_ok_and(|table| plain_claude_in(&processes(&table), std::process::id()))
+    process_table().is_ok_and(|table| plain_claude_in(&processes(&table), std::process::id()))
 }
 
 pub fn lead_without_role() -> bool {
@@ -510,7 +517,7 @@ pub fn agent_above_role_in(processes: &[(u32, u32, String)], pid: u32) -> Option
 }
 
 pub fn agent_above_role() -> Option<String> {
-    crate::sh::run(PS, &["-A", "-o", "pid=,ppid=,args="], None).ok().and_then(|table| agent_above_role_in(&processes(&table), std::process::id()))
+    process_table().ok().and_then(|table| agent_above_role_in(&processes(&table), std::process::id()))
 }
 
 // An agent's refusal whose session carries kebbie's role names the process above it that kebbie read as an agent.
@@ -561,6 +568,16 @@ pub fn describe(caller: &Caller) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_process_table_keeps_a_lead_s_settings_under_the_columns_a_hook_runs_with() {
+        let whole = std::env::args().collect::<Vec<_>>().join(" ");
+        assert!(whole.len() > 20, "{whole}");
+        let out = std::process::Command::new("/bin/ps").args(TABLE).env("COLUMNS", "20").output().unwrap();
+        let table = String::from_utf8_lossy(&out.stdout);
+        let own = processes(&table).into_iter().find(|(pid, _, _)| *pid == std::process::id()).map(|(_, _, args)| args);
+        assert_eq!(own.as_deref(), Some(whole.split_whitespace().collect::<Vec<_>>().join(" ").as_str()), "{table}");
+    }
 
     #[test]
     fn a_project_lead_is_the_lead_only_for_its_own_projects_tasks() {

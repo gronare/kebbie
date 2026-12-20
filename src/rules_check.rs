@@ -126,7 +126,7 @@ fn claude_pid(state: &Path, address: &str) -> Option<String> {
     if pid.is_empty() || !pid.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    crate::sh::run("ps", &["-p", &pid, "-o", "args="], None).ok().filter(|args| args.contains("claude")).map(|_| pid)
+    crate::sh::args_of(&pid).ok().filter(|args| args.contains("claude")).map(|_| pid)
 }
 
 pub fn running_in(state: &Path, address: &str) -> bool {

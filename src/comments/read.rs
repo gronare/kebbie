@@ -33,13 +33,13 @@ pub fn is_reader(args: &str) -> bool {
 
 fn alive(state: &Path, id: u64) -> bool {
     let pid = fs::read_to_string(file(state, id, "running")).unwrap_or_default().trim().to_string();
-    !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()) && crate::sh::run("ps", &["-p", &pid, "-o", "args="], None).is_ok_and(|args| is_reader(&args))
+    !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()) && crate::sh::args_of(&pid).is_ok_and(|args| is_reader(&args))
 }
 
 // A reader that died leaves its Claude running in a group of its own; a pid now held by another program is never signalled.
 fn stop_claude(state: &Path, id: u64) {
     let pid = fs::read_to_string(file(state, id, "claude")).unwrap_or_default().trim().to_string();
-    if !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()) && crate::sh::run("ps", &["-p", &pid, "-o", "args="], None).is_ok_and(|args| args.contains("claude")) {
+    if !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()) && crate::sh::args_of(&pid).is_ok_and(|args| args.contains("claude")) {
         crate::review::stop_group(&pid);
     }
     let _ = fs::remove_file(file(state, id, "claude"));

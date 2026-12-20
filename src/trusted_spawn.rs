@@ -157,7 +157,7 @@ impl Queue {
     // The marker's pid while that process is still this queue's child; a pid another program has since a reboot is no child.
     pub fn pid(&self, state: &Path, address: &str) -> Option<String> {
         let pid = self.read(state, address, "running")?.pid?.to_string();
-        crate::sh::run("ps", &["-p", &pid, "-o", "args="], None).ok().filter(|args| (self.is_ours)(args)).map(|_| pid)
+        crate::sh::args_of(&pid).ok().filter(|args| (self.is_ours)(args)).map(|_| pid)
     }
 
     // A marker whose child is gone, or that never got its pid within a minute of the start.

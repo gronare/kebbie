@@ -62,7 +62,7 @@ fn sealed_vars(root: &Path, path: &str) -> Vec<(&'static str, String)> {
 fn fake_ps(file: &Path) {
     let script = format!(
         r#"#!/bin/sh
-if [ "$*" != "-A -o pid=,ppid=,args=" ]; then exec /bin/ps "$@"; fi
+if [ "$*" != "-ww -A -o pid=,ppid=,args=" ]; then exec /bin/ps "$@"; fi
 /bin/ps "$@" | awk -v root={} -v caller=$PPID '{{ parent[$1] = $2; line[$1] = $0 }} END {{ for (pid = caller; pid in line; pid = parent[pid]) {{ $0 = line[pid]; if (pid == root) {{ $2 = 1; printf "%s%s\n", chain, $0; exit }} chain = chain $0 "\n" }} }}'
 "#,
         std::process::id()
@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn the_process_table_is_the_callers_own_chain_ending_at_this_test_binary() {
         let mut beside = Command::new("sleep").arg("30").spawn().unwrap();
-        let table = Command::new("ps").args(["-A", "-o", "pid=,ppid=,args="]).output().unwrap();
+        let table = Command::new("ps").args(["-ww", "-A", "-o", "pid=,ppid=,args="]).output().unwrap();
         let _ = beside.kill();
         let _ = beside.wait();
         let table = String::from_utf8_lossy(&table.stdout);

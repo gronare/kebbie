@@ -94,7 +94,7 @@ pub fn is_reader(args: &str) -> bool {
 
 fn alive(state: &Path) -> bool {
     let pid = fs::read_to_string(run_file(state, "running")).unwrap_or_default().trim().to_string();
-    !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()) && crate::sh::run("ps", &["-p", &pid, "-o", "args="], None).is_ok_and(|args| is_reader(&args))
+    !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()) && crate::sh::args_of(&pid).is_ok_and(|args| is_reader(&args))
 }
 
 fn open_mocks(messages: &[crate::messages::Message]) -> Vec<(String, String, String)> {

@@ -119,6 +119,15 @@ pub fn run(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<String> {
     })
 }
 
+// -ww: under COLUMNS, as in a hook, ps cuts the line and a check on its words misses them.
+pub fn args_of(pid: &str) -> Result<String> {
+    run("ps", &args_of_flags(pid), None)
+}
+
+fn args_of_flags(pid: &str) -> [&str; 5] {
+    ["-ww", "-p", pid, "-o", "args="]
+}
+
 pub fn succeeds(program: &str, args: &[&str], cwd: Option<&Path>) -> bool {
     if program == "git" && crate::git_remote::verb(args).is_some() {
         return output(program, args, cwd).is_ok_and(|done| done.code == Some(0));
@@ -296,6 +305,15 @@ pub fn run_visibly_told(program: &str, args: &[&str], cwd: Option<&Path>) -> Res
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_process_s_args_come_back_whole_under_a_narrow_columns() {
+        let whole = std::env::args().collect::<Vec<_>>().join(" ");
+        assert!(whole.len() > 20, "{whole}");
+        let pid = std::process::id().to_string();
+        let out = std::process::Command::new("/bin/ps").args(super::args_of_flags(&pid)).env("COLUMNS", "20").output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), whole);
+    }
+
     use super::*;
 
     #[test]

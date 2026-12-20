@@ -121,7 +121,7 @@ fn is_ours(args: &str) -> bool {
 
 fn running_pid(state: &Path, address: &str) -> Option<u32> {
     let pid: u32 = fs::read_to_string(file(state, address, "running")).ok()?.trim().parse().ok()?;
-    crate::sh::run("ps", &["-p", &pid.to_string(), "-o", "args="], None).ok().filter(|args| is_ours(args)).map(|_| pid)
+    crate::sh::args_of(&pid.to_string()).ok().filter(|args| is_ours(args)).map(|_| pid)
 }
 
 // One directory read at rest: only a ready report leaves a wanted file, and only then does a run start.

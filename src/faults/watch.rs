@@ -27,12 +27,12 @@ pub fn is_watcher(args: &str) -> bool {
 
 fn alive(state: &Path) -> bool {
     let pid = fs::read_to_string(file(state, "running")).unwrap_or_default().trim().to_string();
-    !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()) && crate::sh::run("ps", &["-p", &pid, "-o", "args="], None).is_ok_and(|args| is_watcher(&args))
+    !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()) && crate::sh::args_of(&pid).is_ok_and(|args| is_watcher(&args))
 }
 
 fn stop_claude(state: &Path) {
     let pid = fs::read_to_string(file(state, "claude")).unwrap_or_default().trim().to_string();
-    if !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()) && crate::sh::run("ps", &["-p", &pid, "-o", "args="], None).is_ok_and(|args| args.contains("claude")) {
+    if !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()) && crate::sh::args_of(&pid).is_ok_and(|args| args.contains("claude")) {
         crate::review::stop_group(&pid);
     }
     let _ = fs::remove_file(file(state, "claude"));
