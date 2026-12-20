@@ -245,7 +245,7 @@ fn declare_as(caller: &Caller, state: &Path, task: &Task, repo: &Path, words: &[
     let specs = words.iter().map(|word| spec(word)).collect::<Result<Vec<_>>>()?;
     let verified: Vec<&str> = specs.iter().filter(|(_, kind, _)| *kind == RequirementKind::Verified).filter_map(|(_, _, detail)| detail.as_deref()).collect();
     for detail in &verified {
-        crate::verify_weigh::refuse_mock(detail)?;
+        crate::verify_weigh::refuse_task_page(detail)?;
         if let Some(reason) = crate::verify_weigh::refused(state, task.address, detail) {
             return Err(crate::verify_weigh::refusal(detail, &reason));
         }

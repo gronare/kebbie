@@ -173,7 +173,7 @@ pub fn ask_from_task(cwd: &Path, text: &str) -> Result<String> {
     if text.is_empty() {
         return Err("kebbie ask --verify needs what the user checks and where: kebbie ask --verify \"<what to check, and where>\"".to_string());
     }
-    crate::verify_weigh::refuse_mock(&text)?;
+    crate::verify_weigh::refuse_task_page(&text)?;
     let state = state_dir()?;
     if let Some(reason) = crate::verify_weigh::refused(&state, &me, &text) {
         return Err(crate::verify_weigh::refusal(&text, &reason));
@@ -388,6 +388,8 @@ mod tests {
         let me = crate::peers::me(&slot.path).unwrap();
         let mock = ask_from_task(&slot.path, "Lämna tre kommentarer på provsidan. Svara Verified när de finns där. https://claude.ai/artifact/RErucJT4jA8miCTtAw5iJn").unwrap_err();
         assert!(mock.contains("mockup") && mock.contains("probe"), "{mock}");
+        let served = ask_from_task(&slot.path, "Öppna http://192.168.10.185:8803/#/idea i Safari på telefonen och skriv några ord").unwrap_err();
+        assert!(served.contains("bare address") && served.contains("probe"), "{served}");
         let check = "Öppna en planfråga med en mocklänk i telefonen: mockens länk står som första länkrad.";
         let said = ask_from_task(&slot.path, check).unwrap();
         assert!(said.contains("reader weighs"), "{said}");

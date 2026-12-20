@@ -99,7 +99,7 @@ Its answer is one line in your terms, such as `review suggested: changes how VAT
 
 ## A reader weighs every check a task asks of you
 
-A task asks you to check something with `kebbie ask --verify`, `kebbie report --verify-after-push` or a stage's `:verified:`. Before it reaches you, a second short, read-only Claude, started by the keeper like the assessor, weighs it by `roles/verify-weigh.md`: a check is yours only when only you can see it, in your own work as it runs. One a probe could make, or one on something you would first have to create, goes back to the task with the reason, and the same words are refused at once from then on. A check naming a mockup or a page published for the task is refused without a reader. A reader that gives no word lets the check through.
+A task asks you to check something with `kebbie ask --verify`, `kebbie report --verify-after-push` or a stage's `:verified:`. Before it reaches you, a second short, read-only Claude, started by the keeper like the assessor, weighs it by `roles/verify-weigh.md`: a check is yours only when only you can see it, in your own work as it runs. One a probe could make, or one on something you would first have to create, goes back to the task with the reason, and the same words are refused at once from then on. A check naming a mockup or a page published for the task, or a page on a bare address (localhost, an IP, a `.local` name), which answers only while the task serves it, is refused without a reader. A reader that gives no word lets the check through.
 
 ## You choose what a suggestion does
 

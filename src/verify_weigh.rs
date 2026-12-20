@@ -84,11 +84,32 @@ fn urls(text: &str) -> Vec<&str> {
 }
 
 // A mockup or a page Claude published is never the user's own work as it runs: a mock is shown with kebbie ask, and a test page is the task's own probe.
-pub fn refuse_mock(text: &str) -> Result<()> {
-    let Some(url) = urls(text).into_iter().find(|url| crate::board::link_label(url) == "Open the mock") else { return Ok(()) };
-    Err(format!(
-        "Not asked: the check names {url}, a mockup or a page published for the task, and the user verifies only their own work as it runs. Show a mockup with kebbie ask --mock <its link> \"<what the user is looking at>\" (the skill kebbie:playbook, page MOCK.md); test a page of your own yourself, with a probe (your role's Probes)."
-    ))
+pub fn refuse_task_page(text: &str) -> Result<()> {
+    let found = urls(text);
+    if let Some(url) = found.iter().find(|url| crate::board::link_label(url) == "Open the mock") {
+        return Err(format!(
+            "Not asked: the check names {url}, a mockup or a page published for the task, and the user verifies only their own work as it runs. Show a mockup with kebbie ask --mock <its link> \"<what the user is looking at>\" (the skill kebbie:playbook, page MOCK.md); test a page of your own yourself, with a probe (your role's Probes)."
+        ));
+    }
+    if let Some(url) = found.iter().find(|url| on_bare_address(url)) {
+        return Err(format!(
+            "Not asked: the check names {url}, a page on a bare address that answers only while you serve it, so the user meets a dead link or a page that is not their own app. Test it yourself with a probe (your role's Probes), on the device too when this machine drives one; to show the user your branch's running dev server, link it with --test-url when you report ready."
+        ));
+    }
+    Ok(())
+}
+
+// localhost, an IP or a .local name is a server the task runs, never a site the user's own app lives on.
+fn on_bare_address(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let host = match authority.strip_prefix('[') {
+        Some(bracketed) => bracketed.split(']').next().unwrap_or(""),
+        None => authority.split(':').next().unwrap_or(""),
+    }
+    .to_ascii_lowercase();
+    host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") || host.parse::<std::net::IpAddr>().is_ok()
 }
 
 pub fn refused(state: &Path, address: &str, text: &str) -> Option<String> {
@@ -260,15 +281,28 @@ mod tests {
     use super::*;
 
     const TEST_PAGE: &str = "Lämna en kommentar på var och en av de tre rutorna på provsidan: skicka den första till Claude, låt den andra vara en vanlig kommentar, och markera den tredje som löst. Då ser jag hur en riktig tråd ser ut när kebbie läser kommentarerna i en mock. Svara Verified när de finns där. https://claude.ai/artifact/RErucJT4jA8miCTtAw5iJn";
+    const SERVED_PAGE: &str = "Öppna http://192.168.10.185:8803/#/idea i Safari på telefonen (dagens ark), tryck i textrutan, skriv några ord och stäng tangentbordet. Gör sedan samma sak på http://192.168.10.185:8804/#/idea (nya arket), gärna både vikt och utfälld. Sidorna mäter själva var allt ligger medan du skriver. Säg sedan om det nya arket hoppar eller har något som flyter över texten.";
     const NO_SUCH_QUESTION: &str = "Öppna en planfråga med en mocklänk i telefonen: mockens länk står som första länkrad under frågan, ovanför svaren.";
 
     #[test]
     fn a_check_on_a_mockup_or_a_published_page_is_refused_and_one_on_the_users_own_work_is_not() {
-        let refused = refuse_mock(TEST_PAGE).unwrap_err();
+        let refused = refuse_task_page(TEST_PAGE).unwrap_err();
         assert!(refused.contains("https://claude.ai/artifact/RErucJT4jA8miCTtAw5iJn") && refused.contains("probe") && refused.contains("kebbie ask"), "{refused}");
-        assert!(refuse_mock("Open https://acme.dev/mockups/invoice. Does it load?").is_err(), "a mock by its name");
+        assert!(refuse_task_page("Open https://acme.dev/mockups/invoice. Does it load?").is_err(), "a mock by its name");
         for own in ["Open https://acme.dev/invoices on your phone: the total shows VAT", NO_SUCH_QUESTION, "On the iPhone, open a backlog item and tap Your answer: the field stays above the keyboard"] {
-            assert!(refuse_mock(own).is_ok(), "{own}");
+            assert!(refuse_task_page(own).is_ok(), "{own}");
+        }
+    }
+
+    #[test]
+    fn a_check_on_a_page_the_task_serves_on_a_bare_address_is_refused_and_one_on_a_named_site_is_not() {
+        let refused = refuse_task_page(SERVED_PAGE).unwrap_err();
+        assert!(refused.contains("http://192.168.10.185:8803/#/idea") && refused.contains("probe") && refused.contains("--test-url"), "{refused}");
+        for served in ["Open http://localhost:3002/invoices", "Open http://127.0.0.1:8080 on the phone", "Open (http://[::1]:4000/x).", "Open http://devbox.local:5173/", "Open http://100.69.41.35/"] {
+            assert!(refuse_task_page(served).is_err(), "{served}");
+        }
+        for own in ["Open https://acme.dev/invoices on your phone: the total shows VAT", "Öppna New i appen på Duon, hopvikt och utfälld", "Open https://wt2.kebbie-hub.devbox.example:8443/#/idea", "Open https://localhost.example.com/"] {
+            assert!(refuse_task_page(own).is_ok(), "{own}");
         }
     }
 

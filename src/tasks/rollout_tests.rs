@@ -342,6 +342,8 @@ fn a_stage_check_on_a_mockup_or_one_the_reader_sent_back_is_refused_and_never_as
     super::super::plan::list_at(&state, &slot.path, &upstream, &address, &["Row", "Phone"]).unwrap();
     let mock = declare_as(&Caller::User, &state, &task, &dir, &["Row:verified:comment on https://claude.ai/artifact/abc123".to_string()]).unwrap_err();
     assert!(mock.contains("mockup") && mock.contains("probe"), "{mock}");
+    let served = declare_as(&Caller::User, &state, &task, &dir, &["Row:verified:open http://192.168.10.185:8804/#/idea on the Duo".to_string()]).unwrap_err();
+    assert!(served.contains("bare address"), "{served}");
     let check = "open a plan question with a mock link on your phone";
     let said = declare_as(&Caller::User, &state, &task, &dir, &[format!("Row:verified:{check}")]).unwrap();
     assert!(said.contains("reader weighs"), "{said}");

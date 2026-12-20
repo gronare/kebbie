@@ -46,7 +46,7 @@ pub fn goes_with(state: &str, verify: Option<&str>, usage: &str, limit: usize) -
     if verify.chars().count() > limit {
         return Err(format!("{FLAG} is over {limit} characters; the user reads it as one question, so name what to check and where, not its steps"));
     }
-    crate::verify_weigh::refuse_mock(&verify)?;
+    crate::verify_weigh::refuse_task_page(&verify)?;
     Ok(Some(verify))
 }
 
@@ -243,6 +243,8 @@ mod tests {
         let me = crate::peers::me(&slot.path).unwrap();
         let mock = crate::report::report(&slot.path, Some("ready"), Some("push"), None, &[], None, Some("leave three comments on https://claude.ai/artifact/RErucJT4jA8miCTtAw5iJn"), None, None, "done").unwrap_err();
         assert!(mock.contains("mockup") && mock.contains("probe"), "{mock}");
+        let served = crate::report::report(&slot.path, Some("ready"), Some("push"), None, &[], None, Some("open http://localhost:3002/invoices on your phone"), None, None, "done").unwrap_err();
+        assert!(served.contains("bare address"), "{served}");
         let check = "Öppna en planfråga med en mocklänk i telefonen: mockens länk står som första länkrad under frågan, ovanför svaren.";
         crate::verify_weigh::weigh(&state, &me, &slot.path, check, crate::verify_weigh::Entry::AfterPush).unwrap();
         let weighed = crate::verify_weigh::pending(&state, &me).remove(0);
