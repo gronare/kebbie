@@ -1097,14 +1097,32 @@ mod tests {
         }
     }
 
-    #[test]
-    fn codexs_own_sandbox_keeps_kebbies_state_from_a_task_and_lets_it_read_and_write_its_worktree_and_git_dir() {
+    static CODEX_SANDBOX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    // One codex sandbox at a time: a live one leaves an empty file at the sealed HOME's missing ~/.config, its mount point for masking kebbie's config, and a second one building its bwrap then fails with ENOTDIR.
+    fn codex_beside_the_build(name: &str) -> Option<(std::sync::MutexGuard<'static, ()>, PathBuf, PathBuf)> {
         let path: Vec<PathBuf> = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
         let Some(codex) = crate::doctor::which("codex", &path) else {
             eprintln!("skipped: no codex on PATH to run its sandbox");
-            return;
+            return None;
         };
-        let base = crate::sh::test_dir("codex-denies").canonicalize().unwrap();
+        // Never measured inside a task's own sandbox, where Codex's bwrap may be refused a nested user namespace (apparmor_restrict_unprivileged_userns) and every test here would go red.
+        let target = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        if target.starts_with(&temp) || target.starts_with("/tmp") {
+            eprintln!("skipped: the build folder is under a temp folder, which the profile writes whole");
+            return None;
+        }
+        let base = target.join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        // The sealed HOME and the repo lie outside every temp folder: the profile writes those whole, and under one Codex's bwrap fails to mask a missing ~/.cargo.
+        std::fs::create_dir_all(base.join("home")).unwrap();
+        Some((CODEX_SANDBOX.lock().unwrap_or_else(std::sync::PoisonError::into_inner), codex, base))
+    }
+
+    #[test]
+    fn codexs_own_sandbox_keeps_kebbies_state_from_a_task_and_lets_it_read_and_write_its_worktree_and_git_dir() {
+        let Some((_one_at_a_time, codex, base)) = codex_beside_the_build("codex-denies") else { return };
         let (worktree, git_dir) = (base.join("wt1.app"), base.join("app/.git/worktrees/1"));
         std::fs::create_dir_all(&worktree).unwrap();
         std::fs::create_dir_all(git_dir.join("kebbie-plan")).unwrap();
@@ -1113,7 +1131,7 @@ mod tests {
         std::fs::create_dir_all(state.join("push-tokens")).unwrap();
         std::fs::write(state.join("push-tokens/0123"), "").unwrap();
         let profile = permission_profile(&crate::sandbox::Policy::default(), Some(&git_dir), cfg!(target_os = "macos"));
-        let run = |script: &str| std::process::Command::new(&codex).current_dir(&worktree).args(["sandbox", "-c", &format!("default_permissions={}", toml_string(PERMISSIONS)), "-c", &profile, "-c", "features.network_proxy=true", "--", "sh", "-c", script]).output().unwrap();
+        let run = |script: &str| std::process::Command::new(&codex).current_dir(&worktree).env("HOME", base.join("home")).args(["sandbox", "-c", &format!("default_permissions={}", toml_string(PERMISSIONS)), "-c", &profile, "-c", "features.network_proxy=true", "--", "sh", "-c", script]).output().unwrap();
         let read = run(&format!("cat a.rs && echo plan > {0}/kebbie-plan/plan.md && cat {0}/kebbie-plan/plan.md", git_dir.display()));
         assert!(read.status.success(), "the worktree and its git dir stay the task's: {}", String::from_utf8_lossy(&read.stderr));
         let denied = run(&format!("ls {}", state.join("push-tokens").display()));
@@ -1123,12 +1141,7 @@ mod tests {
 
     #[test]
     fn git_stages_and_commits_in_a_linked_worktree_inside_codexs_sandbox_with_the_sandbox_on_or_off() {
-        let path: Vec<PathBuf> = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
-        let Some(codex) = crate::doctor::which("codex", &path) else {
-            eprintln!("skipped: no codex on PATH to run its sandbox");
-            return;
-        };
-        let base = crate::sh::test_dir("codex-commits").canonicalize().unwrap();
+        let Some((_one_at_a_time, codex, base)) = codex_beside_the_build("codex-commits") else { return };
         let main = base.join("app");
         std::fs::create_dir_all(&main).unwrap();
         let git = |dir: &Path, args: &[&str]| assert!(std::process::Command::new("git").current_dir(dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap().status.success(), "git {args:?}");
@@ -1141,7 +1154,7 @@ mod tests {
         let git_dir = crate::sandbox::git_dir_of(&worktree);
         let commit = |file: &str, config: &[String]| {
             let script = format!("echo x > {file} && git add {file} && git -c user.name=t -c user.email=t@t commit -qm {file}");
-            let run = std::process::Command::new(&codex).current_dir(&worktree).arg("sandbox").args(config).args(["--", "sh", "-c", &script]).output().unwrap();
+            let run = std::process::Command::new(&codex).current_dir(&worktree).env("HOME", base.join("home")).arg("sandbox").args(config).args(["--", "sh", "-c", &script]).output().unwrap();
             (run.status.success(), String::from_utf8_lossy(&run.stderr).to_string())
         };
         let on = ["-c".to_string(), format!("default_permissions={}", toml_string(PERMISSIONS)), "-c".to_string(), permission_profile(&crate::sandbox::Policy::default(), Some(&git_dir), cfg!(target_os = "macos")), "-c".to_string(), "features.network_proxy=true".to_string()];
@@ -1157,22 +1170,9 @@ mod tests {
 
     #[test]
     fn a_sandboxed_codex_task_deletes_refs_and_a_stale_cherry_pick_marker_but_never_writes_what_git_runs_as_the_user() {
-        let path: Vec<PathBuf> = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
-        let Some(codex) = crate::doctor::which("codex", &path) else {
-            eprintln!("skipped: no codex on PATH to run its sandbox");
-            return;
-        };
-        let target = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-        let temp = std::env::temp_dir().canonicalize().unwrap();
-        if target.starts_with(&temp) || target.starts_with("/tmp") {
-            eprintln!("skipped: the build folder is under a temp folder, which the profile writes whole");
-            return;
-        }
-        let base = target.join(format!("codex-ref-deletes-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let Some((_one_at_a_time, codex, base)) = codex_beside_the_build("codex-ref-deletes") else { return };
         let main = base.join("app");
         std::fs::create_dir_all(&main).unwrap();
-        std::fs::create_dir_all(base.join("home")).unwrap();
         let git = |dir: &Path, args: &[&str]| assert!(std::process::Command::new("git").current_dir(dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap().status.success(), "git {args:?}");
         git(&main, &["init", "-q", "-b", "main"]);
         git(&main, &["commit", "-q", "--allow-empty", "-m", "a"]);
@@ -1183,7 +1183,6 @@ mod tests {
         let common = main.join(".git").canonicalize().unwrap();
         git(&worktree, &["update-ref", "CHERRY_PICK_HEAD", "HEAD"]);
         let profile = permission_profile(&crate::sandbox::Policy::default(), Some(&git_dir), cfg!(target_os = "macos"));
-        // The sealed HOME lies under /tmp, which the profile writes, and there Codex's bwrap fails to mask a missing ~/.cargo.
         let run = |script: &str| {
             let run = std::process::Command::new(&codex).current_dir(&worktree).env("HOME", base.join("home")).args(["sandbox", "-c", &format!("default_permissions={}", toml_string(PERMISSIONS)), "-c", &profile, "-c", "features.network_proxy=true", "--", "sh", "-c", script]).output().unwrap();
             (run.status.success(), String::from_utf8_lossy(&run.stderr).to_string())
