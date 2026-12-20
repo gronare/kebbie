@@ -241,6 +241,7 @@ struct App {
     detail_requests: Option<Sender<DetailRequest>>,
     detail_results: Option<Receiver<(PathBuf, Detail)>>,
     asked_details: HashMap<PathBuf, Instant>,
+    pending_details: std::collections::HashSet<PathBuf>,
     graphics: Graphics,
     images: HashMap<(PathBuf, u16, u16), Option<Protocol>>,
     cell_guessed: bool,
@@ -1416,7 +1417,7 @@ impl App {
             mode: Mode::Normal, overlay, project: None, progress_link: None, loaded: false, error: None, screens: Default::default(), refresh, quit: false, leaving: false, wanted_task: None, hits: Vec::new(), links: Vec::new(),
             page: Page::Work, areas: area_page::Page::new(sources.clone()), routines: routine_page::Page::new(config::path(), config::repos_dir()), settings: settings_page::Page::new(settings_page::Paths::current(), None), sources, fetch_failures: Vec::new(), away: false,
             messages: Vec::new(), fold: Fold::Line, seen: 0, fold_file: None, in_messages: false, message_back: 0, after_message: None, questions: Vec::new(), project_questions: Vec::new(), answering: None, sending: None, offers: Vec::new(), offer_panel: Default::default(), reporter: Default::default(), fixed: None, fixed_seen: 0, usage: None, ongoing: Vec::new(), groups: Group::ALL.to_vec(), ongoing_at: OngoingAt::default(), next_question: false, tab_questions: false, open_shelves: Vec::new(),
-            details: HashMap::new(), detail_requests: None, detail_results: None, asked_details: HashMap::new(),
+            details: HashMap::new(), detail_requests: None, detail_results: None, asked_details: HashMap::new(), pending_details: std::collections::HashSet::new(),
             graphics: Graphics::Off, images: HashMap::new(), cell_guessed: false, viewer: None, focus_tint: background::focus_tint(None), decoded: HashMap::new(), image_requests: None, image_results: None, plans: HashMap::new(), plan_links: HashMap::new(), plan_reads: Default::default(), card_read: None, card_reader: false,
             updates: Vec::new(), updater: std::sync::Arc::new(|| update::run(&crate::doctor::Env::current().claude_dir, false, &crate::release::Request::Channel).map(|outcome| outcome.details.join("\n"))), update: None, progress_file: None, recheck: None, stale: Vec::new(), stale_at: 0, restart_after_update: false,
             agent_offer: None, model_offer: None, model_later: Vec::new(), agent_mode: std::sync::Arc::new(|| config::agent_updates_in(&config::path())), installer: agent_updates::default_install(),
@@ -1631,6 +1632,7 @@ fn board(overlay: bool, project: Option<String>) -> Result<String> {
             }
             if let Some(results) = &app.detail_results {
                 while let Ok((path, detail)) = results.try_recv() {
+                    app.pending_details.remove(&path);
                     app.details.insert(path, std::rc::Rc::new(detail));
                     changed = true;
                 }

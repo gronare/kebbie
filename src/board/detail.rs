@@ -74,10 +74,11 @@ fn recap(output: &str) -> String {
 impl App {
     pub(super) fn detail(&mut self, item: &Item) -> Option<std::rc::Rc<Detail>> {
         let path = item.path.clone()?;
-        let asked = self.asked_details.get(&path).is_some_and(|at| at.elapsed() < Duration::from_secs(4));
-        if !asked && let Some(requests) = &self.detail_requests {
-            let _ = requests.send((path.clone(), item.repo.clone()));
+        // One ask per worktree until it is answered, so git slower than the 4 s under load never stacks asks the one detailer thread works through for minutes.
+        let asked = self.pending_details.contains(&path) || self.asked_details.get(&path).is_some_and(|at| at.elapsed() < Duration::from_secs(4));
+        if !asked && let Some(requests) = &self.detail_requests && requests.send((path.clone(), item.repo.clone())).is_ok() {
             self.asked_details.insert(path.clone(), Instant::now());
+            self.pending_details.insert(path.clone());
         }
         self.details.get(&path).cloned()
     }
@@ -588,6 +589,23 @@ mod tests {
     use crate::board::images::{Graphics, spawn_decoder};
     use crate::board::push::push_lines;
     use crate::board::widgets::{BLUE, GREEN, MUTED, PEACH, RED, YELLOW};
+
+    #[test]
+    fn a_worktree_whose_detail_is_still_being_read_is_not_asked_again_however_often_the_board_draws() {
+        let item = served("refunds");
+        let mut app = test_app(vec![item.clone()]);
+        let (requests, asked) = std::sync::mpsc::channel();
+        app.detail_requests = Some(requests);
+        app.detail(&item);
+        app.asked_details.insert(PathBuf::from("/work/wt2.web"), Instant::now() - Duration::from_secs(60));
+        for _ in 0..20 {
+            app.detail(&item);
+        }
+        assert_eq!(asked.try_iter().count(), 1, "git slower than 4 s under load queued one read, not one per draw");
+        app.pending_details.remove(Path::new("/work/wt2.web"));
+        app.detail(&item);
+        assert_eq!(asked.try_iter().count(), 1, "once answered and older than 4 s it is read again");
+    }
 
     #[test]
     fn the_page_a_task_named_to_test_is_its_first_link_and_a_line_of_its_own() {

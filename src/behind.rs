@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -66,17 +66,19 @@ impl<T: Lost + Send + 'static> Runs<T> {
 
 type Read<A> = (String, Box<dyn FnOnce() -> A + Send>);
 
-// Reads a draw needs, done on one thread: each key is asked again once its last ask is older than the wait, and its last answer shows meanwhile; before spawn, as in tests, it reads in place.
+// Reads a draw needs, done on one thread: each key is asked again once its last ask is answered and older than the wait, and its last answer shows meanwhile; before spawn, as in tests, it reads in place.
 pub struct Reader<A> {
     answers: HashMap<String, A>,
     asked: HashMap<String, Instant>,
+    // A read slower than its wait, as under a loaded machine, would otherwise queue a new ask every wait, and the answers fall minutes behind.
+    pending: HashSet<String>,
     requests: Option<Sender<Read<A>>>,
     results: Option<Receiver<(String, A)>>,
 }
 
 impl<A> Default for Reader<A> {
     fn default() -> Self {
-        Reader { answers: HashMap::new(), asked: HashMap::new(), requests: None, results: None }
+        Reader { answers: HashMap::new(), asked: HashMap::new(), pending: HashSet::new(), requests: None, results: None }
     }
 }
 
@@ -101,11 +103,13 @@ impl<A: Clone + Send + 'static> Reader<A> {
     }
 
     pub fn get(&mut self, key: &str, wait: Duration, read: impl FnOnce() -> A + Send + 'static) -> Option<A> {
-        if self.asked.get(key).is_none_or(|at| at.elapsed() >= wait) {
+        if !self.pending.contains(key) && self.asked.get(key).is_none_or(|at| at.elapsed() >= wait) {
             self.asked.insert(key.to_string(), Instant::now());
             match &self.requests {
                 Some(requests) => {
-                    let _ = requests.send((key.to_string(), Box::new(read)));
+                    if requests.send((key.to_string(), Box::new(read))).is_ok() {
+                        self.pending.insert(key.to_string());
+                    }
                 }
                 None => {
                     self.answers.insert(key.to_string(), read());
@@ -118,12 +122,14 @@ impl<A: Clone + Send + 'static> Reader<A> {
     pub fn forget(&mut self, key: &str) {
         self.answers.remove(key);
         self.asked.remove(key);
+        self.pending.remove(key);
     }
 
     pub fn take(&mut self) -> bool {
         let Some(results) = &self.results else { return false };
         let mut changed = false;
         while let Ok((key, answer)) = results.try_recv() {
+            self.pending.remove(&key);
             self.answers.insert(key, answer);
             changed = true;
         }
@@ -188,5 +194,34 @@ mod tests {
         let (go, wait) = std::sync::mpsc::channel::<()>();
         assert_eq!(reader.get("pane", std::time::Duration::ZERO, move || { let _ = wait.recv(); "second".to_string() }), Some("first".to_string()), "the last answer shows while it reads again");
         drop(go);
+    }
+
+    #[test]
+    fn a_read_slower_than_its_wait_is_asked_once_until_it_answers_so_answers_never_fall_behind() {
+        let mut reader = super::Reader::default();
+        reader.spawn();
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Arc::new(std::sync::Mutex::new(wait));
+        for _ in 0..50 {
+            let (reads, wait) = (reads.clone(), wait.clone());
+            reader.get("pane", std::time::Duration::ZERO, move || { let _ = wait.lock().unwrap().recv(); reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) });
+        }
+        go.send(()).unwrap();
+        let start = std::time::Instant::now();
+        while !reader.take() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(10), "it never answered");
+        }
+        drop(go);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1, "fifty draws while herdr was slow queued one read, not fifty");
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        reader.get("pane", std::time::Duration::ZERO, move || { let _ = wait.recv(); 9 });
+        go.send(()).unwrap();
+        let start = std::time::Instant::now();
+        while !reader.take() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(10), "once answered it is asked again");
+        }
+        assert_eq!(reader.get("pane", std::time::Duration::from_secs(60), || panic!("asked before the wait")), Some(9));
     }
 }

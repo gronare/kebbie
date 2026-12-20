@@ -32,6 +32,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A drag on the board hands the mouse to the terminal, so the next drag selects and copies any text on a card, a question or a link; any key gives the board the mouse back.
 - What you type into a task's pane while its question or mock waits counts as your answer, so no push waits on a question the board no longer shows.
 - A mock stays under Needs you while its task revises it, until you call it done.
+- On a loaded machine the board's panel shows a task's screen and its worktree details as fresh as the machine allows: a read slower than the board draws is asked once until it answers, instead of piling up reads whose answers came minutes late.
 - Build turns go out every few seconds even while the keeper's other routines run long, so a build no longer finds the keeper looking gone and starts beside the builds already running.
 - A saturated machine, its load at or above its cores, runs one build at a time whatever builds.slots allows, and a task whose build waits is told the load: two builds no longer slow each other and the rest of kebbie to a crawl.
 - A task's probe on another machine, such as a simulator on your Mac, runs under a short time limit, checks that nothing of it is left running there, and is raised as an obstacle when its route gives no measurement, instead of being tried again on your machine; what only your own device or account holds is asked as your check.
