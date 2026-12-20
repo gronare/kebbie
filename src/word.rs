@@ -117,6 +117,16 @@ pub fn lift(caller: Caller, action: &str) -> crate::sh::Result<Caller> {
     }
 }
 
+// The user's live word in the lead's chat, refused when the lead runs settings that cannot record it; reading it is no use of it.
+pub fn live() -> crate::sh::Result<Option<Word>> {
+    let Ok(state) = crate::lead::state_location() else { return Ok(None) };
+    let word = live_in(&state, crate::messages::now());
+    match word.as_ref().and_then(|_| unheard(&lead_settings(&state))) {
+        Some(why) => Err(why),
+        None => Ok(word),
+    }
+}
+
 pub fn caller_for(action: &str) -> crate::sh::Result<Caller> {
     lift(crate::permit::caller(), action)
 }

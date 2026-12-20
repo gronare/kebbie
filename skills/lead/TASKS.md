@@ -22,7 +22,7 @@ A finding seen in a second task is its own problem: when a card files an item fo
 
 Tasks ask the user what they want with `kebbie ask`, and you get a copy of each question and answer. Pass on what an answer changes for other tasks; step in only when it pulls the task against a decision on record or another task's work. When the user asks about a question, give your view in 1 to 3 lines.
 
-A question the user cannot read on the first pass (flags, commit ids, internal names, options that do not say what the user gets) goes back to the task: run `kebbie answered <task>` first, then `kebbie tell <task>` to ask it again by the skill `kebbie:write-question`. Run `kebbie answered <task>` also when the user answered in the task's Space or wants the question dropped.
+A question the user cannot read on the first pass (flags, commit ids, internal names, options that do not say what the user gets) goes back to the task: run `kebbie answered <task>` first, then `kebbie tell <task>` to ask it again by the skill `kebbie:write-question`. Run `kebbie answered <task>` also when the user answered in the task's Space or wants the question dropped. When they answer it in your chat, run `kebbie answered <task> "<their answer>"` in that turn, never `kebbie decide`: it reaches the task as the user's answer.
 
 A task that puts something meant for you on the board gets told to use `kebbie tell lead`, and you settle the board copy with `kebbie decide`.
 

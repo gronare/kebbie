@@ -701,13 +701,39 @@ fn of_task(question: &Message, to: &str) -> bool {
 
 // For a question the user settled elsewhere, in the task's Space or through the lead: it stays tappable until the task's turn on that answer is over.
 pub fn answered(to: &str, answer: &str) -> Result<String> {
+    let caller = crate::permit::caller();
+    let word = if caller == crate::permit::Caller::Lead && !answer.trim().is_empty() { crate::word::live()? } else { None };
+    let sessions = peers::sessions().unwrap_or_default();
     let dir = state_dir()?;
     let _lock = Lock::take_in(&dir, true)?;
-    answered_in(&dir, &crate::permit::caller(), to, answer)
+    let said = answered_in(&dir, &caller, to, answer, word.as_ref(), &mut |question, text| tell_answer(question, text, &sessions))?;
+    if word.is_some() {
+        crate::word::lift(caller, "answered")?;
+    }
+    Ok(said)
 }
 
-// The user and the lead settle any question; a task only its own, so no session hides another's question from the user; a project lead its own, by writing down the answer the user gave it in its chat.
-fn answered_in(dir: &Path, caller: &crate::permit::Caller, to: &str, answer: &str) -> Result<String> {
+fn tell_answer(question: &Message, text: &str, sessions: &[peers::Session]) -> Result<String> {
+    let told = match sessions.iter().find(|session| session.address == question.from) {
+        Some(task) => messages::send_locked(USER_LABEL, &[task], text, sessions, Some(&question.id), Some("answer"))?.join(" "),
+        None => {
+            messages::hold_for(USER_LABEL, &question.from, text, Some(&question.id), Some("answer"))?;
+            messages::append(&json!({ "id": question.id, "at": messages::now(), "state": "answered" }))?;
+            format!("{} has no session now; held, and delivered when it runs.", question.from)
+        }
+    };
+    crate::phase::record(&state_dir()?, &question.from, "answer", &crate::phase::Event::Answered);
+    crate::hub::notices::settle(crate::hub::notices::Subject::Question, &question.from);
+    Ok(told)
+}
+
+// What the task reads when the lead passes on the user's chat answer: the user's own words beside the lead's reading of them.
+fn chat_answer_text(question: &Message, word: &str, reading: &str) -> String {
+    format!("The user's answer to \"{}\", given in the lead's chat: \"{}\". The lead reads it as: {reading}", crate::plan_brief::title(&question.text), word.trim())
+}
+
+// The user and the lead settle any question; a task only its own, so no session hides another's question from the user; a project lead its own, by writing down the answer the user gave it in its chat; the lead, while the user's word in its chat is live, passes that word on as the user's answer.
+fn answered_in(dir: &Path, caller: &crate::permit::Caller, to: &str, answer: &str, word: Option<&crate::word::Word>, send: &mut dyn FnMut(&Message, &str) -> Result<String>) -> Result<String> {
     use crate::permit::Caller;
     let own = match caller {
         Caller::User | Caller::Lead => None,
@@ -734,11 +760,28 @@ fn answered_in(dir: &Path, caller: &crate::permit::Caller, to: &str, answer: &st
         }
         return Ok(format!("Closed your question with the user's answer: {answer}"));
     }
-    for question in &settled {
+    let (heard, relayed): (Vec<&Message>, Vec<&Message>) = settled.into_iter().partition(|question| matches!(caller, Caller::Lead) && word.is_some() && !answer.trim().is_empty() && question.kind.is_none());
+    if heard.len() > 1 {
+        return Err(format!("{} each have a question open; name one as task@repo, so the user's answer reaches the question it answers", heard.iter().map(|question| question.from.as_str()).collect::<Vec<_>>().join(" and ")));
+    }
+    let mut told = Vec::new();
+    for question in &heard {
+        let word = word.map(|word| word.text.as_str()).unwrap_or_default();
+        told.push(format!("{}: {}", question.from, send(question, &chat_answer_text(question, word, answer.trim()))?));
+    }
+    for question in &relayed {
         messages::append_in(dir, &json!({ "id": question.id, "at": messages::now(), "state": "relayed" }), messages::ROTATE_BYTES)?;
     }
-    let from: Vec<&str> = settled.iter().map(|question| question.from.as_str()).collect();
-    Ok(format!("Marked the question from {} answered through the lead; your kebbie tell now reaches it. The question stays on the board, still the user's to answer, until the task's turn on your message is over or it reports anything but needs-you.", from.join(", ")))
+    let mut said = Vec::new();
+    if !heard.is_empty() {
+        said.push(format!("Passed on the user's answer in your chat as theirs, with their words beside your reading, and closed the question on the board ({}).", told.join("; ")));
+    }
+    if !relayed.is_empty() {
+        let from: Vec<&str> = relayed.iter().map(|question| question.from.as_str()).collect();
+        let why = if matches!(caller, Caller::Lead) && word.is_none() && !answer.trim().is_empty() { " The user's word in your chat is not live, so their answer is not passed on as theirs; they answer on the board." } else { "" };
+        said.push(format!("Marked the question from {} answered through the lead; your kebbie tell now reaches it. The question stays on the board, still the user's to answer, until the task's turn on your message is over or it reports anything but needs-you.{why}", from.join(", ")));
+    }
+    Ok(said.join(" "))
 }
 
 // The lead answers a question of method itself whether or not the user is here; keeping a question for the user's return needs them away.
@@ -1057,6 +1100,49 @@ mod tests {
         assert!(open_from(&open_kept, "payments").is_err());
     }
 
+    fn no_send(_: &Message, _: &str) -> Result<String> {
+        panic!("only the lead with the user's live word passes an answer on")
+    }
+
+    #[test]
+    fn the_lead_passes_the_users_chat_answer_on_as_theirs_only_while_their_word_is_live() {
+        let dir = crate::sh::test_dir("answered-lead-word");
+        let mut key = record("q2", 11, "billing@web", &asked(), None, None);
+        key["kind"] = json!(crate::secrets::KIND);
+        for line in [record("q1", 10, "pin-hub@gitops", &asked(), None, None), key, record("q3", 12, "pin-hub@kebbie-hub", &asked(), None, None)] {
+            messages::append_in(&dir, &line, messages::ROTATE_BYTES).unwrap();
+        }
+        let lead = crate::permit::Caller::Lead;
+        let said = answered_in(&dir, &lead, "pin-hub@gitops", "Move the tag", None, &mut no_send).unwrap();
+        assert!(said.contains("not live"), "without the user's word the lead's reading is not theirs: {said}");
+        let word = crate::word::Word { text: "yes, push it".to_string(), at: 1, source: crate::word::Source::Chat };
+        let both = answered_in(&dir, &lead, "pin-hub", "Move the tag", Some(&word), &mut no_send).unwrap_err();
+        assert!(both.contains("name one as task@repo"), "one answer never goes to both halves' questions: {both}");
+        let mut sent = Vec::new();
+        let said = answered_in(&dir, &lead, "pin-hub@gitops", "  Move the tag ", Some(&word), &mut |question, text| {
+            sent.push((question.id.clone(), text.to_string()));
+            Ok("delivered".to_string())
+        }).unwrap();
+        assert!(said.contains("as theirs"), "{said}");
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "q1");
+        assert!(sent[0].1.contains("\"yes, push it\"") && sent[0].1.ends_with("The lead reads it as: Move the tag"), "the task reads the user's own words beside the lead's reading: {}", sent[0].1);
+        let mut none = Vec::new();
+        let said = answered_in(&dir, &lead, "billing", "set it", Some(&word), &mut |question, _| {
+            none.push(question.id.clone());
+            Ok(String::new())
+        }).unwrap();
+        assert!(none.is_empty() && said.contains("answered through the lead"), "a key is never answered from the chat: {said}");
+        let mut none = Vec::new();
+        let agent = answered_in(&dir, &crate::permit::Caller::Agent, "pin-hub@kebbie-hub", "Move the tag", Some(&word), &mut |question, _| {
+            none.push(question.id.clone());
+            Ok(String::new())
+        });
+        assert!(agent.is_err() && none.is_empty(), "the word lifts the lead alone");
+        let source = include_str!("questions.rs");
+        assert!(source.contains(concat!("crate::word::live()", "?")), "kebbie answered reads the word the lead's hook recorded");
+    }
+
     #[test]
     fn a_project_lead_closes_only_its_own_question_by_writing_down_the_users_answer() {
         let dir = crate::sh::test_dir("answered-project-lead");
@@ -1066,10 +1152,10 @@ mod tests {
             messages::append_in(&dir, &line, messages::ROTATE_BYTES).unwrap();
         }
         let shop = crate::permit::Caller::ProjectLead("shop".to_string());
-        assert!(answered_in(&dir, &shop, "shop.lead", "  ").unwrap_err().contains("Write down what the user answered"));
-        assert!(answered_in(&dir, &shop, "cart@api", "Card").unwrap_err().contains("marks only its own question"));
-        assert!(answered_in(&dir, &crate::permit::Caller::Agent, "shop.lead", "Card").is_err());
-        assert_eq!(answered_in(&dir, &shop, "shop.lead", "Card, and invoices later").unwrap(), "Closed your question with the user's answer: Card, and invoices later");
+        assert!(answered_in(&dir, &shop, "shop.lead", "  ", None, &mut no_send).unwrap_err().contains("Write down what the user answered"));
+        assert!(answered_in(&dir, &shop, "cart@api", "Card", None, &mut no_send).unwrap_err().contains("marks only its own question"));
+        assert!(answered_in(&dir, &crate::permit::Caller::Agent, "shop.lead", "Card", None, &mut no_send).is_err());
+        assert_eq!(answered_in(&dir, &shop, "shop.lead", "Card, and invoices later", None, &mut no_send).unwrap(), "Closed your question with the user's answer: Card, and invoices later");
         let messages = messages::load_in(&dir);
         assert_eq!(open_now(&messages).iter().map(|question| question.id.as_str()).collect::<Vec<_>>(), ["q2"], "its question is closed, the task's stays");
         let answer = messages.iter().find(|message| message.about.as_deref() == Some("q1")).unwrap();
