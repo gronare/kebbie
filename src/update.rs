@@ -53,11 +53,15 @@ pub fn run(claude_dir: &Path, visible: bool, request: &Request) -> Result<Outcom
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let printer = visible.then(|| progress::print_while(path.clone(), stop.clone()));
     let (mut tracker, installed) = herdr_plugin(&plugin, &state, channel, request, tracker, old_head.as_deref());
-    let result = installed.map(|line| {
-        let root = installed_root(root.clone(), kebbie_plugin().ok().as_ref().and_then(plugin_root), std::env::var_os("HOME").map(PathBuf::from).as_deref());
+    let result = installed.and_then(|line| {
+        let now = kebbie_plugin().ok().as_ref().and_then(plugin_root);
+        if let Some(refused) = new_root(root.clone(), now.clone()).map(|root| root.join("target/release/kebbie")).filter(|binary| binary.is_file()).and_then(|binary| refused_by(&binary, &mut tell_lead)) {
+            return Err(refused.join("\n"));
+        }
+        let root = installed_root(root.clone(), now, std::env::var_os("HOME").map(PathBuf::from).as_deref());
         let mut lines = vec![line];
         lines.extend(finish_on_new_binary(claude_dir, root.as_deref(), &path));
-        (lines, root)
+        Ok((lines, root))
     });
     tracker = Tracker::resume(&path).unwrap_or(tracker);
     let outcome = result.map(|(lines, root)| {
@@ -156,9 +160,13 @@ fn finished_on(root: Option<&Path>, claude_dir: &Path, channel: Channel, main: b
     Finished { after, version, new: notes.new, fixed: notes.fixed, head, from }
 }
 
+fn new_root(before: Option<PathBuf>, now: Option<PathBuf>) -> Option<PathBuf> {
+    now.filter(|root| root.join("target/release/kebbie").is_file()).or(before)
+}
+
 // herdr installs a GitHub update into a new folder, so the root read before the update names the old kebbie: the update finishes on the folder herdr names now, and the link every config and the PATH reach kebbie by moves there.
 fn installed_root(before: Option<PathBuf>, now: Option<PathBuf>, home: Option<&Path>) -> Option<PathBuf> {
-    let root = now.filter(|root| root.join("target/release/kebbie").is_file()).or(before)?;
+    let root = new_root(before, now)?;
     if let Some(home) = home {
         let _ = relink_current(home, &root);
     }
@@ -187,6 +195,40 @@ fn finish_on_new_binary(claude_dir: &Path, root: Option<&Path>, progress: &Path)
         Some(Ok(output)) => output.lines().map(str::to_string).collect(),
         Some(Err(error)) => vec![format!("the new kebbie could not finish the update ({error}); this one does")].into_iter().chain(finish(claude_dir, Some(progress)).unwrap_or_else(|error| vec![error])).collect(),
         None => finish(claude_dir, Some(progress)).unwrap_or_else(|error| vec![error]),
+    }
+}
+
+// The new build reads config.toml as every command will once it runs, so a key it refuses or sets aside is known before any session or board moves to it; the lines are the keys it sets aside.
+pub fn reads_config(binary: &Path) -> Result<Vec<String>> {
+    let output = sh::run(&binary.to_string_lossy(), &["config", "--check"], None)?;
+    Ok(output.lines().filter_map(|line| line.strip_prefix(config::SET_ASIDE_LINE)).map(str::to_string).collect())
+}
+
+pub fn cannot_read(error: &str) -> String {
+    format!("The new kebbie cannot read config.toml ({})", error.trim())
+}
+
+// Runs before the current link moves to a new folder and before any session or board restarts; a build made in place already answers kebbie on PATH, so the lines say what stopped. The lead hears that, and hears of any key the build sets aside.
+fn refused_by(binary: &Path, tell: &mut impl FnMut(&str)) -> Option<Vec<String>> {
+    let read = reads_config(binary);
+    if let Some(said) = config_said(&read) {
+        tell(&said);
+    }
+    read.err().map(|error| vec![format!("{}; the update stopped before restarting any session or the board. Fix that key in config.toml, then run kebbie update --finish", cannot_read(&error))])
+}
+
+// What the lead hears, so it fixes the key before anyone finds a stopped board.
+fn config_said(read: &Result<Vec<String>>) -> Option<String> {
+    match read {
+        Err(error) => Some(format!("{}, so the update stopped before restarting any session or the board. Fix that key in config.toml, then run kebbie update --finish.", cannot_read(error))),
+        Ok(set_aside) if !set_aside.is_empty() => Some(format!("The new kebbie sets aside {} in config.toml and uses each key's default until you fix it: {}", if set_aside.len() == 1 { "a key" } else { "keys" }, set_aside.join("; "))),
+        Ok(_) => None,
+    }
+}
+
+fn tell_lead(text: &str) {
+    if let Err(error) = crate::messages::to_lead(crate::messages::ToLead::Notice, text) {
+        eprintln!("kebbie: could not tell the lead: {error}");
     }
 }
 
@@ -654,6 +696,31 @@ fn updated_claude_plugin(claude_dir: &Path, claude: &str, root: Option<&Path>, f
 mod tests {
     use super::*;
 
+    fn fake_kebbie(dir: &Path, script: &str) -> PathBuf {
+        let binary = dir.join(format!("kebbie-{}", script.len()));
+        crate::executable::write(&binary, format!("#!/bin/sh\n{script}\n")).unwrap();
+        binary
+    }
+
+    #[test]
+    fn an_update_moves_nothing_to_a_build_that_cannot_read_config_toml_and_tells_the_lead_which_key() {
+        let dir = crate::sh::test_dir("update-reads-config");
+        let refusing = fake_kebbie(&dir, "echo 'config.toml: disk.usable: must be the space the disk can really hold' >&2; exit 1");
+        let mut heard = Vec::new();
+        let lines = refused_by(&refusing, &mut |text: &str| heard.push(text.to_string())).expect("the update stops before any session or board moves");
+        assert!(lines[0].starts_with("The new kebbie cannot read config.toml") && lines[0].contains("disk.usable") && lines[0].contains("stopped before restarting"), "{lines:?}");
+        assert!(heard.len() == 1 && heard[0].contains("disk.usable") && heard[0].contains("kebbie update --finish"), "{heard:?}");
+        let setting_aside = fake_kebbie(&dir, "[ \"$1 $2\" = 'config --check' ] && echo 'set aside: config.toml: builds.slots: must be a whole number'");
+        heard.clear();
+        assert!(refused_by(&setting_aside, &mut |text: &str| heard.push(text.to_string())).is_none(), "a key set aside does not stop the update");
+        assert!(heard.len() == 1 && heard[0].contains("builds.slots"), "{heard:?}");
+        let run = include_str!("update.rs").split("pub fn run(").nth(1).unwrap();
+        assert!(run.find("refused_by(").unwrap() < run.find("installed_root(").unwrap(), "the check runs before the current link moves");
+        let reading = fake_kebbie(&dir, "exit 0");
+        heard.clear();
+        assert!(refused_by(&reading, &mut |text: &str| heard.push(text.to_string())).is_none() && heard.is_empty());
+    }
+
     #[test]
     fn an_update_herdr_installed_into_a_new_folder_finishes_there_and_moves_the_current_link() {
         let home = crate::sh::test_dir("update-relink");
@@ -674,7 +741,7 @@ mod tests {
         assert_eq!(link.canonicalize().unwrap(), new.canonicalize().unwrap());
         let source = include_str!("update.rs");
         let run = &source[source.find("pub fn run(").unwrap()..];
-        assert!(run[..run.find("\n}\n").unwrap()].contains("installed_root(root.clone(), kebbie_plugin().ok().as_ref().and_then(plugin_root)"), "the root is read again after herdr's own update");
+        assert!(run[..run.find("\n}\n").unwrap()].contains("let now = kebbie_plugin().ok().as_ref().and_then(plugin_root);") && run.contains("installed_root(root.clone(), now,"), "the root is read again after herdr's own update");
         let _ = std::fs::remove_dir_all(home);
     }
 

@@ -1350,13 +1350,14 @@ struct Rebuild {
     started: Option<SystemTime>,
     last: Option<SystemTime>,
     checked: Instant,
+    refused: Option<(Option<SystemTime>, Option<SystemTime>)>,
 }
 
 impl Rebuild {
     fn new() -> Self {
         let path = peers::installed_command().ok().map(PathBuf::from);
         let started = path.as_deref().and_then(built);
-        Self { path, started, last: started, checked: Instant::now() }
+        Self { path, started, last: started, checked: Instant::now(), refused: None }
     }
 
     fn ready(&mut self) -> bool {
@@ -1375,8 +1376,9 @@ impl Rebuild {
         now.is_some() && now != self.started
     }
 
-    fn restart(&self, app: &App) -> String {
-        let Some(path) = &self.path else { return "Cannot tell where kebbie's binary is".to_string() };
+    // A build that cannot read config.toml is refused once, and tried again when it or the file changes.
+    fn restart(&mut self, app: &App) -> Option<String> {
+        let Some(path) = self.path.clone() else { return Some("Cannot tell where kebbie's binary is".to_string()) };
         let column = match (app.page, app.column) {
             (Page::Areas, _) => "areas",
             (Page::Routines, _) => "routines",
@@ -1386,10 +1388,18 @@ impl Rebuild {
         };
         let task = app.selected_task().map(|item| item.name).unwrap_or_default();
         let state = format!("{column}\t{}\t{task}", app.backlog_selected);
+        let tried = (built(&path), std::fs::metadata(config::path()).and_then(|metadata| metadata.modified()).ok());
+        if self.refused == Some(tried) {
+            return None;
+        }
+        if let Err(error) = crate::update::reads_config(&path) {
+            self.refused = Some(tried);
+            return Some(format!("{}; this board stays on the kebbie it runs, and restarts once config.toml is fixed", crate::update::cannot_read(&error)));
+        }
         let _ = ratatui::crossterm::terminal::disable_raw_mode();
-        let error = renewal(path, &state).exec();
+        let error = renewal(&path, &state).exec();
         let _ = ratatui::crossterm::terminal::enable_raw_mode();
-        format!("Restarting on the rebuilt kebbie failed: {error}")
+        Some(format!("Restarting on the rebuilt kebbie failed: {error}"))
     }
 }
 
@@ -1653,8 +1663,7 @@ pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
                 pulse.waits(now);
             }
             log_pulse(pulse.check(now, || format!("hold {hold:?}, size {size:?}, drawn at {:?}, pending {:?}", resize.drawn, resize.pending)));
-            if app.may_restart() && ((std::mem::take(&mut app.restart_after_update) && rebuild.changed()) || rebuild.ready()) {
-                let error = rebuild.restart(&app);
+            if app.may_restart() && ((std::mem::take(&mut app.restart_after_update) && rebuild.changed()) || rebuild.ready()) && let Some(error) = rebuild.restart(&app) {
                 app.show_as(Err(error), true);
             }
             let typing = matches!(&app.mode, Mode::NewTask(new) if new.choice.is_none());

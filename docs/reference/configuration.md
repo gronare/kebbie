@@ -25,7 +25,7 @@ Rules:
 - A known key with a wrong value is set aside: every command still runs, with that key at its default and one line on stderr that names the file, the key and what it takes. `kebbie doctor`, `kebbie config` and the settings page fail on the file and name the key, and while a key in config.toml is set aside the hub's gates stay closed, as for a file that does not parse.
 - A key under `review`, `docs`, `tests`, `push` or `ci`, or `task.require_accept`, is never set aside: its default would let through a push or a review the file meant to hold, so a wrong value there stops the commands that read the file, as does a file that is not TOML.
 - Unknown keys inside an `[[actions]]` or `[[routines]]` entry are errors, since that entry says what kebbie runs: `kebbie doctor` names them, and every other command sets the whole entry aside, named by its place in the file.
-- `kebbie update` reads only `update.channel` from config.toml, so nothing else in the file stops an update.
+- `kebbie update` reads only `update.channel` from config.toml, so nothing else in the file stops it from building. Before it moves kebbie's current link to the new build and restarts any session or the board, it runs `kebbie config --check` on that build: when the build cannot read the file, the update stops there and the lead hears which key to fix, and when the build sets a key aside the lead hears which.
 - Either file may be a symlink. `kebbie config` and `kebbie doctor` show each link with its target, and `kebbie doctor` reports a broken one.
 
 ## Keys

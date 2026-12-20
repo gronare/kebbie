@@ -545,6 +545,19 @@ fn kebbie_config_edit_needs_a_terminal_and_writes_nothing_without_one() {
 }
 
 #[test]
+fn a_wrong_value_in_config_toml_is_set_aside_and_every_command_still_runs() {
+    let lab = Lab::new("config-set-aside");
+    fs::write(&lab.config, "[disk]\nusable = \"lots\"\n").unwrap();
+    let out = lab.run(&["config", "--get", "worktree.server_name"]);
+    assert!(out.status.success() && stderr(&out).contains("disk.usable: must be the space the disk can really hold") && stderr(&out).contains("set aside"), "{}", stderr(&out));
+    let checked = lab.run(&["config", "--check"]);
+    assert!(checked.status.success() && stdout(&checked).lines().any(|line| line.starts_with("set aside: ") && line.contains("disk.usable")), "{}", stdout(&checked));
+    assert!(!lab.run(&["config"]).status.success(), "kebbie config, where you look to fix it, still fails and names the key");
+    fs::write(&lab.config, "[disk\n").unwrap();
+    assert!(!lab.run(&["config", "--check"]).status.success(), "a build that cannot read the file says so");
+}
+
+#[test]
 fn a_skill_file_under_home_is_refused_when_home_is_not_set() {
     let lab = Lab::new("config-skill-home");
     fs::write(&lab.config, "[task]\nrules_skill = \"~/team/RULES.md\"\n").unwrap();

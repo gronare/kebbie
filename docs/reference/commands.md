@@ -1383,7 +1383,8 @@ These run from hooks, the herdr plugin and kebbie's own processes. You do not ru
 | `kebbie review --run` | The reviewer process `kebbie review` starts. |
 | `kebbie review --run --rules` | The read-only rules check the keeper starts for a task that asked for one before this version. |
 | `kebbie issue recheck --run <id>` | The checker the keeper starts after an update to recheck one kebbie issue. |
-| `kebbie update --finish` | The newly built binary, at the end of `kebbie update`. It stops the keeper first and starts it again on the new binary last. |
+| `kebbie config --check` | `kebbie update` and a board about to restart, on the newly built binary: it fails when that build cannot read config.toml, and prints each key it sets aside. When it fails, the update stops before it moves kebbie's current link or restarts any session or the board, and the lead hears which key to fix; a board stays on the binary it runs until the file is fixed. A build made in place answers kebbie on PATH already. |
+| `kebbie update --finish` | The newly built binary, at the end of `kebbie update`, once `kebbie config --check` passed on it. It stops the keeper first and starts it again on the new binary last. |
 | `kebbie keeper` | The keeper itself, as `kebbie keeper --start` starts it: a loop with no terminal that runs the routines and logs to `keeper.log`. |
 | `kebbie lead --renew-board` | `kebbie update`, to restart every running board, in any Space, on the new binary. |
 | `kebbie lead --revive-board --wait` | The background half of `kebbie lead --revive-board`, which waits for herdr's restore. |

@@ -40,6 +40,14 @@ pub(super) fn table(text: &str, source: &str) -> Result<Table> {
     text.parse().map_err(|error: toml::de::Error| format!("{source}: {}", error.to_string().trim()))
 }
 
+pub const SET_ASIDE_LINE: &str = "set aside: ";
+
+// What `kebbie config --check` prints: each key this build sets aside in config.toml, so an update or a board's restart learns, before it moves to a new build, whether that build reads the file.
+pub fn check_reads() -> Result<String> {
+    let (_, set_aside) = load_machine_setting_aside(&path())?;
+    Ok(set_aside.iter().map(|line| format!("{SET_ASIDE_LINE}{line}")).collect::<Vec<_>>().join("\n"))
+}
+
 pub fn propose_issues_enabled() -> Result<bool> {
     Ok(load_machine(&path())?.propose_issues.unwrap_or(DEFAULT_PROPOSE_ISSUES))
 }

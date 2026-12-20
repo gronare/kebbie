@@ -1020,6 +1020,7 @@ fn run(arguments: &Arguments) -> Result<String> {
         Some("journeys") => arguments.only("journeys", &["--host", "--port"]).and_then(|()| journey_page::cli(arguments.value("--host"), arguments.value("--port"))),
         Some("hub") => hub::cli(name, arguments.rest(2), arguments.value("--name")),
         Some("config") if name == Some("edit") => settings_page::edit(&cwd, arguments.value("--repo")),
+        Some("config") if arguments.flag("--check") => config::check_reads(),
         Some("config") => match arguments.value("--get") {
             Some(key) => config::get(key),
             None => config::show(&cwd, arguments.value("--repo")),
