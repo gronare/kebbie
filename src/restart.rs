@@ -1660,7 +1660,7 @@ mod tests {
         let reasons = ["Claude Code 2.1.325 → 2.1.326".to_string()];
         assert_eq!(restarted_said("lead", Agent::Claude, &reasons, &tasks::Started::Ready, false), "Restarted lead with a new conversation, as it ran older code (Claude Code 2.1.325 → 2.1.326) and had none to resume.");
         let lead = include_str!("lead.rs").split("\n#[cfg(test)]").next().unwrap();
-        assert!(lead.contains("Err(error) if error.starts_with(crate::agent::claude::RESUME_FAILED) => {\n            let fresh = tasks::new_session_id()?;\n            start_chat(&pane, Session::New(fresh.clone()), with_promises(None, true).as_deref(), Some(why))?;"), "a lead whose resume falls back to its shell starts a new conversation in the same pane");
+        assert!(lead.contains("Err(error) if error.starts_with(crate::agent::claude::RESUME_FAILED) => {\n                let fresh = tasks::new_session_id()?;\n                start_chat(&pane, Session::New(fresh.clone()), with_promises(None, true).as_deref(), Some(why))?;"), "a lead whose resume falls back to its shell starts a new conversation in the same pane");
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -1752,7 +1752,7 @@ mod tests {
         let start = &start[..start.find("\n}\n").unwrap()];
         let cd = start.find("cd_line(&dir)").expect("the pane's shell goes to the lead's folder");
         assert!(cd < start.find("Agent::Claude.start(").unwrap(), "herdr starts Claude where the shell is, so a lead started from a renamed or other folder would stay outside its own");
-        assert!(source[source.find("\nfn restart_locked(").unwrap()..].split("\n}\n").next().unwrap().contains("start_chat(&pane, session, first.as_deref(), Some(why))"), "L goes through start_chat");
+        assert!(source[source.find("\nfn restart_locked(").unwrap()..].split("\n}\n").next().unwrap().contains("prepare: || prepare_chat(session, first.as_deref(), Some(why)),"), "L goes through prepare_chat and launch_chat");
     }
 
     #[test]

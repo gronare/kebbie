@@ -805,6 +805,7 @@ fn run(arguments: &Arguments) -> Result<String> {
         Some("areas") => areas::print(),
         Some("routes") => Ok(routes::print(arguments.flag("--plain-http"))),
         Some("lead") if arguments.flag("--first") => lead::keep_first(),
+        Some("lead") if arguments.flag("--curtain") => lead::curtain(arguments.value("--why").unwrap_or(lead::UNNAMED_WHY)),
         Some("lead") if arguments.flag("--restart") => lead::restart(arguments.flag("--anyway"), arguments.flag("--fresh"), arguments.flag("--handover"), arguments.value("--why").unwrap_or(lead::UNNAMED_WHY)),
         Some("handover") => {
             let mut text = String::new();

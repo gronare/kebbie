@@ -66,8 +66,12 @@ pub fn roles_dir() -> Result<PathBuf> {
 }
 
 // herdr refuses a start line longer than the terminal's line limit, so Claude's settings go in as a file.
+pub fn settings_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.settings.json"))
+}
+
 pub fn write_settings(dir: &Path, name: &str, settings: &str) -> Result<PathBuf> {
-    let file = dir.join(format!("{name}.settings.json"));
+    let file = settings_path(dir, name);
     crate::state::write(&file, settings)?;
     Ok(file)
 }
@@ -411,44 +415,63 @@ fn cd_line(dir: &Path) -> String {
     format!("cd {}", crate::sh::quote(&dir.to_string_lossy()))
 }
 
-// herdr's agent start has no cwd and runs Claude where the pane's shell is, and herdr's restore uses the pane's last cwd, so the shell goes to the lead's folder first.
-fn start_chat(pane: &str, session: Session, first: Option<&str>, why: Option<&str>) -> Result<()> {
+// Everything a start of the lead's Claude needs, made before its old Claude ends, so the pane waits at its shell only while Claude itself starts.
+struct Launch {
+    session: Session,
+    args: Vec<String>,
+    settings: (PathBuf, String),
+    first: Option<String>,
+    state: PathBuf,
+}
+
+fn prepare_chat(session: Session, first: Option<&str>, why: Option<&str>) -> Result<Launch> {
     let (role, text) = role_file()?;
     let state = state_dir()?;
+    let profile = profile_in(&crate::profiles::dir(), config::lead_profile()?.as_deref()).unwrap_or_else(|error| {
+        eprintln!("kebbie: {error}; the lead starts on Claude Code's own model (kebbie doctor)");
+        None
+    });
+    // The settings file is written only at the start, as kebbie reads it to judge what the running lead was started with.
+    let settings = (settings_path(&roles_dir()?, LEAD_LABEL), with_advisor(&settings(&peers::kebbie_command()?), profile.as_ref(), &crate::advisor::chosen));
+    let args = chat_args(&role, &settings.0, &session, profile.as_ref(), first);
     let notice = crate::known::began_untold(LEAD_LABEL, &text, matches!(session, Session::Resume(_)));
     match why {
         Some(why) => hold_restarted(&state, &Restarted { session: session_id(&session).to_string(), why: why.to_string(), notice })?,
         None => notice.iter().for_each(|notice| crate::known::tell_resumed(LEAD_LABEL, notice)),
     }
-    let started = launch_chat(pane, &session, &role, first, &state);
+    Ok(Launch { session, args, settings, first: first.map(str::to_string), state })
+}
+
+fn start_chat(pane: &str, session: Session, first: Option<&str>, why: Option<&str>) -> Result<()> {
+    run_chat(pane, prepare_chat(session, first, why)?)
+}
+
+fn run_chat(pane: &str, launch: Launch) -> Result<()> {
+    let started = launch_chat(pane, &launch);
     // A failed start drops what it held, so no later start shows a restart that did not happen.
-    let untaken = take_restarted(&state, None);
+    let untaken = take_restarted(&launch.state, None);
     if started.is_ok() && let Some(untaken) = untaken {
         crate::known::tell_resumed(LEAD_LABEL, &untaken.context());
     }
     started
 }
 
-fn launch_chat(pane: &str, session: &Session, role: &Path, first: Option<&str>, state: &Path) -> Result<()> {
-    let profile = profile_in(&crate::profiles::dir(), config::lead_profile()?.as_deref()).unwrap_or_else(|error| {
-        eprintln!("kebbie: {error}; the lead starts on Claude Code's own model (kebbie doctor)");
-        None
-    });
-    let settings = write_settings(&roles_dir()?, LEAD_LABEL, &with_advisor(&settings(&peers::kebbie_command()?), profile.as_ref(), &crate::advisor::chosen))?;
-    let args = chat_args(role, &settings, session, profile.as_ref(), first);
-    if let Some(first) = first {
+// herdr's agent start has no cwd and runs Claude where the pane's shell is, and herdr's restore uses the pane's last cwd, so the shell goes to the lead's folder first.
+fn launch_chat(pane: &str, launch: &Launch) -> Result<()> {
+    if let Some(first) = &launch.first {
         crate::word::note_typed(first);
     }
-    tasks::wait_for_prompt(pane)?;
     let dir = lead_dir()?;
     if !shell_in(pane, &dir) {
+        tasks::wait_for_prompt(pane)?;
         herdr::run_in_pane(pane, &cd_line(&dir))?;
     }
-    if matches!(session, Session::New(_)) {
-        crate::usage::forget_lead_context(state);
+    crate::state::write(&launch.settings.0, &launch.settings.1)?;
+    if matches!(launch.session, Session::New(_)) {
+        crate::usage::forget_lead_context(&launch.state);
     }
-    Agent::Claude.start("lead", pane, &args.iter().map(String::as_str).collect::<Vec<_>>(), true)?;
-    crate::state::write(&session_file()?, session_id(session))
+    Agent::Claude.start("lead", pane, &launch.args.iter().map(String::as_str).collect::<Vec<_>>(), true)?;
+    crate::state::write(&session_file()?, session_id(&launch.session))
 }
 
 // Each cd typed into the chat pane is one more line drawn there, so a shell already in the lead's folder gets none.
@@ -799,21 +822,150 @@ fn restart_locked(anyway: bool, fresh: bool, handover: bool, why: &str) -> Resul
     if let Some(other) = held_elsewhere(session_id(&session), &pane)? {
         return Err(refused(&format!("its conversation {} still runs in pane {other}, and resuming it in {pane} would make two Claudes on one conversation; quit the one in {other}", session_id(&session))));
     }
-    if running {
-        Agent::Claude.end(&pane)?;
-    }
-    close_messages(places(&lead)?.messages.as_deref())?;
     let id = session_id(&session).to_string();
-    let (how, started) = match start_chat(&pane, session, first.as_deref(), Some(why)) {
-        Err(error) if error.starts_with(crate::agent::claude::RESUME_FAILED) => {
-            let fresh = tasks::new_session_id()?;
-            start_chat(&pane, Session::New(fresh.clone()), with_promises(None, true).as_deref(), Some(why))?;
-            (FRESH_AFTER_FAILED_RESUME, fresh)
-        }
-        other => other.map(|()| (how, id))?,
-    };
+    let messages = places(&lead)?.messages;
+    let state = state_dir()?;
+    let (how, started) = in_order(Steps {
+        prepare: || prepare_chat(session, first.as_deref(), Some(why)),
+        raise: || Curtain::raise(&lead, &pane, why),
+        end: || {
+            if running {
+                Agent::Claude.end(&pane)?;
+            }
+            close_messages(messages.as_deref())
+        },
+        start: |launch| match run_chat(&pane, launch) {
+            Err(error) if error.starts_with(crate::agent::claude::RESUME_FAILED) => {
+                let fresh = tasks::new_session_id()?;
+                start_chat(&pane, Session::New(fresh.clone()), with_promises(None, true).as_deref(), Some(why))?;
+                Ok((FRESH_AFTER_FAILED_RESUME, fresh))
+            }
+            other => other.map(|()| (how, id)),
+        },
+        still: |curtain: &Option<Curtain>| {
+            if curtain.is_some() {
+                wait_still(&pane);
+            }
+        },
+        drop_held: || drop(take_restarted(&state, None)),
+    })?;
     after_restart(&pane, &started, board.as_deref())?;
     Ok(format!("{RESTARTED} with its current role and settings, {how}."))
+}
+
+// A restart's steps, in the one order that keeps the user's view still: the start is made ready while the old Claude still runs, the curtain is up before it ends, and it comes down once the new one has drawn itself.
+struct Steps<P, R, E, S, W, D> {
+    prepare: P,
+    raise: R,
+    end: E,
+    start: S,
+    still: W,
+    drop_held: D,
+}
+
+fn in_order<L, C, T>(steps: Steps<impl FnOnce() -> Result<L>, impl FnOnce() -> C, impl FnOnce() -> Result<()>, impl FnOnce(L) -> Result<T>, impl FnOnce(&C), impl FnOnce()>) -> Result<T> {
+    let launch = (steps.prepare)()?;
+    let curtain = (steps.raise)();
+    if let Err(error) = (steps.end)() {
+        (steps.drop_held)();
+        return Err(error);
+    }
+    let started = (steps.start)(launch);
+    if started.is_ok() {
+        (steps.still)(&curtain);
+    }
+    drop(curtain);
+    started
+}
+
+const CURTAIN_TAB: &str = "restarting";
+const CURTAIN_LINE: &str = "kebbie is restarting the lead:";
+
+// A tab over the lead's chat while it restarts, closed when dropped; closing it shows the chat's tab again without moving the user to another Space.
+struct Curtain {
+    pane: String,
+}
+
+impl Curtain {
+    // Shown only to a user already looking at the lead's chat, as focusing a tab brings its Space to the front.
+    fn raise(lead: &str, chat: &str, why: &str) -> Option<Curtain> {
+        sweep_curtains(lead);
+        if !watched(lead, chat).unwrap_or(false) {
+            return None;
+        }
+        let curtain = Curtain { pane: herdr::create_tab(lead, &lead_dir().ok()?, CURTAIN_TAB).ok()? };
+        herdr::run_in_pane(&curtain.pane, &format!("exec {} lead --curtain --why {}", crate::sh::quote(&peers::kebbie_command().ok()?), crate::sh::quote(why))).ok()?;
+        let drawn = (0..40).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            herdr::read_pane(&curtain.pane).is_ok_and(|screen| screen.contains(CURTAIN_LINE))
+        });
+        if !drawn {
+            eprintln!("kebbie: the restart's curtain did not draw its line within 4 s, so the lead restarts in view");
+            return None;
+        }
+        herdr::focus_tab(&herdr::tab_of(&curtain.pane).ok().flatten()?).ok()?;
+        Some(curtain)
+    }
+}
+
+impl Drop for Curtain {
+    fn drop(&mut self) {
+        let _ = herdr::close_pane(&self.pane);
+    }
+}
+
+// A curtain left by a restart that was killed before it could close it goes at the next restart.
+fn sweep_curtains(lead: &str) {
+    let tabs = herdr::tabs_in(lead).unwrap_or_default();
+    let stale: Vec<&str> = tabs.iter().filter(|tab| tab["label"] == CURTAIN_TAB).filter_map(|tab| tab["tab_id"].as_str()).collect();
+    for pane in herdr::panes_in(lead).unwrap_or_default() {
+        if pane["tab_id"].as_str().is_some_and(|tab| stale.contains(&tab)) && let Some(pane) = pane["pane_id"].as_str() {
+            let _ = herdr::close_pane(pane);
+        }
+    }
+}
+
+fn watched(lead: &str, chat: &str) -> Result<bool> {
+    let front = herdr::workspaces()?.iter().any(|space| space["focused"] == true && workspace_id(space).as_deref() == Some(lead));
+    let tab = herdr::tab_of(chat)?;
+    Ok(front && herdr::tabs_in(lead)?.iter().any(|shown| shown["focused"] == true && shown["tab_id"].as_str() == tab.as_deref()))
+}
+
+// The curtain's own end, should the restart that raised it die before closing it: its tab runs it with exec, so the tab goes with it.
+const CURTAIN_LIFE: std::time::Duration = std::time::Duration::from_secs(120);
+
+// What the curtain's tab runs: the restart's one line on a cleared screen, until kebbie closes the tab.
+pub fn curtain(why: &str) -> Result<String> {
+    print!("\x1b[2J\x1b[H\x1b[?25l\n  {CURTAIN_LINE} {}.\n", why.trim_end_matches('.'));
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    std::thread::sleep(CURTAIN_LIFE);
+    Ok(String::new())
+}
+
+const STILL_LOOKS: usize = 4;
+const STILL_TRIES: usize = 20;
+
+// The curtain comes down once the resumed Claude has drawn its conversation and its SessionStart hooks have added their lines, or as soon as it starts working, as a lead at work never holds still.
+fn wait_still(pane: &str) {
+    let working = || herdr::agents().unwrap_or_default().iter().any(|agent| agent["pane_id"].as_str() == Some(pane) && agent["agent_status"] == "working");
+    still_with(|| herdr::read_pane(pane).ok(), working, || std::thread::sleep(std::time::Duration::from_millis(250)), STILL_LOOKS, STILL_TRIES);
+}
+
+fn still_with(mut look: impl FnMut() -> Option<String>, mut working: impl FnMut() -> bool, mut pause: impl FnMut(), quiet: usize, tries: usize) -> bool {
+    let (mut previous, mut same) = (None, 0);
+    for _ in 0..tries {
+        if working() {
+            return true;
+        }
+        let screen = look();
+        same = if screen.is_some() && screen == previous { same + 1 } else { 0 };
+        if same >= quiet {
+            return true;
+        }
+        previous = screen;
+        pause();
+    }
+    false
 }
 
 fn previous_session() -> Result<(Session, &'static str)> {
@@ -1188,10 +1340,13 @@ mod tests {
         let source = include_str!("lead.rs");
         let body = |name: &str| { let start = source.find(&format!("\nfn {name}(")).unwrap(); &source[start..start + source[start..].find("\n}\n").unwrap()] };
         assert!(body("restart_locked").starts_with("\nfn restart_locked(anyway: bool, fresh: bool, handover: bool, why: &str)"), "a restart cannot run without a reason");
-        assert_eq!(body("restart_locked").matches("start_chat(").count(), body("restart_locked").matches(", Some(why))").count(), "each start in a restart carries it");
-        let start = body("start_chat");
-        assert!(!start.contains("known::began(") && start.contains("began_untold(") && start.find("hold_restarted(").unwrap() < start.find("launch_chat(").unwrap(), "a restart's notice is held for the SessionStart hook, never typed into the lead's prompt once it is free");
-        assert!(start.contains("let untaken = take_restarted(&state, None);\n    if started.is_ok() && let Some(untaken) = untaken {"), "what the hook did not take is told after a start and dropped after a failed one");
+        let restart = body("restart_locked");
+        assert_eq!(restart.matches("start_chat(").count() + restart.matches("prepare_chat(").count(), restart.matches(", Some(why))").count(), "each start in a restart carries it");
+        let prepare = body("prepare_chat");
+        assert!(!prepare.contains("known::began(") && prepare.contains("began_untold(") && prepare.contains("hold_restarted("), "a restart's notice is held for the SessionStart hook, never typed into the lead's prompt once it is free");
+        assert!(body("start_chat").contains("run_chat(pane, prepare_chat("));
+        let run = body("run_chat");
+        assert!(run.find("launch_chat(").unwrap() < run.find("let untaken = take_restarted(&launch.state, None);\n    if started.is_ok() && let Some(untaken) = untaken {").unwrap(), "what the hook did not take is told after a start and dropped after a failed one");
         assert!(body("launch_chat").contains("if !shell_in(pane, &dir) {"), "a shell already in the lead's folder gets no cd line typed");
         let main = include_str!("main.rs");
         assert!(main.contains("arguments.value(\"--why\").unwrap_or(lead::UNNAMED_WHY)"), "kebbie lead --restart run by hand still says why");
@@ -1910,6 +2065,81 @@ mod tests {
         assert_eq!(held_in(&agents, "s1", "p_chat", |_| argv(&["claude", "-p", "--resume", "s1", "--fork-session"])), None, "a side fork reads it");
         assert_eq!(held_in(&agents, "s1", "p_chat", |_| None), None, "a pane at its shell holds nothing");
         assert_eq!(held_in(&agents, "s2", "p_chat", |_| argv(&["claude"])), None);
+    }
+
+    struct Drawn<'a>(&'a std::cell::RefCell<Vec<&'static str>>);
+
+    impl Drop for Drawn<'_> {
+        fn drop(&mut self) {
+            self.0.borrow_mut().push("lower");
+        }
+    }
+
+    fn restart_with(end: Result<()>, start: Result<()>) -> (Result<()>, Vec<&'static str>) {
+        let done = std::cell::RefCell::new(Vec::new());
+        let step = |name| done.borrow_mut().push(name);
+        let result = in_order(Steps {
+            prepare: || {
+                step("prepare");
+                Ok(())
+            },
+            raise: || {
+                step("raise");
+                Drawn(&done)
+            },
+            end: || {
+                step("end");
+                end
+            },
+            start: |()| {
+                step("start");
+                start
+            },
+            still: |_: &Drawn| step("still"),
+            drop_held: || step("drop held"),
+        });
+        (result, done.into_inner())
+    }
+
+    #[test]
+    fn a_restart_readies_the_new_claude_and_raises_the_curtain_before_the_old_one_ends() {
+        let (result, done) = restart_with(Ok(()), Ok(()));
+        assert!(result.is_ok());
+        assert_eq!(done, ["prepare", "raise", "end", "start", "still", "lower"], "nothing slow runs while the lead's pane is at its shell, and the curtain comes down once the new Claude is still");
+    }
+
+    #[test]
+    fn a_restart_that_cannot_end_the_old_claude_drops_its_held_reason_and_lowers_the_curtain() {
+        let (result, done) = restart_with(Err("still running".to_string()), Ok(()));
+        assert!(result.is_err());
+        assert_eq!(done, ["prepare", "raise", "end", "drop held", "lower"]);
+        let (result, done) = restart_with(Ok(()), Err("did not start".to_string()));
+        assert!(result.is_err());
+        assert_eq!(done, ["prepare", "raise", "end", "start", "lower"], "a failed start lifts the curtain at once");
+    }
+
+    #[test]
+    fn the_leads_settings_file_changes_only_once_its_old_claude_has_ended() {
+        let source = include_str!("lead.rs");
+        let body = |name: &str| { let start = source.find(&format!("\nfn {name}(")).unwrap(); &source[start..start + source[start..].find("\n}\n").unwrap()] };
+        assert!(!body("prepare_chat").contains("write(") && body("launch_chat").contains("crate::state::write(&launch.settings.0, &launch.settings.1)?"), "a restart that cannot end the old lead leaves the file it was started with");
+    }
+
+    #[test]
+    fn the_curtain_waits_for_the_resumed_claude_to_stop_drawing() {
+        let screens = ["shell", "conversation", "conversation", "conversation + hook line", "conversation + hook line", "conversation + hook line", "conversation + hook line"];
+        let mut looks = screens.iter().map(|screen| Some(screen.to_string()));
+        let mut seen = 0;
+        assert!(still_with(|| { seen += 1; looks.next().flatten() }, || false, || {}, 3, 20));
+        assert_eq!(seen, screens.len(), "a hook line that comes late starts the wait again");
+        let mut drawing = (0..).map(|at| Some(format!("frame {at}")));
+        let mut waited = 0;
+        assert!(!still_with(|| drawing.next().flatten(), || false, || waited += 1, 3, STILL_TRIES), "a screen that never settles ends the wait");
+        assert_eq!(waited, STILL_TRIES, "the curtain is up for a bounded time");
+        assert!(!still_with(|| None, || false, || {}, 3, 20), "an unreadable pane is never still");
+        let looked = std::cell::Cell::new(0);
+        assert!(still_with(|| { looked.set(looked.get() + 1); Some(format!("turn {}", looked.get())) }, || looked.get() >= 2, || {}, 3, 20), "a lead that starts working, on a handover's first prompt or a queued message, lifts the curtain at once");
+        assert_eq!(looked.get(), 2);
     }
 
     #[test]
