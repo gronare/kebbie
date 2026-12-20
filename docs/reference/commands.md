@@ -790,7 +790,7 @@ It is refused when the id is taken or config.toml does not parse.
 | `kebbie lead --toggle-chat` | Hide the lead's chat so the board takes the whole width, or show it again. |
 | `kebbie focus` | In the lead Space, move focus between the board and the lead's chat. From any other Space, go to the lead's chat. A hidden chat is shown first. |
 | `kebbie away [on\|off]` | Away mode. Yours only. |
-| `kebbie decide <task> <answer>` | The lead's own answer to a task's question about how, whether or not you are here. |
+| `kebbie decide <task> <answer>` | The lead's own answer to a task's question about how, whether or not you are here; refused on a plan, a mock, a project's open question and a key. |
 | `kebbie choose <task> <n> --prompt <id>` | Answer the prompt a task's Claude or Codex shows in its own pane with option `<n>` or the key it shows. See [below](#kebbie-choose). |
 | `kebbie defer <task>` | The lead keeps a task's question for you while you are away. |
 | `kebbie notify <text>` | Run `notify.command` with this text as a `summary` event. You or the lead only. |
@@ -822,7 +822,7 @@ It is refused when the id is taken or config.toml does not parse.
 
 `kebbie lead --toggle-chat` keeps the chat running and takes you to the lead Space. herdr's `kebbie.chat` action runs it.
 
-`kebbie decide` closes the question on the board and records it, for your summary when you are away.
+`kebbie decide` closes the question on the board and records it, for your summary when you are away. A plan to approve, a mock to review, a question a project's plan leaves to you and a key are yours alone, so it refuses them and they wait for you on the board, kept with `kebbie defer` while you are away.
 
 `kebbie tell --force` clears the draft from the receiver's input box, logged word for word (`ctrl+y` in its pane brings it back). Then it types what is held for that session and the new message, in order, as one prompt.
 
@@ -897,7 +897,7 @@ It is yours, or the lead's on your explicit choice. The lead's settings do not a
 | `kebbie stages "<title>:<requirement>" …` | The task's stages, for a change that reaches production in steps. See [`kebbie stages`](#kebbie-stages-name-titlerequirement-). |
 | `kebbie obstacle [--on <work>] <text>` | Raise an obstacle on the task's own path. See [below](#kebbie-obstacle---on-work-text). |
 | `kebbie found` | What tasks noticed outside their work, under Found by tasks. See [below](#kebbie-found---json). |
-| `kebbie answered <task> [<your answer>]` | The task's question was settled elsewhere, dropped, or sent back to be asked again; with your answer, given in the lead's chat this turn, it reaches the task as yours. |
+| `kebbie answered <task> [--asked "<your words>"] [<your answer>]` | The task's question was settled elsewhere, dropped, or sent back to be asked again; with your answer, given in the lead's chat this turn, it reaches the task as yours. |
 | `kebbie tell <to> <text>` | Message another session: a task (every half of it), `task@repo`, or `lead`. `kebbie tell <to> -` reads the message from stdin. Held while the receiver waits for an answer, and logged. Held behind the receiver's question, the sender is told it goes through once you answer, or you or the lead run `kebbie release <to>`, and the receiver's row shows `held: N messages`. Any session on the machine can send one: a task's own, run in its worktree or its temp folder under `/tmp/kebbie-<uid>`, is the task's; from outside a task or the lead it arrives as from `a Claude session in <dir>`, `a Codex session in <dir>` or `a shell in <dir>`. |
 
 `kebbie routine ok` is refused outside a routine's task, from anyone but that task's Claude, and while the task has changes or commits.
@@ -911,7 +911,7 @@ It is yours, or the lead's on your explicit choice. The lead's settings do not a
 - `--mock <url>` shows you a mockup instead, with a line on what it shows and no options: the board draws Mock to review under the task with the threads you left open in it, the task's menu opens the mock with `o` and calls it done with `y`, and your phone shows the same with Done. The keeper reads the mock's comments every two minutes through a Claude with no user settings, one turn and read_comments allowed, so the run ends with the tool's result before any model reads a comment, and sends the task each new or changed open thread by its id and comment count. A reading that fails shows on the row as failed.
 - kebbie refuses a plan's text without a blank line and a brief under its first line, with a first line over 300 characters or a brief over 4,000, or with commit ids, file paths or backticks, and names each thing to fix.
 
-`kebbie answered` marks the question `answered through the lead`, and a `kebbie tell` to that task is no longer held. When you answered in the lead's chat, the lead runs `kebbie answered <task> "<what you answered>"` in that same turn: your answer then reaches the task as yours, your own words beside the lead's reading of them, and the question leaves the board; with a question open in two halves of the task it names one as task@repo; a key a task asked for is still set on the board. Without your word in that turn, or with no answer after the task, it only marks the question as above. A project lead runs it only on its own question, with your answer after its address, as above. The question stays on the board, and your answer there still reaches the task as yours, until the task reports anything but `needs-you` or a turn starts after its turn on that message.
+`kebbie answered` marks the question `answered through the lead`, and a `kebbie tell` to that task is no longer held. When you answered in the lead's chat, the lead runs `kebbie answered <task> "<what you answered>"` in that same turn: your answer then reaches the task as yours, your own words beside the lead's reading of them, and the question leaves the board; for a plan, a mock or a project's open question the lead also quotes, with `--asked`, your words in that message that decide it, three words or more, and without them kebbie refuses, so a question you only asked about it leaves it open; with a question open in two halves of the task it names one as task@repo; a key a task asked for is still set on the board. Without your word in that turn, or with no answer after the task, it only marks the question as above. A project lead runs it only on its own question, with your answer after its address, as above. The question stays on the board, and your answer there still reaches the task as yours, until the task reports anything but `needs-you` or a turn starts after its turn on that message.
 
 ### `kebbie obstacle [--on <work>] <text>`
 

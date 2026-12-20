@@ -105,7 +105,7 @@ kebbie's settings for the lead do not allow `kebbie choose`, so Claude Code asks
 
 Away mode lets the lead keep tasks moving while you are gone, without deciding things that are yours. The line it draws is between **how** and **what**:
 
-- A question about method, such as which library, which structure or what order, the lead settles as it does while you are here: with `kebbie decide` when it is on the board. kebbie passes the answer to the task as the lead's call and records it for your summary.
+- A question about method, such as which library, which structure or what order, the lead settles as it does while you are here: with `kebbie decide` when it is on the board. kebbie passes the answer to the task as the lead's call and records it for your summary. A plan, a mock or a question a project's plan leaves to you is never a question of method: kebbie refuses to let the lead decide one, here or away.
 - A question about intent, such as scope, behaviour, a trade-off that is yours or a plan to approve, the lead keeps for you with `kebbie defer`.
 - kebbie and the lead push only what your push permissions allow.
 

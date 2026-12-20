@@ -72,14 +72,19 @@ fn new_turn(state: &Path) {
 
 // Whether the user's live word holds the quote, whitespace and case aside; a match counts as a use of the word.
 pub fn quoted_in(state: &Path, quote: &str, action: &str, now: u64) -> bool {
-    let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-    let quote = plain(quote);
     let Some(word) = live_in(state, now) else { return false };
-    let holds = quote.split(' ').count() >= QUOTED_WORDS && plain(&word.text).contains(&quote);
+    let holds = holds(&word.text, quote);
     if holds {
         used(state, &word, action, now);
     }
     holds
+}
+
+// Whether the user's words hold the quote, whitespace and case aside, and it is long enough to carry a request.
+pub fn holds(word: &str, quote: &str) -> bool {
+    let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let quote = plain(quote);
+    quote.split(' ').count() >= QUOTED_WORDS && plain(word).contains(&quote)
 }
 
 // A quote shorter than this could stand in any prompt, so it carries no request of the user's.

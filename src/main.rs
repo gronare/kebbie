@@ -325,7 +325,8 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
   kebbie notify <text>            run notify.command with this text (KEBBIE_EVENT=summary): the lead's word to the user
                                   when they are away; tasks that need you or are ready, and questions, notify by themselves
   kebbie decide <task> <answer>   the lead's own answer to a task's question about how, not what, whether or not you
-                                  are here; it closes the question on the board and is recorded for your return when away
+                                  are here; it closes the question on the board and is recorded for your return when away;
+                                  refused on a plan, a mock and a project's open question, which are the user's alone
   kebbie choose <task> <n> --prompt <id>
                                   answer the prompt a task's Claude or Codex shows in its own pane (a permission or trust
                                   question, a Codex approval) with option <n> or the key it shows in brackets, as kebbie
@@ -871,8 +872,9 @@ fn run(arguments: &Arguments) -> Result<String> {
         }
         Some("answered") => {
             let to = name.ok_or("kebbie answered needs the task whose question is settled")?;
-            let answer: Vec<String> = std::env::args().skip_while(|argument| argument != "answered").skip(2).collect();
-            questions::answered(to, &answer.join(" "))
+            let mut answer: Vec<String> = std::env::args().skip_while(|argument| argument != "answered").skip(2).collect();
+            let asked = answer.iter().position(|argument| argument == "--asked").map(|at| answer.drain(at..(at + 2).min(answer.len())).nth(1).ok_or("kebbie answered --asked needs the user's words deciding it"));
+            questions::answered(to, &answer.join(" "), asked.transpose()?.as_deref())
         }
         Some("decide") => {
             let to = name.ok_or("kebbie decide needs the task whose question you answer")?;

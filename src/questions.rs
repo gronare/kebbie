@@ -317,7 +317,10 @@ pub fn question_copy(message: &Message, away: bool) -> String {
         return format!("{} shows the user a mock to comment in: {} It waits as Mock to review under the task until the user calls it done; it is theirs alone, so neither decide nor defer it.", message.from, message.text);
     }
     let plan = question.plan.as_ref().map(|plan| format!(" The plan: {plan}.")).unwrap_or_default();
-    let then = if away {
+    let then = if let Some(what) = users_alone(message) {
+        let keep = if away { format!(" The user is away: keep it for them with kebbie defer {}.", message.from) } else { String::new() };
+        format!(" It is {what}, the user's alone, never yours to decide: in a discussion about it, answer what they ask and leave it open; when their message decides it, pass their words on with kebbie answered {from} --asked \"<their words deciding it, verbatim>\" \"<your reading>\".{keep}", from = message.from)
+    } else if away {
         format!(" The user is away: settle a question of method with kebbie decide {from} \"<answer>\", and keep one of intent for them with kebbie defer {from}.", from = message.from)
     } else {
         format!(" A question of method you settle with kebbie decide {from} \"<answer>\"; one of intent the user answers on the board.", from = message.from)
@@ -700,13 +703,13 @@ fn of_task(question: &Message, to: &str) -> bool {
 }
 
 // For a question the user settled elsewhere, in the task's Space or through the lead: it stays tappable until the task's turn on that answer is over.
-pub fn answered(to: &str, answer: &str) -> Result<String> {
+pub fn answered(to: &str, answer: &str, asked: Option<&str>) -> Result<String> {
     let caller = crate::permit::caller();
     let word = if caller == crate::permit::Caller::Lead && !answer.trim().is_empty() { crate::word::live()? } else { None };
     let sessions = peers::sessions().unwrap_or_default();
     let dir = state_dir()?;
     let _lock = Lock::take_in(&dir, true)?;
-    let said = answered_in(&dir, &caller, to, answer, word.as_ref(), &mut |question, text| tell_answer(question, text, &sessions))?;
+    let said = answered_in(&dir, &caller, to, (answer, asked), word.as_ref(), &mut |question, text| tell_answer(question, text, &sessions))?;
     if word.is_some() {
         crate::word::lift(caller, "answered")?;
     }
@@ -728,12 +731,13 @@ fn tell_answer(question: &Message, text: &str, sessions: &[peers::Session]) -> R
 }
 
 // What the task reads when the lead passes on the user's chat answer: the user's own words beside the lead's reading of them.
-fn chat_answer_text(question: &Message, word: &str, reading: &str) -> String {
-    format!("The user's answer to \"{}\", given in the lead's chat: \"{}\". The lead reads it as: {reading}", crate::plan_brief::title(&question.text), word.trim())
+fn chat_answer_text(question: &Message, word: &str, asked: Option<&str>, reading: &str) -> String {
+    let deciding = asked.map(|quote| format!(" Their words deciding it: \"{}\".", quote.trim())).unwrap_or_default();
+    format!("The user's answer to \"{}\", given in the lead's chat: \"{}\".{deciding} The lead reads it as: {reading}", crate::plan_brief::title(&question.text), word.trim())
 }
 
 // The user and the lead settle any question; a task only its own, so no session hides another's question from the user; a project lead its own, by writing down the answer the user gave it in its chat; the lead, while the user's word in its chat is live, passes that word on as the user's answer.
-fn answered_in(dir: &Path, caller: &crate::permit::Caller, to: &str, answer: &str, word: Option<&crate::word::Word>, send: &mut dyn FnMut(&Message, &str) -> Result<String>) -> Result<String> {
+fn answered_in(dir: &Path, caller: &crate::permit::Caller, to: &str, (answer, asked): (&str, Option<&str>), word: Option<&crate::word::Word>, send: &mut dyn FnMut(&Message, &str) -> Result<String>) -> Result<String> {
     use crate::permit::Caller;
     let own = match caller {
         Caller::User | Caller::Lead => None,
@@ -764,10 +768,15 @@ fn answered_in(dir: &Path, caller: &crate::permit::Caller, to: &str, answer: &st
     if heard.len() > 1 {
         return Err(format!("{} each have a question open; name one as task@repo, so the user's answer reaches the question it answers", heard.iter().map(|question| question.from.as_str()).collect::<Vec<_>>().join(" and ")));
     }
+    let said_now = word.map(|word| word.text.as_str()).unwrap_or_default();
+    if let Some(question) = heard.iter().find(|question| users_alone(question).is_some() && !asked.is_some_and(|quote| crate::word::holds(said_now, quote))) {
+        let what = users_alone(question).unwrap_or_default();
+        return Err(format!("{from}'s question is {what}, which is the user's alone: kebbie passes your reading on as their answer only beside their own words in this turn's message that decide it. Add --asked \"<their words deciding it, verbatim, three words or more>\"; when they only asked about it or discuss it, answer them and leave the question open.", from = question.from));
+    }
     let mut told = Vec::new();
     for question in &heard {
-        let word = word.map(|word| word.text.as_str()).unwrap_or_default();
-        told.push(format!("{}: {}", question.from, send(question, &chat_answer_text(question, word, answer.trim()))?));
+        let deciding = asked.filter(|_| users_alone(question).is_some());
+        told.push(format!("{}: {}", question.from, send(question, &chat_answer_text(question, said_now, deciding, answer.trim()))?));
     }
     for question in &relayed {
         messages::append_in(dir, &json!({ "id": question.id, "at": messages::now(), "state": "relayed" }), messages::ROTATE_BYTES)?;
@@ -800,6 +809,20 @@ fn settles_for(state: &Path, caller: &crate::permit::Caller, from: &str, away: b
     lead_settles(&crate::permit::for_tasks(state, caller, &[from.to_string()]), away, false)
 }
 
+// A question kebbie knows is the user's to settle, whatever the lead reads into their words.
+fn users_alone(question: &Message) -> Option<&'static str> {
+    let asked = question.question.as_ref()?;
+    if asked.plan.is_some() {
+        Some("a plan to approve")
+    } else if asked.mock.is_some() {
+        Some("a mock to review")
+    } else if asked.open_question.is_some() {
+        Some("a question the project's plan leaves to the user")
+    } else {
+        None
+    }
+}
+
 // A bare task name must not pick one half's question when both halves wait on one.
 fn open_from(open: &[&Message], to: &str) -> Result<Message> {
     let found: Vec<&&Message> = open.iter().filter(|question| of_task(question, to)).collect();
@@ -821,19 +844,30 @@ pub fn decide(to: &str, answer: &str) -> Result<String> {
         lead_settles(&caller, away, false)?;
     }
     let sessions = peers::sessions()?;
-    let _lock = Lock::take(true)?;
-    let messages = messages::load();
+    let dir = state_dir()?;
+    let _lock = Lock::take_in(&dir, true)?;
+    decide_in(&dir, &caller, away, to, answer, &mut |question, text| {
+        let task = sessions.iter().find(|session| session.address == question.from).ok_or_else(|| format!("{} has no session to answer", question.from))?;
+        Ok(messages::send_locked(LEAD_LABEL, &[task], text, &sessions, Some(&question.id), Some("decision"))?.join(" "))
+    })
+}
+
+fn decide_in(dir: &Path, caller: &crate::permit::Caller, away: bool, to: &str, answer: &str, send: &mut dyn FnMut(&Message, &str) -> Result<String>) -> Result<String> {
+    let messages = messages::load_in(dir);
     let question = open_from(&open_now(&messages), to)?;
     if question.kind.as_deref() == Some(crate::secrets::KIND) {
         return Err(format!("{} asks the user for a key, which only they fill in on the board; leave the question to them", question.from));
     }
-    settles_for(&state_dir()?, &caller, &question.from, away)?;
-    let task = sessions.iter().find(|session| session.address == question.from).ok_or_else(|| format!("{} has no session to answer", question.from))?;
+    if let Some(what) = users_alone(&question) {
+        let keep = if away { format!(" The user is away: keep it for them with kebbie defer {}.", question.from) } else { String::new() };
+        return Err(format!("{from}'s question is {what}, which is the user's alone and never a question of method, so kebbie decide does not settle it. While they discuss it with you, answer what they asked and leave the question open. When their message in this turn decides it, pass their words on as theirs with kebbie answered {from} --asked \"<their words deciding it, verbatim>\" \"<your reading of them>\".{keep}", from = question.from));
+    }
+    settles_for(dir, caller, &question.from, away)?;
     let text = format!("Your question is about how to build it, so this is the lead's call, not the user's: {}", answer.trim());
-    let report = messages::send_locked(LEAD_LABEL, &[task], &text, &sessions, Some(&question.id), Some("decision"))?;
-    crate::phase::record(&state_dir()?, &question.from, "decide", &crate::phase::Event::Answered);
+    let report = send(&question, &text)?;
+    crate::phase::record(dir, &question.from, "decide", &crate::phase::Event::Answered);
     let recorded = if away { "Recorded as your call for the user's return." } else { "Recorded as your call; it left the board." };
-    Ok(format!("{} {recorded}", report.join(" ")))
+    Ok(format!("{report} {recorded}"))
 }
 
 // A what-question the lead keeps for the user while they are away; it stays on the board, and their return brief lists it first.
@@ -1032,9 +1066,13 @@ mod tests {
         let messages = log(&[record("q1", 10, "billing@web", &asked(), Some("vault:Projects/billing.md"), Some(5000))]);
         let here = question_copy(&messages[0], false);
         assert!(here.starts_with("billing@web asks the user: Which queue should retries use? Options: Sidekiq: reuse the jobs we have; Solid Queue (recommended): one less service."), "{here}");
-        assert!(here.contains("The plan: vault:Projects/billing.md.") && here.contains("kebbie decide billing@web \"<answer>\"") && here.ends_with("the user answers on the board."), "{here}");
+        assert!(here.contains("The plan: vault:Projects/billing.md.") && here.contains("a plan to approve, the user's alone") && here.contains("kebbie answered billing@web --asked") && !here.contains("kebbie decide"), "{here}");
         assert!(!here.contains("kebbie defer"), "{here}");
         let away = question_copy(&messages[0], true);
+        assert!(away.contains("kebbie defer billing@web") && !away.contains("kebbie decide"), "{away}");
+        let method = log(&[record("q2", 10, "billing@web", &asked(), None, None)]);
+        assert!(question_copy(&method[0], false).contains("kebbie decide billing@web \"<answer>\""), "a question of method is still the lead's to decide");
+        let away = question_copy(&method[0], true);
         assert!(away.contains("kebbie decide billing@web \"<answer>\"") && away.contains("kebbie defer billing@web"), "{away}");
     }
 
@@ -1079,7 +1117,7 @@ mod tests {
         assert!(settles_for(&state, &Caller::Lead, "search@api", false).is_ok() && settles_for(&state, &Caller::User, "cart@api", false).is_err());
         let source = include_str!("questions.rs");
         let decide = &source[source.find("pub fn decide(").unwrap()..source.find("pub fn defer(").unwrap()];
-        let (checked, sent) = (decide.find("settles_for(&state_dir()?, &caller, &question.from, away)?;").unwrap(), decide.find("messages::send_locked(").unwrap());
+        let (checked, sent) = (decide.find("settles_for(dir, caller, &question.from, away)?;").unwrap(), decide.find("send(&question, &text)").unwrap());
         assert!(checked < sent, "decide answers the task only once settles_for let the caller");
         std::fs::remove_dir_all(state).unwrap();
     }
@@ -1100,6 +1138,48 @@ mod tests {
         assert!(open_from(&open_kept, "payments").is_err());
     }
 
+    #[test]
+    fn the_lead_cannot_settle_a_plan_a_mock_or_a_projects_open_question_as_its_own_call_while_the_user_discusses_it() {
+        let dir = crate::sh::test_dir("decide-users-alone");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let plan = record("p1", 10, "cards@kebbie", &parse(&[], None, true, "Approve the card plan.").unwrap(), Some("vault:Projects/cards.md"), None);
+        let mock: Value = serde_json::from_str(r#"{"id":"m1","at":11,"from":"refunds@web","to":"you","text":"The refunds page https://claude.ai/artifact/abc","state":"asked","question":{"options":[{"label":"Done","meaning":"done"}],"recommend":0,"mock":"https://claude.ai/artifact/abc"}}"#).unwrap();
+        let mut spec = record("o1", 12, "shop.lead", &asked(), None, None);
+        spec["question"]["open_question"] = json!("Card or invoice?");
+        for line in [plan, mock, spec, record("q1", 13, "billing@web", &asked(), None, None)] {
+            messages::append_in(&dir, &line, messages::ROTATE_BYTES).unwrap();
+        }
+        let lead = crate::permit::Caller::Lead;
+        for (to, what) in [("cards@kebbie", "a plan to approve"), ("refunds@web", "a mock to review"), ("shop.lead", "a question the project's plan leaves to the user")] {
+            for away in [false, true] {
+                let refused = decide_in(&dir, &lead, away, to, "Reject the plan and end the task", &mut no_send).unwrap_err();
+                assert!(refused.contains(what) && refused.contains("kebbie answered"), "{to}: {refused}");
+            }
+        }
+        assert_eq!(open(&messages::load_in(&dir), |_| None).len(), 4, "every refused question still waits for the user");
+        let mut sent = Vec::new();
+        decide_in(&dir, &lead, false, "billing@web", "Solid Queue", &mut |question, text| {
+            sent.push((question.id.clone(), text.to_string()));
+            Ok("delivered".to_string())
+        }).unwrap();
+        assert_eq!(sent.len(), 1, "a question of method is still the lead's call");
+        let challenge = crate::word::Word { text: "so why make a card that needs me in the first place then, if thats your answr".to_string(), at: 1, source: crate::word::Source::Chat };
+        for asked in [None, Some("end the task"), Some("why")] {
+            let refused = answered_in(&dir, &lead, "cards@kebbie", ("Rejected; end the task", asked), Some(&challenge), &mut no_send).unwrap_err();
+            assert!(refused.contains("--asked"), "the lead's reading of a question never closes a plan as the user's answer: {asked:?}");
+        }
+        let decided = crate::word::Word { text: "Fine, reject the plan and close the task.".to_string(), at: 1, source: crate::word::Source::Chat };
+        let mut sent = Vec::new();
+        answered_in(&dir, &lead, "cards@kebbie", ("Rejected", Some("reject the plan")), Some(&decided), &mut |question, text| {
+            sent.push((question.id.clone(), text.to_string()));
+            Ok("delivered".to_string())
+        }).unwrap();
+        assert_eq!(sent[0].0, "p1");
+        assert!(sent[0].1.contains("Their words deciding it: \"reject the plan\".") && sent[0].1.ends_with("The lead reads it as: Rejected"), "{}", sent[0].1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     fn no_send(_: &Message, _: &str) -> Result<String> {
         panic!("only the lead with the user's live word passes an answer on")
     }
@@ -1113,13 +1193,13 @@ mod tests {
             messages::append_in(&dir, &line, messages::ROTATE_BYTES).unwrap();
         }
         let lead = crate::permit::Caller::Lead;
-        let said = answered_in(&dir, &lead, "pin-hub@gitops", "Move the tag", None, &mut no_send).unwrap();
+        let said = answered_in(&dir, &lead, "pin-hub@gitops", ("Move the tag", None), None, &mut no_send).unwrap();
         assert!(said.contains("not live"), "without the user's word the lead's reading is not theirs: {said}");
         let word = crate::word::Word { text: "yes, push it".to_string(), at: 1, source: crate::word::Source::Chat };
-        let both = answered_in(&dir, &lead, "pin-hub", "Move the tag", Some(&word), &mut no_send).unwrap_err();
+        let both = answered_in(&dir, &lead, "pin-hub", ("Move the tag", None), Some(&word), &mut no_send).unwrap_err();
         assert!(both.contains("name one as task@repo"), "one answer never goes to both halves' questions: {both}");
         let mut sent = Vec::new();
-        let said = answered_in(&dir, &lead, "pin-hub@gitops", "  Move the tag ", Some(&word), &mut |question, text| {
+        let said = answered_in(&dir, &lead, "pin-hub@gitops", ("  Move the tag ", None), Some(&word), &mut |question, text| {
             sent.push((question.id.clone(), text.to_string()));
             Ok("delivered".to_string())
         }).unwrap();
@@ -1128,13 +1208,13 @@ mod tests {
         assert_eq!(sent[0].0, "q1");
         assert!(sent[0].1.contains("\"yes, push it\"") && sent[0].1.ends_with("The lead reads it as: Move the tag"), "the task reads the user's own words beside the lead's reading: {}", sent[0].1);
         let mut none = Vec::new();
-        let said = answered_in(&dir, &lead, "billing", "set it", Some(&word), &mut |question, _| {
+        let said = answered_in(&dir, &lead, "billing", ("set it", None), Some(&word), &mut |question, _| {
             none.push(question.id.clone());
             Ok(String::new())
         }).unwrap();
         assert!(none.is_empty() && said.contains("answered through the lead"), "a key is never answered from the chat: {said}");
         let mut none = Vec::new();
-        let agent = answered_in(&dir, &crate::permit::Caller::Agent, "pin-hub@kebbie-hub", "Move the tag", Some(&word), &mut |question, _| {
+        let agent = answered_in(&dir, &crate::permit::Caller::Agent, "pin-hub@kebbie-hub", ("Move the tag", None), Some(&word), &mut |question, _| {
             none.push(question.id.clone());
             Ok(String::new())
         });
@@ -1152,10 +1232,10 @@ mod tests {
             messages::append_in(&dir, &line, messages::ROTATE_BYTES).unwrap();
         }
         let shop = crate::permit::Caller::ProjectLead("shop".to_string());
-        assert!(answered_in(&dir, &shop, "shop.lead", "  ", None, &mut no_send).unwrap_err().contains("Write down what the user answered"));
-        assert!(answered_in(&dir, &shop, "cart@api", "Card", None, &mut no_send).unwrap_err().contains("marks only its own question"));
-        assert!(answered_in(&dir, &crate::permit::Caller::Agent, "shop.lead", "Card", None, &mut no_send).is_err());
-        assert_eq!(answered_in(&dir, &shop, "shop.lead", "Card, and invoices later", None, &mut no_send).unwrap(), "Closed your question with the user's answer: Card, and invoices later");
+        assert!(answered_in(&dir, &shop, "shop.lead", ("  ", None), None, &mut no_send).unwrap_err().contains("Write down what the user answered"));
+        assert!(answered_in(&dir, &shop, "cart@api", ("Card", None), None, &mut no_send).unwrap_err().contains("marks only its own question"));
+        assert!(answered_in(&dir, &crate::permit::Caller::Agent, "shop.lead", ("Card", None), None, &mut no_send).is_err());
+        assert_eq!(answered_in(&dir, &shop, "shop.lead", ("Card, and invoices later", None), None, &mut no_send).unwrap(), "Closed your question with the user's answer: Card, and invoices later");
         let messages = messages::load_in(&dir);
         assert_eq!(open_now(&messages).iter().map(|question| question.id.as_str()).collect::<Vec<_>>(), ["q2"], "its question is closed, the task's stays");
         let answer = messages.iter().find(|message| message.about.as_deref() == Some("q1")).unwrap();

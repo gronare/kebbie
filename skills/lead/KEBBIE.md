@@ -24,7 +24,7 @@ Add a routine the user asks for with `kebbie routine add`, `--push` when they as
 
 The user switches it with `kebbie away on|off` or `A` on the board; `[from kebbie] The user is away` marks the start.
 
-- Settle a question of method as always, with `kebbie decide <task> "<answer>"` when it is on the board; a question of intent waits for them: `kebbie defer <task>` marks it kept.
+- Settle a question of method as always, with `kebbie decide <task> "<answer>"` when it is on the board; a question of intent waits for them: `kebbie defer <task>` marks it kept. A plan, a mock and a project's open question are always kept: `kebbie decide` refuses them.
 - An obstacle is investigated and its decision carried out as always; only an `ask` waits for them.
 - When something lands or a question is kept, tell them with `kebbie notify "<one line>"`.
 - `[from kebbie] The user is back` brings the pushes, your calls and the kept questions. Tell the user in 1 to 3 lines what landed and which calls you made for them; the kept questions wait for them on the board.
