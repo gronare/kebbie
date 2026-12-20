@@ -41,6 +41,36 @@ pub struct Queue {
     pub builds_below: Option<crate::disk::Limit>,
     pub usable: Option<u64>,
     pub low_disk: Vec<String>,
+    pub load: Option<Load>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Load {
+    pub average: f64,
+    pub cores: u32,
+}
+
+impl Load {
+    // Tests never read the machine's own load, which other tasks' builds move.
+    pub fn measured() -> Option<Load> {
+        if cfg!(test) { None } else { Load::read() }
+    }
+
+    fn read() -> Option<Load> {
+        let mut averages = [0.0f64; 1];
+        // SAFETY: getloadavg writes at most the one element it is asked for into the array.
+        let read = unsafe { libc::getloadavg(averages.as_mut_ptr(), 1) };
+        let cores = std::thread::available_parallelism().ok()?.get();
+        (read == 1).then(|| Load { average: averages[0], cores: u32::try_from(cores).unwrap_or(u32::MAX) })
+    }
+
+    pub fn saturated(&self) -> bool {
+        self.average >= f64::from(self.cores.max(1))
+    }
+
+    pub fn shown(&self) -> String {
+        format!("load {:.1} on {} cores", self.average, self.cores)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -86,8 +116,13 @@ impl Queue {
         self.turns.retain(|turn| turn.until > now || (turn.told && keeper));
     }
 
+    // A saturated machine runs one build at a time, whatever builds.slots allows, and still runs that one so no task waits on load its builds did not cause.
     fn slots(&self) -> usize {
-        self.slots.unwrap_or(crate::config::DEFAULT_BUILD_SLOTS).max(1) as usize
+        if self.saturated() { 1 } else { self.slots.unwrap_or(crate::config::DEFAULT_BUILD_SLOTS).max(1) as usize }
+    }
+
+    pub fn saturated(&self) -> bool {
+        self.load.is_some_and(|load| load.saturated())
     }
 
     fn used(&self) -> usize {
@@ -162,7 +197,7 @@ impl Queue {
         self.line.sort_by_key(|address| if address == UPDATE { 0 } else if heads.contains(address) { 1 } else { 2 });
     }
 
-    // The keeper's round: a task whose own disk is low gets no turn and keeps its place, dead builds free their slots, as does one that held its slot MAX_HOLD while others wait, a turn not taken in time passes on, and each free slot goes to the next in line, a push line's head first; what to tell whom comes back.
+    // The keeper's round: a task whose own disk is low gets no turn and keeps its place, dead builds free their slots, as does one that held its slot MAX_HOLD while others wait, or HELD_AS_WORK on a saturated machine, where a second build beside it would only slow both, a turn not taken in time passes on, and each free slot goes to the next in line, a push line's head first; what to tell whom comes back.
     pub fn tick(&mut self, slots: u32, commands: &[String], heads: &[String], alive: impl Fn(&str) -> bool, now: u64) -> Vec<(String, String)> {
         self.slots = Some(slots);
         self.commands = Some(commands.to_vec());
@@ -170,7 +205,8 @@ impl Queue {
         self.holders.retain(|holder| alive(&holder.id));
         let mut told = Vec::new();
         if !self.line.is_empty() {
-            let (long, kept): (Vec<Holder>, Vec<Holder>) = std::mem::take(&mut self.holders).into_iter().partition(|holder| now.saturating_sub(holder.at) >= MAX_HOLD);
+            let limit = if self.saturated() { HELD_AS_WORK } else { MAX_HOLD };
+            let (long, kept): (Vec<Holder>, Vec<Holder>) = std::mem::take(&mut self.holders).into_iter().partition(|holder| now.saturating_sub(holder.at) >= limit);
             self.holders = kept;
             told.extend(long.into_iter().filter(|holder| holder.address != UPDATE).map(|holder| (holder.address, OUTHELD.to_string())));
         }
@@ -196,12 +232,13 @@ impl Queue {
 }
 
 pub const TURN: &str = "kebbie: a build slot is free for you; run your build within 3 minutes, or it passes to the next in line.";
-pub const OUTHELD: &str = "kebbie: your build held its build slot 30 minutes while other tasks waited, so the slot passed to the next in line; the build runs on outside the queue.";
+pub const OUTHELD: &str = "kebbie: your build held its build slot past its time (30 minutes, 2 hours on a saturated machine) while other tasks waited, so the slot passed to the next in line; the build runs on outside the queue.";
 pub const MISSED: &str = "kebbie: your build turn passed unused to the next in line; run the build again to queue.";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Blocked {
     Full(String),
+    Loaded(String, String),
     Ahead(String),
     Next,
 }
@@ -209,7 +246,11 @@ pub enum Blocked {
 impl Blocked {
     fn of(queue: &Queue, address: &str) -> Blocked {
         if queue.used() >= queue.slots() {
-            return Blocked::Full(holding(&queue.holders, &queue.turns));
+            let holding = holding(&queue.holders, &queue.turns);
+            return match queue.load.filter(Load::saturated) {
+                Some(load) => Blocked::Loaded(holding, load.shown()),
+                None => Blocked::Full(holding),
+            };
         }
         let ahead: Vec<&str> = queue.line.iter().take_while(|queued| *queued != address).map(String::as_str).collect();
         if ahead.is_empty() { Blocked::Next } else { Blocked::Ahead(ahead.join(", ")) }
@@ -218,6 +259,7 @@ impl Blocked {
     pub fn who(&self) -> String {
         match self {
             Blocked::Full(holding) => holding.clone(),
+            Blocked::Loaded(holding, load) => format!("{holding}; the machine is saturated, {load}"),
             Blocked::Ahead(ahead) => format!("{ahead} ahead in line"),
             Blocked::Next => "one is free and kebbie hands it here next".to_string(),
         }
@@ -228,6 +270,7 @@ pub fn queued_line(place: usize, blocked: &Blocked) -> String {
     let place = crate::tasks::ordinal(place);
     match blocked {
         Blocked::Full(holding) => format!("{REFUSED}no build slot is free for this task ({holding}); it is {place} in line, and kebbie tells it when its turn comes."),
+        Blocked::Loaded(holding, load) => format!("{REFUSED}the machine is saturated ({load}), so kebbie runs one build at a time ({holding}); it is {place} in line, and kebbie tells it when its turn comes."),
         Blocked::Ahead(ahead) => format!("{REFUSED}a build slot is free, but it goes first to the tasks ahead of this one ({ahead}); it is {place} in line, and kebbie tells it when its turn comes."),
         Blocked::Next => format!("{REFUSED}a build slot is free and kebbie hands it to this task next; it is {place} in line, and kebbie tells it when its turn comes."),
     }
@@ -380,6 +423,7 @@ pub fn take_slot(dir: &Path, address: &str, front: bool, heads: &[String], needs
         return Err(format!("{}: could not be locked", path.display()));
     }
     let (took, held) = with_queue(dir, |queue| {
+        queue.load = Load::measured();
         queue.holders.retain(|holder| alive_in(dir, &holder.id));
         let took = queue.take(address, &id, front, heads, needs_keeper, crate::messages::now());
         (took, Blocked::of(queue, address))
@@ -435,6 +479,7 @@ pub fn tick_now() -> Result<Vec<String>> {
         queue.low_disk = queue.line.iter().filter(|address| low.contains(address)).cloned().collect();
         queue.builds_below = Some(builds_below);
         queue.usable = usable;
+        queue.load = Load::measured();
         queue.tick(slots, &commands, &heads, |id| alive_in(&dir, id), crate::messages::now())
     })?;
     if told.is_empty() {
@@ -893,6 +938,52 @@ mod tests {
         fs::write(held_file(&dir, "1-1-0-build"), "").unwrap();
         assert!(matches!(take_slot(&dir, UPDATE, true, &[], false), Ok(Took::Slot(_))), "a lock nobody holds is a build that ended");
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_saturated_machine_runs_one_build_at_a_time_and_a_queued_build_hears_why() {
+        let saturated = Some(Load { average: 15.0, cores: 4 });
+        let mut queue = queue(2, 100);
+        queue.load = saturated;
+        assert_eq!(queue.take("a@app", "1", false, &[], true, 100), Take::Taken, "with no build running one still goes, as the load is not its own");
+        assert_eq!(queue.take("b@app", "2", false, &[], true, 100), Take::Queued(1), "two slots are configured, but the machine carries no second build");
+        assert!(queue_line_of(&queue, "b@app").contains("the machine is saturated (load 15.0 on 4 cores), so kebbie runs one build at a time (a@app building)"));
+        assert!(queued_in(&queue_line_of(&queue, "b@app")), "a build held back for load reads as queued, never as a failed run");
+        assert!(queue.tick(2, &[], &[], |_| true, 101).is_empty(), "the keeper hands out no turn beside the running build");
+        queue.load = Some(Load { average: 3.0, cores: 4 });
+        assert_eq!(queue.tick(2, &[], &[], |_| true, 102), vec![("b@app".to_string(), TURN.to_string())], "once the load falls the second slot is free again");
+    }
+
+    #[test]
+    fn on_a_saturated_machine_a_long_build_keeps_its_slot_so_no_second_build_starts_beside_it() {
+        let mut queue = queue(1, 100);
+        queue.load = Some(Load { average: 9.0, cores: 4 });
+        queue.take("a@app", "1", false, &[], true, 100);
+        assert!(queue.tick(1, &[], &[], |_| true, 100 + MAX_HOLD).is_empty());
+        assert_eq!(queue.take("b@app", "2", false, &[], true, 100 + MAX_HOLD), Take::Queued(1));
+        assert!(queue.tick(1, &[], &[], |_| true, 101 + MAX_HOLD).is_empty(), "passing the slot on would start b beside a");
+        assert_eq!(queue.holders.len(), 1);
+        for at in (101 + MAX_HOLD..100 + HELD_AS_WORK).step_by(30) {
+            assert!(queue.tick(1, &[], &[], |_| true, at).is_empty());
+        }
+        let told = queue.tick(1, &[], &[], |_| true, 100 + HELD_AS_WORK);
+        assert_eq!(told, vec![("a@app".to_string(), OUTHELD.to_string()), ("b@app".to_string(), TURN.to_string())], "a build hung for hours never keeps the one slot from the line");
+    }
+
+    #[test]
+    fn a_load_at_the_core_count_is_saturated_and_both_the_guard_and_the_keeper_measure_it() {
+        assert!(Load { average: 4.0, cores: 4 }.saturated() && !Load { average: 3.9, cores: 4 }.saturated());
+        assert!(Load { average: 1.0, cores: 0 }.saturated(), "a machine that reports no cores counts as one");
+        let read = Load::read().expect("this machine reports its load and cores");
+        assert!(read.cores >= 1 && read.average >= 0.0, "{read:?}");
+        let source = include_str!("builds.rs");
+        let body = |name: &str| { let from = &source[source.find(name).unwrap()..]; from[..from.find("\n}\n").unwrap()].to_string() };
+        assert!(body("pub fn take_slot(").contains("queue.load = Load::measured();"), "a build that takes a free slot itself reads the load");
+        assert!(body("pub fn tick_now(").contains("queue.load = Load::measured();"), "the keeper reads it before it hands out turns");
+    }
+
+    fn queue_line_of(queue: &Queue, address: &str) -> String {
+        queued_line(queue.place(address).unwrap(), &Blocked::of(queue, address))
     }
 
     #[test]

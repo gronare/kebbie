@@ -433,7 +433,8 @@ Each Claude task runs its builds through a guard kebbie puts first on the PATH o
 - When a slot frees, the keeper tells the next task in line that its turn has come and holds the slot 3 minutes for it. A task that does not build in that time loses its turn to the next, and is told so.
 - `kebbie update` goes first in line and waits there, at most 10 minutes, then builds without a slot.
 - The head of a repo's [push line](../explanation/trunk-based.md#one-push-line-per-repo) goes next, before every other task, since its push waits on its build. It is told that place as it joins the queue.
-- A build that has held its slot 30 minutes while other tasks wait loses it to the next in line and is told so; it runs on outside the queue.
+- While the machine is saturated, its 1-minute load average at or above its number of cores, one build runs at a time whatever `builds.slots` allows. A task that asks meanwhile is told the load and its place in line, and gets its turn once the build under way ends or the load falls. With no build running, one always goes, so load from the sessions alone holds no build back.
+- A build that has held its slot 30 minutes while other tasks wait loses it to the next in line and is told so; it runs on outside the queue. On a saturated machine it keeps its slot up to 2 hours, so no second build starts beside it.
 - A command a build runs, such as `cargo` from a build script, runs in its build's slot. The next command of the same script finds the slot it just left for 10 seconds.
 - The guard runs cargo with `sccache` as `RUSTC_WRAPPER` when `sccache` is on PATH and neither `RUSTC_WRAPPER` nor a cargo config sets a wrapper, so the machine compiles each dependency once; each worktree builds its own crate in its own `target/`.
 - Without a keeper running, a build that finds no slot free for it goes ahead without waiting. Turns that run out and slots of builds that died are freed all the same, by the next build that asks.
