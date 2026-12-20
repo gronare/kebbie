@@ -1456,6 +1456,26 @@ fn project_repos(name: &str) -> Vec<String> {
 }
 
 pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
+    let renewed = std::env::var_os(RESTART_STATE).is_some() && std::env::var_os(SCREEN_KEPT).is_some();
+    if renewed {
+        terminal::restore_on_panic();
+    }
+    ended(board(overlay, project), &mut std::io::stdout(), std::io::IsTerminal::is_terminal(&std::io::stdout()), renewed)
+}
+
+// The board keeps stderr quiet, so a key set aside, which also closes the hub's gates, is said on the board itself.
+fn set_aside_said(set_aside: &[String]) -> Option<String> {
+    (!set_aside.is_empty()).then(|| format!("kebbie uses the default for {} it set aside, and takes no commands from your devices, until you fix config.toml: {}", if set_aside.len() == 1 { "a key" } else { "keys" }, set_aside.join("; ")))
+}
+
+fn ended(result: Result<String>, out: &mut impl std::io::Write, tty: bool, renewed: bool) -> Result<String> {
+    if result.is_err() && tty {
+        terminal::leave_after_error(out, renewed);
+    }
+    result
+}
+
+fn board(overlay: bool, project: Option<String>) -> Result<String> {
     if std::env::var_os(RESTART_STATE).is_some() {
         crate::sh::adopt_children();
     }
@@ -1508,6 +1528,9 @@ pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
         }
         app.backlog_selected = parts.next().and_then(|index| index.parse().ok()).unwrap_or(0);
         app.wanted_task = parts.next().filter(|name| !name.is_empty()).map(str::to_string);
+    }
+    if let Some(said) = config::load_machine_setting_aside(&config::path()).ok().and_then(|(_, set_aside)| set_aside_said(&set_aside)) {
+        app.show_as(Err(said), true);
     }
     let mut rebuild = Rebuild::new();
     let mut fetcher = Fetcher::new();
@@ -1730,6 +1753,28 @@ mod tests {
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use super::*;
+
+    #[test]
+    fn a_key_set_aside_in_config_toml_is_said_on_the_board_itself() {
+        assert!(set_aside_said(&[]).is_none() && set_aside_said(&["config.toml: disk.usable: must be in GB".to_string()]).is_some_and(|said| said.contains("disk.usable") && said.contains("no commands from your devices")));
+    }
+
+    #[test]
+    fn a_board_that_ends_in_an_error_hands_the_terminal_back_with_mouse_paste_and_focus_off() {
+        let mut out = Vec::new();
+        assert!(ended(Err("config.toml: disk: expected a table".to_string()), &mut out, true, true).is_err());
+        let written = String::from_utf8_lossy(&out);
+        for (mode, off) in [("mouse", "\x1b[?1000l"), ("paste", "\x1b[?2004l"), ("focus", "\x1b[?1004l"), ("main screen", "\x1b[?1049l"), ("cursor", "\x1b[?25h")] {
+            assert!(written.contains(off), "{mode} is handed back: {written:?}");
+        }
+        let mut quiet = Vec::new();
+        assert!(ended(Ok(String::new()), &mut quiet, true, true).is_ok() && ended(Err("no".to_string()), &mut quiet, false, true).is_err());
+        assert!(quiet.is_empty(), "a board that ended well restored itself, and a pipe gets no escape codes");
+        let mut fresh = Vec::new();
+        assert!(ended(Err("no".to_string()), &mut fresh, true, false).is_err());
+        let written = String::from_utf8_lossy(&fresh);
+        assert!(written.contains("\x1b[?1000l") && !written.contains("\x1b[?1049l"), "a board that never took the screen leaves the main screen where it is: {written:?}");
+    }
     use crate::board::test_support::*;
     use crate::config::Source;
     use crate::keys::{self, Ctx};

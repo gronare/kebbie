@@ -3,7 +3,7 @@ use std::io::Write;
 use ratatui::crossterm::event::{DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange, EnableMouseCapture, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
 use ratatui::crossterm::cursor::Show;
 use ratatui::crossterm::execute;
-use ratatui::crossterm::terminal::{Clear, ClearType, EnterAlternateScreen};
+use ratatui::crossterm::terminal::{Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::buffer::CellDiffOption;
 use ratatui::{DefaultTerminal, Terminal};
@@ -53,7 +53,7 @@ fn enter(out: &mut impl Write, renewed: bool) {
     modes_on(out);
 }
 
-fn restore_on_panic() {
+pub fn restore_on_panic() {
     static RESTORE_ON_PANIC: std::sync::Once = std::sync::Once::new();
     RESTORE_ON_PANIC.call_once(|| {
         let restore = std::panic::take_hook();
@@ -85,6 +85,15 @@ pub fn write_every_cell(buffer: &mut ratatui::buffer::Buffer) {
             cell.set_diff_option(CellDiffOption::AlwaysUpdate);
         }
     }
+}
+
+// A renewed board starts on the old board's screen with its mouse, paste and focus modes on, so a board that fails before it takes the terminal must still hand the pane back, or every mouse move prints as text.
+pub fn leave_after_error(out: &mut impl Write, renewed: bool) {
+    modes_off(out);
+    if renewed {
+        let _ = execute!(out, LeaveAlternateScreen);
+    }
+    let _ = ratatui::crossterm::terminal::disable_raw_mode();
 }
 
 pub fn restore_terminal() {
