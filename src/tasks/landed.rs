@@ -16,6 +16,7 @@ use super::intent::{self, Work};
 use super::pool::{Slot, find_task, slots, task_of};
 
 pub(crate) const EVERY: u64 = 60;
+pub(crate) const QUIET: u64 = 30 * 60;
 const PASSED: [&str; 3] = ["success", "skipped", "neutral"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +25,7 @@ pub(crate) enum Unsure {
     Prompt,
     Question,
     Uncommitted,
+    Talking,
 }
 
 impl Unsure {
@@ -33,23 +35,25 @@ impl Unsure {
             Unsure::Prompt => "prompt",
             Unsure::Question => "question",
             Unsure::Uncommitted => "uncommitted",
+            Unsure::Talking => "talking",
         }
     }
 
     fn of_key(key: &str) -> Option<Unsure> {
-        [Unsure::Turn, Unsure::Prompt, Unsure::Question, Unsure::Uncommitted].into_iter().find(|unsure| unsure.key() == key)
+        [Unsure::Turn, Unsure::Prompt, Unsure::Question, Unsure::Uncommitted, Unsure::Talking].into_iter().find(|unsure| unsure.key() == key)
     }
 
     pub(crate) fn said(self, main: &str, done: char) -> String {
         match self {
             Unsure::Turn => format!("landed on {main} · kebbie closes it after this turn"),
+            Unsure::Talking => format!("landed on {main} · open while you talk with it, kebbie closes it once you have left it {} min", QUIET / 60),
             Unsure::Uncommitted => format!("landed on {main}, but its worktree has uncommitted changes or a stash: commit them, or drop it to discard them"),
             Unsure::Prompt | Unsure::Question => format!("landed on {main} · {done} closes it"),
         }
     }
 
     pub(crate) fn waits_for_you(self) -> bool {
-        self != Unsure::Turn
+        !matches!(self, Unsure::Turn | Unsure::Talking)
     }
 }
 
@@ -64,6 +68,39 @@ pub(super) enum Verdict {
 pub(super) struct Seen {
     pub status: Option<String>,
     pub question: bool,
+    pub talking: bool,
+}
+
+// The user is in the task's pane, or began a turn in its session that ended less than QUIET ago: kebbie closes no session the user is talking with.
+pub(crate) fn talking(state: &Path, address: &str, focused: bool, log: &[Message], now: u64) -> bool {
+    focused || crate::report::user_turn_in(state, address).is_some_and(|turn| {
+        let answered = messages::latest_reports(log).get(address).map(|report| report.at).filter(|at| *at >= turn);
+        now < answered.unwrap_or(turn) + QUIET
+    })
+}
+
+// What herdr says now, for a close outside the round: a focus herdr cannot read counts as away, the user's last turn still holds.
+pub(crate) fn talking_now(state: &Path, address: &str, path: &Path) -> bool {
+    let focused = match (crate::herdr::workspaces(), crate::herdr::agents()) {
+        (Ok(workspaces), Ok(agents)) => focused_of(path, &workspaces, &agents),
+        _ => false,
+    };
+    talking(state, address, focused, &messages::load(), messages::now())
+}
+
+fn pushed_file(state: &Path, address: &str) -> PathBuf {
+    dir(state).join(format!("{address}.pushed"))
+}
+
+// A push whose close waits for the user to leave the task keeps its commits for the end record the later close writes.
+pub(crate) fn keep_pushed(state: &Path, address: &str, commits: &str) {
+    if !commits.trim().is_empty() {
+        let _ = crate::state::write(&pushed_file(state, address), commits);
+    }
+}
+
+pub(super) fn pushed_kept(state: &Path, address: &str) -> Option<String> {
+    fs::read_to_string(pushed_file(state, address)).ok().filter(|commits| !commits.trim().is_empty())
 }
 
 fn reflog(path: &Path, reference: &str) -> Vec<(String, u64, String)> {
@@ -187,6 +224,7 @@ pub(super) fn verdict(state: &Path, slot: &Slot, address: &str, upstream: &str, 
     Ok(match unsure {
         Some(unsure) => Verdict::Unsure(unsure),
         None if seen.question => Verdict::Unsure(Unsure::Question),
+        None if seen.talking => Verdict::Unsure(Unsure::Talking),
         None => Verdict::Close,
     })
 }
@@ -258,6 +296,8 @@ fn failed_close(state: &Path, address: &str) -> u32 {
 pub(crate) fn forget(state: &Path, address: &str) {
     drop_mark(state, address);
     let _ = fs::remove_file(failed_file(state, address));
+    let _ = fs::remove_file(pushed_file(state, address));
+    crate::report::forget_user_turn(state, address);
     super::red_ci::forget(state, address);
     keep_open(state, address, false);
 }
@@ -379,9 +419,18 @@ fn stale(repo: &Path) -> bool {
     crate::fetch::fetched_at(repo).is_none_or(|at| SystemTime::now().duration_since(at).unwrap_or_default() >= crate::fetch::EVERY)
 }
 
-fn status_of(path: &Path, workspaces: &[Value], agents: &[Value]) -> Option<String> {
+fn agent_of<'a>(path: &Path, workspaces: &[Value], agents: &'a [Value]) -> Option<&'a Value> {
     let workspace = workspaces.iter().find(|workspace| workspace["worktree"]["checkout_path"].as_str() == path.to_str())?["workspace_id"].as_str()?;
-    agents.iter().find(|agent| agent["workspace_id"].as_str() == Some(workspace))?["agent_status"].as_str().map(str::to_string)
+    agents.iter().find(|agent| agent["workspace_id"].as_str() == Some(workspace))
+}
+
+fn status_of(path: &Path, workspaces: &[Value], agents: &[Value]) -> Option<String> {
+    agent_of(path, workspaces, agents)?["agent_status"].as_str().map(str::to_string)
+}
+
+// herdr marks one pane focused across every Space: the one the user is in.
+fn focused_of(path: &Path, workspaces: &[Value], agents: &[Value]) -> bool {
+    agent_of(path, workspaces, agents).is_some_and(|agent| agent["focused"] == true)
 }
 
 pub(super) type Close<'a> = &'a mut dyn FnMut(&Path, &str) -> Result<Notice>;
@@ -418,7 +467,8 @@ pub(super) fn pass(state: &Path, world: &World, close: Close, tell: &mut dyn FnM
             let address = peers::address(task, &name_of(repo));
             let on_branch = on_branch(state, &address);
             let status = |status: Option<String>| status.or_else(|| on_branch.is_some().then(|| "idle".to_string()));
-            let seen = Seen { status: status(status_of(&slot.path, world.workspaces, world.agents)), question: questions.iter().any(|question| question.from == address) || asks(&address, &slot.path, &upstream) };
+            let talking = talking(state, &address, focused_of(&slot.path, world.workspaces, world.agents), world.log, world.began);
+            let seen = Seen { status: status(status_of(&slot.path, world.workspaces, world.agents)), question: questions.iter().any(|question| question.from == address) || asks(&address, &slot.path, &upstream), talking };
             let verdict = verdict(state, slot, &address, &upstream, &seen, &mut |watch| superseded(watch, world.gh));
             match verdict {
                 Ok(Verdict::Unsure(why)) => {
@@ -557,7 +607,7 @@ fn close_for_real(repo: &Path, task: &str) -> Result<Notice> {
     let state = crate::lead::state_dir()?;
     let address = peers::address(task, &name_of(repo));
     let vault = crate::task_note::linked(&state, &address).and_then(|_| crate::vault_cli::detect());
-    close_task(repo, Some(task), vault.as_ref(), None, None)
+    close_task(repo, Some(task), vault.as_ref(), None, None, super::finish::Closer::Kebbie)
 }
 
 pub fn tick(state: &Path) -> Vec<String> {
@@ -593,7 +643,7 @@ mod tests {
     use crate::repo::branch_exists;
 
     fn idle() -> Seen {
-        Seen { status: Some("idle".to_string()), question: false }
+        Seen { status: Some("idle".to_string()), question: false, talking: false }
     }
 
     fn never(_: &crate::ci::Watch) -> bool {
@@ -920,7 +970,7 @@ mod tests {
         let state = state_of(&dir);
         on_main(&dir, &slot, &upstream);
         for status in [None, Some("unknown".to_string()), Some("starting".to_string())] {
-            assert_eq!(verdict(&state, &slot, "billing@app", &upstream, &Seen { status, question: false }, &mut never).unwrap(), Verdict::Later);
+            assert_eq!(verdict(&state, &slot, "billing@app", &upstream, &Seen { status, question: false, talking: false }, &mut never).unwrap(), Verdict::Later);
         }
         let repos = [dir.clone()];
         let away = Seen2 { workspaces: Vec::new(), agents: Vec::new() };
@@ -935,10 +985,10 @@ mod tests {
         let state = state_of(&dir);
         on_main(&dir, &slot, &upstream);
         let address = peers::address("billing", &name_of(&dir));
-        let working = Seen { status: Some("working".to_string()), question: false };
+        let working = Seen { status: Some("working".to_string()), question: false, talking: false };
         assert_eq!(verdict(&state, &slot, &address, &upstream, &working, &mut never).unwrap(), Verdict::Unsure(Unsure::Turn));
-        assert_eq!(verdict(&state, &slot, &address, &upstream, &Seen { status: Some("blocked".to_string()), question: false }, &mut never).unwrap(), Verdict::Unsure(Unsure::Prompt));
-        assert_eq!(verdict(&state, &slot, &address, &upstream, &Seen { status: Some("done".to_string()), question: true }, &mut never).unwrap(), Verdict::Unsure(Unsure::Question));
+        assert_eq!(verdict(&state, &slot, &address, &upstream, &Seen { status: Some("blocked".to_string()), question: false, talking: false }, &mut never).unwrap(), Verdict::Unsure(Unsure::Prompt));
+        assert_eq!(verdict(&state, &slot, &address, &upstream, &Seen { status: Some("done".to_string()), question: true, talking: false }, &mut never).unwrap(), Verdict::Unsure(Unsure::Question));
         std::fs::write(slot.path.join("d"), "edited").unwrap();
         assert_eq!(verdict(&state, &slot, &address, &upstream, &idle(), &mut never).unwrap(), Verdict::Unsure(Unsure::Uncommitted));
         let repos = [dir.clone()];
@@ -968,7 +1018,7 @@ mod tests {
         let mut never_closed = |_: &Path, _: &str| -> Result<Notice> { panic!("only the user's Verified closes it") };
         pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut never_closed, &mut |_, _, _| ());
         assert_eq!(asked(), [crate::kebbie_questions::Kind::Solved], "landed on main, kebbie asks the user instead of closing");
-        let question = Seen { status: Some("done".to_string()), question: true };
+        let question = Seen { status: Some("done".to_string()), question: true, talking: false };
         assert_eq!(verdict(&state, &slot, &address, &upstream, &question, &mut never).unwrap(), Verdict::Open, "nor asks whether to close it beside the task's own question");
         pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut never_closed, &mut |_, _, _| ());
         assert_eq!(asked().len(), 1, "asked once");
@@ -1007,6 +1057,55 @@ mod tests {
         git(&slot.path, &["stash", "drop", "--quiet"]).unwrap();
         assert_eq!(verdict(&state, &slot, "billing@app", &upstream, &idle(), &mut never).unwrap(), Verdict::Close);
         cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_landed_task_the_user_talks_with_stays_open_as_landed_and_closes_once_they_have_left_it() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        on_main(&dir, &slot, &upstream);
+        let address = peers::address("billing", &name_of(&dir));
+        let repos = [dir.clone()];
+        let now = messages::now();
+        let idle = herdr(&slot, "idle");
+        crate::report::record_turn(&state, &address, Some("hur ska openspec-förslaget delas upp?"), now - 60);
+        pass(&state, &world(&repos, &idle, &[], "false"), &mut |_, _| panic!("closed between two turns of the user's discussion"), &mut |_, _, _| panic!("the lead hears nothing"));
+        assert_eq!(mark(&state, &address, &slot.path), Some(Unsure::Talking), "the row says it landed");
+        let mut item = crate::status::tests::task(Some("idle"), None, 1);
+        item.landed = Some(Unsure::Talking);
+        assert_ne!(item.group(), crate::status::Group::NeedsYou, "no Needs-you card for a talk");
+        crate::report::record_turn(&state, &address, Some("och testerna?"), now - QUIET - 120);
+        let answered = Message {
+            id: "r1".to_string(), at: now - 60, from: address.clone(), to: crate::status::LEAD_LABEL.to_string(), text: "svar".to_string(), held: false,
+            report: Some(crate::messages::Report { state: "working".to_string(), next: "nothing".to_string(), head: None, after: Vec::new() }), ended: false, question: None, about: None, kind: None, landed: None, why: None, forced: false, fyi: false,
+        };
+        pass(&state, &world(&repos, &idle, std::slice::from_ref(&answered), "false"), &mut |_, _| panic!("a long reply ended a minute ago, the user reads it"), &mut |_, _, _| {});
+        crate::report::record_turn(&state, &address, Some(&messages::delivered("kebbie", "kebbie was updated")), now);
+        crate::report::record_turn(&state, &address, Some(&messages::delivered(crate::status::LEAD_LABEL, "the push is out")), now);
+        let mut focused = herdr(&slot, "idle");
+        focused.agents[0]["focused"] = json!(true);
+        pass(&state, &world(&repos, &focused, &[], "false"), &mut |_, _| panic!("the user is in its pane"), &mut |_, _, _| {});
+        assert_eq!(mark(&state, &address, &slot.path), Some(Unsure::Talking));
+        assert!(!talking(&state, &address, false, &[], now), "kebbie's and the lead's messages are no talk of the user's");
+        let told = RefCell::new(0);
+        pass(&state, &world(&repos, &idle, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, _| *told.borrow_mut() += 1);
+        assert!(!branch_exists(&dir, "billing") && *told.borrow() == 1, "away for {} min and out of its pane, it closes", QUIET / 60);
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn kebbie_never_closes_on_its_own_a_task_the_user_talks_with_while_done_does() {
+        let source = include_str!("finish.rs");
+        let body = &source[source.find("pub(super) fn close_task(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        assert!(body.find("Closer::Kebbie && super::landed::talking_now(").unwrap() < body.find("finish_landed(").unwrap(), "the refusal comes before anything closes");
+        let push = include_str!("push.rs");
+        assert_eq!(push.matches("Closer::Kebbie)").count(), push.matches("close_task(").count(), "every close of a push is kebbie's own");
+        for at in ["return Ok(match close_pushed(state, \"push\"", "close_pushed(&state, \"ci\""] {
+            let before = &push[..push.find(at).unwrap()];
+            assert!(before[before.rfind("\n}\n").unwrap()..].contains("kept_for_talk("), "{at} looks for the user's talk first");
+        }
+        assert!(source.contains("close_task(cwd, name, vault.as_ref(), landed, discard, Closer::User)"), "the user's own done closes at once");
     }
 
     #[test]

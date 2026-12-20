@@ -662,6 +662,17 @@ pub fn prompted_in(state: &Path, me: &str) -> Option<u64> {
     fs::read_to_string(state.join(PROMPTED).join(me)).ok()?.trim().parse().ok()
 }
 
+const USER_TURNS: &str = "user-turns";
+
+// When the user last began a turn in the task's session, typed in its pane or sent as their answer; kebbie's, the lead's and other tasks' messages leave it be.
+pub fn user_turn_in(state: &Path, me: &str) -> Option<u64> {
+    fs::read_to_string(state.join(USER_TURNS).join(me)).ok()?.trim().parse().ok()
+}
+
+pub fn forget_user_turn(state: &Path, me: &str) {
+    let _ = fs::remove_file(state.join(USER_TURNS).join(me));
+}
+
 // Every prompt starts a turn the stop hook asks a report of; one of only notices, a background command's end or kebbie's own, leaves the task's question open.
 pub fn record_turn(state: &Path, me: &str, prompt: Option<&str>, at: u64) {
     if let Some(words) = prompt.filter(|prompt| crate::phase::typed_by_user(prompt) && crate::projects::of_lead(me).is_none() && crate::word::source_of(state, prompt, crate::typing::now_ms()).is_some()) {
@@ -672,6 +683,9 @@ pub fn record_turn(state: &Path, me: &str, prompt: Option<&str>, at: u64) {
         let _ = crate::state::write(&state.join(PROMPTED).join(me), at.to_string());
     }
     let by_user = prompt.is_none_or(crate::phase::by_user);
+    if by_user {
+        let _ = crate::state::write(&state.join(USER_TURNS).join(me), at.to_string());
+    }
     crate::phase::record(state, me, "turn", &crate::phase::Event::TurnBegan { by_user });
     if prompt.is_some_and(crate::phase::from_lead) {
         crate::phase::record(state, me, "lead", &crate::phase::Event::Resumed);

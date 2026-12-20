@@ -87,7 +87,14 @@ fn close_with(cwd: &Path, name: Option<&str>, landed: Option<&str>, discard: Opt
     };
     let address = peers::address(task_of(&slot), &name_of(&repo));
     let vault = crate::task_note::linked(&state, &address).and_then(|_| crate::vault_cli::detect());
-    close_task(cwd, name, vault.as_ref(), landed, discard).map(|closed| closed.to_string())
+    close_task(cwd, name, vault.as_ref(), landed, discard, Closer::User).map(|closed| closed.to_string())
+}
+
+// Who closes: the user's own done closes at once, kebbie on its own never while the user talks with the task.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Closer {
+    User,
+    Kebbie,
 }
 
 enum ToClose {
@@ -103,7 +110,7 @@ fn to_close(repo: &Path, name: Option<&str>, cwd: &Path, state: &Path) -> Result
     }
 }
 
-pub(super) fn close_task(cwd: &Path, name: Option<&str>, vault: Option<&crate::vault_cli::Cli>, landed: Option<&str>, discard: Option<&[String]>) -> Result<Notice> {
+pub(super) fn close_task(cwd: &Path, name: Option<&str>, vault: Option<&crate::vault_cli::Cli>, landed: Option<&str>, discard: Option<&[String]>, by: Closer) -> Result<Notice> {
     let repo = main_checkout(cwd)?;
     let found = match to_close(&repo, name, cwd, &state_dir()?)? {
         ToClose::Open(found) => found,
@@ -116,7 +123,11 @@ pub(super) fn close_task(cwd: &Path, name: Option<&str>, vault: Option<&crate::v
     let workspace = herdr::workspace_for(&slot.path)?;
     let address = peers::address(task_of(&slot), &name_of(&repo));
     let state = crate::lead::state_dir()?;
+    if by == Closer::Kebbie && super::landed::talking_now(&state, &address, &slot.path) {
+        return Notice::new(Tone::NotNow, "Not closed: the user is talking with the task").next(format!("kebbie closes it once they have left it {} min.", super::landed::QUIET / 60)).detail("task", task_of(&slot)).err();
+    }
     let landed = landed.map(str::to_string).or_else(|| crate::ci::load(&state, &address).map(|watch| watch.pushed.commits).filter(|commits| !commits.is_empty()))
+        .or_else(|| super::landed::pushed_kept(&state, &address))
         .or_else(|| git(&slot.path, &["log", "--reverse", "--format=%h %s", &format!("{}..HEAD", crate::repo::tracking(&upstream))]).ok().filter(|commits| !commits.is_empty()));
     let main = upstream.trim_start_matches("origin/").to_string();
     let leaving = if super::landed::made_nothing(&slot.path, &upstream) { Leaving::Dropped } else { Leaving::Landed { onto: &main } };
@@ -701,7 +712,7 @@ mod tests {
             cleanup(dir, origin, &slot);
         }
         let landed = include_str!("landed.rs");
-        assert!(landed.contains("close_task(repo, Some(task), vault.as_ref(), None, None)"), "a landed task closes through close_task and so clears its claim as done does");
+        assert!(landed.contains("close_task(repo, Some(task), vault.as_ref(), None, None, super::finish::Closer::Kebbie)"), "a landed task closes through close_task and so clears its claim as done does");
     }
 
     #[test]

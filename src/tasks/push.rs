@@ -14,7 +14,7 @@ use crate::repo::{UNHOOKED, ahead_behind, default_branch, git, git_writing, hidd
 use crate::sh::Result;
 use super::approval::{approved, fingerprint, fingerprint_at, same_code};
 use super::intent::{self, By, Intent, Through, Work};
-use super::finish::close_task;
+use super::finish::{Closer, close_task};
 use super::{fetch, follow_upstream};
 use super::pool::{Slot, find_task, task_of};
 use super::started::started_file;
@@ -937,7 +937,11 @@ pub(super) fn deliver(repo: &Path, slot: &Slot, upstream: &str, through: Through
             tell_lead_pushed(&told);
             return Ok(said(Notice::new(Tone::Done, headline(false)).next(waits)).detail("checkout", follow_upstream(repo, upstream, &super::stage::load(state, repo))?).to_string());
         }
-        return Ok(match close_pushed(state, "push", told, |commits| close_task(repo, Some(&task), vault.as_ref(), Some(commits), None)) {
+        if let Some(waits) = kept_for_talk(state, &address, &slot.path, &pushed) {
+            tell_lead_pushed(&told);
+            return Ok(said(Notice::new(Tone::Done, headline(false)).next(waits)).detail("checkout", follow_upstream(repo, upstream, &super::stage::load(state, repo))?).to_string());
+        }
+        return Ok(match close_pushed(state, "push", told, |commits| close_task(repo, Some(&task), vault.as_ref(), Some(commits), None, Closer::Kebbie)) {
             Ok(closed) => {
                 let mut notice = said(Notice::new(Tone::Done, format!("{} and closed the task", headline(false))).next(closed.next.unwrap_or_default()));
                 notice.details.extend(closed.details);
@@ -1063,7 +1067,20 @@ pub fn after_ci(repo: &Path, task: &str, address: &str, told: &crate::ci::Pushed
         tell_lead_pushed(&landed);
         return Ok(waits);
     }
-    close_pushed(&state, "ci", landed, |commits| close_task(repo, Some(task), vault.as_ref(), Some(commits), None)).map(|closed| closed.detail("task", task).to_string())
+    if let Ok(slot) = find_task(repo, Some(task), repo) && let Some(waits) = kept_for_talk(&state, address, &slot.path, &told.commits) {
+        tell_lead_pushed(&landed);
+        return Ok(waits);
+    }
+    close_pushed(&state, "ci", landed, |commits| close_task(repo, Some(task), vault.as_ref(), Some(commits), None, Closer::Kebbie)).map(|closed| closed.detail("task", task).to_string())
+}
+
+// The user talks with the task: it stays open as landed, and the landed round closes it with these commits once they have left it.
+fn kept_for_talk(state: &Path, address: &str, path: &Path, commits: &str) -> Option<String> {
+    if !super::landed::talking_now(state, address, path) {
+        return None;
+    }
+    super::landed::keep_pushed(state, address, commits);
+    Some(format!("You are talking with the task, so it stays open as landed; kebbie closes it once you have left it {} min.", super::landed::QUIET / 60))
 }
 
 // The lead's notice is named before close runs, since the close forgets the task's title.
@@ -2496,7 +2513,7 @@ mod tests {
         pass(&state, &world, &mut |_, _| panic!("a task kept open is never closed by the round"), &mut |_, _, _| told.set(told.get() + 1));
         assert!(branch_exists(&dir, "billing") && told.get() == 0);
         assert_eq!(crate::tasks::landed_mark(&state, &address, &slot.path), None, "no landed line asks the user to close it");
-        let idle = Seen { status: Some("idle".to_string()), question: false };
+        let idle = Seen { status: Some("idle".to_string()), question: false, talking: false };
         crate::tasks::landed::keep_open(&state, &address, false);
         crate::ci::forget(&state, &address);
         assert_eq!(verdict(&state, &slot, &address, &upstream, &idle, &mut |_| false).unwrap(), Verdict::Close, "it is the keep-open choice alone that holds it");

@@ -51,7 +51,8 @@ The folder is `0700` and its files `0600`. Each file is replaced whole on write.
 | `recipes/` | Per task, `<task>@<repo>.json`: its [recipe](commands.md#kebbie-recipe-task-recipe-why), its why and who chose it. |
 | `notes/` | Per task without a vault note, or whose vault note could not take a line, `<task>@<repo>.md`: its note, a Decisions section with one dated line per decision, such as its recipe and the assessor's word on its review. When the task ends its note moves to `notes/ended/<task>@<repo>.<time>.md`, so a later task by the same name starts its own. |
 | `halves/` | Per task, every worktree it has across repos, so each half's file tools take the others' worktrees as the task's own. |
-| `landed/` | Per task: why the keeper leaves a landed task open, at which head and since when, and the mark of a task pushed to keep open. |
+| `landed/` | Per task: why the keeper leaves a landed task open, at which head and since when, the mark of a task pushed to keep open, and the commits of a push whose close waits for you to leave the task. |
+| `user-turns/` | Per task: when you last began a turn in its session, which keeps a landed task open while you talk with it. |
 | `parked/` | Per task, `<task>@<repo>`: when the parked task comes back, kept until it does or the task ends. |
 | `follow-main/` | Per task, the flag that it follows main; `follow-main/handed/` the conflicts already handed to its Claude, once per new main. |
 | `closing/`, `fetch/` | Locks: one per task while it closes, one per repo while it fetches. |

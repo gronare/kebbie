@@ -468,6 +468,7 @@ The keeper closes it as `done` does, and the lead hears one line, when:
 - no question of its waits for you, and it has not reported needs-you since its last turn began;
 - its worktree has no uncommitted changes, no untracked files and no stash made on its branch;
 - no push of kebbie's is under way for it and no CI watch of its runs;
+- you are not talking with it: you are not in its pane, and the last turn you began in its session, typed there or sent as your answer, ended at least 30 minutes ago. kebbie's, the lead's and other tasks' messages do not count. The same holds for the close after kebbie's own push or green CI: a task you talk with stays open as landed and closes on a later round once you have left it, and `kebbie done` still closes it at once;
 - CI did not fail on what it pushed, the red was superseded by a later push, or you dismissed it. A superseded red also sets a task queued after it going again when that red was all that blocked it.
 
 Just before it closes a task, the keeper asks herdr again and leaves the task if its Claude has started a turn.
@@ -477,6 +478,7 @@ A close that fails partway, after the task's end is on record, is tried again ev
 When one of these does not hold, the row says so in place:
 
 - `landed on main · kebbie closes it after this turn` beside a turn, which closes once the turn ends;
+- `landed on main · open while you talk with it, kebbie closes it once you have left it 30 min` while you talk with it, outside Needs you;
 - under Needs you, `landed on main · d closes it` beside a question or a prompt, which kebbie tells the lead about once, for it to settle with the task and close;
 - `landed on main, but its worktree has uncommitted changes or a stash` when there are, which are never discarded.
 
