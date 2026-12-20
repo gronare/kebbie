@@ -23,7 +23,7 @@ These pages hold what happens between the start and the push. Read the one your 
 - [PLAN.md](PLAN.md): when a task's plan changes: the loop of plan, build, finding and revision, and when a revision is the user's question.
 - [MOCK.md](MOCK.md): when a task builds a mockup to show the user: each screen's guide line on what to judge there, the screens in the flow's order, and the question that names them.
 - [CARD.md](CARD.md): when a task writes its sign-off card.
-- [PROBES.md](PROBES.md): when a task tests its change from outside with a probe, or starts its worktree's dev server.
+- [PROBES.md](PROBES.md): when a task tests its change from outside with a probe, on this machine or another, or starts its worktree's dev server.
 
 [WORDS.md](WORDS.md) holds the rules for every text the user reads (a plan brief, a question, a card, a report line), which the skills `kebbie:write-plan-brief`, `kebbie:write-question`, `kebbie:write-push-summary` and `kebbie:write-decision-line` build on.
 

@@ -17,6 +17,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- A task's probe on another machine, such as a simulator on your Mac, runs under a short time limit, checks that nothing of it is left running there, and is raised as an obstacle when its route gives no measurement, instead of being tried again on your machine; what only your own device or account holds is asked as your check.
 - A task blocked while it waits for a build slot stays out of Needs you, and its lead is not asked to answer it: kebbie hands out the slot and tells the task when its turn comes.
 - kebbie waits for a hub slow to wake: a call to the hub gets up to 15 s to connect instead of 5, so a bug report, the phone's board and pairing go through where they timed out.
 - A bug report that cannot reach the hub asks for its challenge 3 times before it gives up, and the board says whether anything went and that the report stays on this machine to send again; an upload that may have arrived is never sent twice on its own.

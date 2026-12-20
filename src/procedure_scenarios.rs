@@ -326,3 +326,15 @@ fn the_lead_queues_work_behind_another_task_with_start_after_and_a_reason() {
 fn the_lead_takes_a_red_ci_a_task_inherited_and_waits_out_as_a_notice() {
     says(&lead_page("PUSH.md"), &["red CI a task inherited and waits out while the task that made it fixes it", "a red on main that no open task made"], "the lead was asked to act on every task that inherited red CI from the push that made it");
 }
+
+#[test]
+fn a_probe_on_the_users_other_machine_runs_under_a_short_limit_is_cleaned_up_and_a_dead_route_becomes_an_obstacle() {
+    let situation = "a task drove Safari on a simulator on the user's Mac, which hung at full CPU with nothing on screen, then tried the same route again";
+    let role = task_role();
+    says(&role, &["a run on another machine with `/bin/kebbie run --on`", "read the skill `kebbie:playbook`'s page PROBES.md before you run one", "a probe route that gave no measurement after one try"], situation);
+    let probes = playbook("PROBES.md");
+    let remote = section(&probes, "## A probe on another machine");
+    says(remote, &["`kebbie run` sets no time limit", "timeout -k 20 120 kebbie run --on", "at once rather than wait out its limit", "nothing it started is still running there", "ps -Ao pid,pcpu,comm -r", "a booted simulator", "a machine the user works at", "the user's yes", "One honest try", "an obstacle", "the app installed", "the account signed in", "kebbie ask --verify", "Done when"], situation);
+    assert!(playbook("SKILL.md").contains("with a probe, on this machine or another"), "{situation}: the playbook's pointer names a probe on another machine");
+    says(&file("docs/how-to/run-a-command-on-another-machine.md"), &["`kebbie run` sets no time limit"], situation);
+}
