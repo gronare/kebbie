@@ -60,7 +60,6 @@ pub fn routines_for(dev: bool) -> Vec<Routine> {
 fn every_routine() -> Vec<Routine> {
     vec![
         Routine::everyone("messages", 3, |_| crate::messages::flush().map(|_| ())),
-        Routine::everyone("builds", crate::builds::EVERY, |ctx| { ctx.notes.extend(crate::builds::tick_now()?); Ok(()) }),
         Routine::everyone("disk", crate::disk_trim::EVERY, |ctx| { ctx.notes.extend(crate::disk_trim::tick(&crate::lead::state_dir()?)); Ok(()) }),
         Routine::everyone("typed", 3, |_| { crate::typing::check(); Ok(()) }),
         Routine::everyone("restart", 60, restart),
@@ -131,6 +130,35 @@ fn spawn_sync(dir: &Path) {
     });
     if let Err(error) = started {
         log_line(dir, &format!("sync did not start: {error}"));
+    }
+}
+
+// Build turns go out every few seconds however long a round of the routines takes, as a guard that finds the keeper quiet builds without waiting.
+fn spawn_builds(dir: &Path) {
+    let kept = dir.to_path_buf();
+    let started = std::thread::Builder::new().name("builds".to_string()).spawn(move || {
+        builds_loop(|| unpanicked(crate::builds::tick_now), stopping, pause, |line| log_line(&kept, line));
+    });
+    if let Err(error) = started {
+        log_line(dir, &format!("builds did not start: {error}"));
+    }
+}
+
+pub fn builds_loop(mut round: impl FnMut() -> Result<Vec<String>>, stop: impl Fn() -> bool, mut wait: impl FnMut(u64), mut log: impl FnMut(&str)) {
+    let mut last: Option<String> = None;
+    while !stop() {
+        let error = match round() {
+            Ok(notes) => {
+                notes.iter().for_each(|note| log(note));
+                None
+            }
+            Err(error) => Some(error),
+        };
+        if error != last {
+            log(&error.as_deref().map_or("builds: ok again".to_string(), |error| format!("builds: {error}")));
+            last = error;
+        }
+        wait(crate::builds::EVERY);
     }
 }
 
@@ -596,6 +624,7 @@ pub fn run() -> Result<String> {
     crate::hub::commands::spawn(&dir);
     crate::vault_watch::spawn(&dir);
     spawn_sync(&dir);
+    spawn_builds(&dir);
     if let Some(line) = crate::backlog_style::sync_here() {
         log.line(&line);
     }
@@ -855,6 +884,17 @@ mod tests {
         assert_eq!(stale_in(&dir), (500, vec!["api: restarts when idle".to_string()]), "with the round's time, so a board can tell a reading from before an update");
         drop(held);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn build_turns_go_out_on_a_thread_of_their_own_so_a_slow_round_never_makes_the_keeper_look_gone() {
+        assert!(!routines_for(true).iter().any(|routine| routine.name == "builds"), "a round of the routines took 290 s under load, and a guard that finds the keeper quiet 60 s builds without waiting");
+        let run = include_str!("keeper.rs").split("pub fn run() -> Result<String> {").nth(1).unwrap().split("let routines = routines();").next().unwrap();
+        assert!(run.contains("spawn_builds(&dir);"));
+        let (waited, mut said) = (std::cell::Cell::new(0), Vec::new());
+        let mut results = vec![Ok(vec!["builds: told a@app".to_string()]), Err("locked".to_string()), Err("locked".to_string()), Ok(Vec::new())].into_iter();
+        builds_loop(|| results.next().unwrap(), || waited.get() == 4, |seconds| { assert_eq!(seconds, crate::builds::EVERY); waited.set(waited.get() + 1) }, |line| said.push(line.to_string()));
+        assert_eq!(said, ["builds: told a@app", "builds: locked", "builds: ok again"], "an error is logged once, and its end once");
     }
 
     #[test]

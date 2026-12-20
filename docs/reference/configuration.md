@@ -430,7 +430,7 @@ networks = ["wireguard"]
 Each Claude task runs its builds through a guard kebbie puts first on the PATH of its commands. A build takes one of the machine's `builds.slots`:
 
 - A task that finds every slot taken is told its place in line on a line that starts with `error: kebbie:`, so a filter on error lines keeps it, and its command exits with status 75. The board shows `waiting for a build slot, 2nd` on its row.
-- When a slot frees, the keeper tells the next task in line that its turn has come and holds the slot 3 minutes for it. A task that does not build in that time loses its turn to the next, and is told so.
+- When a slot frees, the keeper tells the next task in line that its turn has come and holds the slot 3 minutes for it. The keeper hands out turns every 3 seconds on a thread of its own, however long its other routines take. A task that does not build in that time loses its turn to the next, and is told so.
 - `kebbie update` goes first in line and waits there, at most 10 minutes, then builds without a slot.
 - The head of a repo's [push line](../explanation/trunk-based.md#one-push-line-per-repo) goes next, before every other task, since its push waits on its build. It is told that place as it joins the queue.
 - While the machine is saturated, its 1-minute load average at or above its number of cores, one build runs at a time whatever `builds.slots` allows. A task that asks meanwhile is told the load and its place in line, and gets its turn once the build under way ends or the load falls. With no build running, one always goes, so load from the sessions alone holds no build back.
