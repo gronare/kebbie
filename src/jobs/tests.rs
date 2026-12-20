@@ -50,6 +50,24 @@ fn two_stores_into_one_repo_at_once_never_share_a_bundle_file() {
 }
 
 #[test]
+fn a_fetch_stopped_mid_way_leaves_no_lock_that_fails_the_next_job_into_the_store() {
+    let root = crate::sh::test_dir("jobs-stale-lock");
+    let top = repo(&root);
+    let first = git(&top, &["rev-parse", "HEAD"]);
+    git(&top, &["update-ref", &format!("{REF}/x"), &first]);
+    let full = bundle::create(&top, &format!("{REF}/x"), &first, None, &root.join("one")).unwrap();
+    let store = root.join("worker/app/.store");
+    bundle::open_store(&store).unwrap();
+    let locks = store.join("refs/kebbie/incoming");
+    std::fs::create_dir_all(&locks).unwrap();
+    std::fs::write(locks.join("x.lock"), "").unwrap();
+    let stored = bundle::store(&store, &full, &first, None, "refs/kebbie/keep", None, &mut |_| {}, &|| false);
+    assert!(matches!(stored, Ok(bundle::Stored::Ready)), "the lock a killed fetch left holds no later job: {:?}", stored.err());
+    assert_eq!(crate::repo::git(&store, &["for-each-ref", "--format=%(refname)", "refs/kebbie/incoming"]).unwrap(), "", "the call takes away the refs it fetched");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn a_worker_is_picked_by_its_system_or_its_name_and_the_one_heard_from_last_wins() {
     let me = machine(1);
     let cluster = Cluster { counter: 1, keys: Default::default(), rows: vec![row(1, "devbox", Some("linux"), Some(500)), row(2, "MacBook", Some("macos"), Some(100)), row(3, "studio", Some("macos"), Some(300)), row(4, "laptop", None, Some(900)), row(5, "old-box", Some("linux"), Some(50))] };

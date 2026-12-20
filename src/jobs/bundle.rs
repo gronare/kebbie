@@ -248,10 +248,12 @@ pub fn store(store: &Path, bundle: &[u8], commit: &str, base: Option<&str>, keep
     if !bundle.is_empty() {
         let file = scratch_bundle(store);
         std::fs::write(&file, bundle).map_err(|error| format!("{}: {error}", file.display()))?;
-        let fetched = git_until(store, &["fetch", "--quiet", "--no-write-fetch-head", &file.to_string_lossy(), &format!("+{}/*:{INCOMING}/*", super::REF)], stop, |_| {});
+        // Trap: a fetch stopped mid-way leaves its ref locks behind, so each store call fetches under a namespace no later or concurrent call reuses.
+        let own = format!("{INCOMING}/{}", file.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default());
+        let fetched = git_until(store, &["fetch", "--quiet", "--no-write-fetch-head", &file.to_string_lossy(), &format!("+{}/*:{own}/*", super::REF)], stop, |_| {});
         let _ = std::fs::remove_file(&file);
         fetched?;
-        for incoming in crate::repo::git(store, &["for-each-ref", "--format=%(refname)", INCOMING])?.lines() {
+        for incoming in crate::repo::git(store, &["for-each-ref", "--format=%(refname)", &own])?.lines() {
             let _ = crate::repo::git(store, &["update-ref", "-d", incoming]);
         }
     }
