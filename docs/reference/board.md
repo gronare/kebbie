@@ -398,7 +398,7 @@ A narrow column drops the task, then the commit, from the row before it cuts wha
 | opinion | `Recommendation` and `Reply to send` | `1 Reply without a change (recommended)`, `2 Reopen <task> and change it anyway`, `3 Dismiss`, `w Edit the reply` |
 | praise | | `d Done (recommended)`, `r Reply anyway` |
 | unclear | `Question` | `w Answer the question (recommended)`, `3 Dismiss` |
-| reply ready | `Fixed in 7c9e2f1, on the default branch` and `Reply to send`, as plain lines you can select in the terminal | `y Copy the reply (recommended)`, `d Mark it sent`, `w Edit the reply` |
+| reply ready | `Fixed in 7c9e2f1, on the default branch` and `Reply to send`, as plain lines you can select with a drag (see [Mouse](#mouse)) | `y Copy the reply (recommended)`, `d Mark it sent`, `w Edit the reply` |
 
 - Reopen tells the task that pushed the commit, while it runs, what to change and the commit message to use; once it has ended, a new task starts in the same repo, named `<task>-followup`, with that as its brief. A comment no task pushed, on your own commit or a mention, offers `Start a follow-up task` instead, named `comment-followup`.
 - `w In my own words` reopens with what you type in place of the proposal, under the same commit message. When the reading has no commit subject, as for a question, the fixing task writes the subject and body from its change and ends them with the `Addresses` line.
@@ -1141,3 +1141,4 @@ The actions are `work_page`, `backlog_page`, `areas_page`, `routines_page`, `set
 | Click a row in Next | Select it. Click again to open it. |
 | Scroll | Move through whatever is under the pointer. |
 | Click outside a window | Close it, except the routine steps, which keep what you typed. |
+| Drag | Hand the mouse to the terminal: the bottom line reads `Mouse handed to the terminal`, and the next drag selects text on any card, window or page the way it does outside the board (herdr copies it as you let go). Any key gives the board the mouse back and does nothing else. |

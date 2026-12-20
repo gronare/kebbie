@@ -18,6 +18,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- A drag on the board hands the mouse to the terminal, so the next drag selects and copies any text on a card, a question or a link; any key gives the board the mouse back.
 - What you type into a task's pane while its question or mock waits counts as your answer, so no push waits on a question the board no longer shows.
 - A mock stays under Needs you while its task revises it, until you call it done.
 - A task's probe on another machine, such as a simulator on your Mac, runs under a short time limit, checks that nothing of it is left running there, and is raised as an obstacle when its route gives no measurement, instead of being tried again on your machine; what only your own device or account holds is asked as your check.

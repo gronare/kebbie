@@ -14,6 +14,9 @@ impl App {
 
     // A click selects a row or focuses the pane it falls in, a click on the selected row of the focused pane opens its options, and the wheel moves through whatever is in front.
     pub(super) fn mouse(&mut self, event: MouseEvent, terminal: &mut DefaultTerminal) {
+        if self.release_on_drag(&event) {
+            return;
+        }
         let hit = self.hit_at(event.column, event.row);
         if let (Some(Hit::Tab(page)), MouseEventKind::Down(MouseButton::Left)) = (hit, event.kind) {
             if page == Page::Settings { self.open_settings() } else { self.go_page(page) }
@@ -36,6 +39,14 @@ impl App {
         if let Some(key) = self.work_mouse(event, hit) {
             self.handle(key, terminal);
         }
+    }
+
+    // A drag is the user reaching for text: the board lets go of the mouse so the next drag selects in herdr or the terminal, on every page and window alike.
+    pub(super) fn release_on_drag(&mut self, event: &MouseEvent) -> bool {
+        if let MouseEventKind::Drag(MouseButton::Left) = event.kind {
+            self.mouse_released = true;
+        }
+        self.mouse_released
     }
 
     pub(super) fn work_mouse(&mut self, event: MouseEvent, hit: Option<Hit>) -> Option<KeyEvent> {
@@ -249,5 +260,26 @@ mod tests {
         let (x, y) = find(&rows, "note number 2")[0];
         let wheel = app.work_mouse(MouseEvent { kind: MouseEventKind::ScrollUp, column: x as u16, row: y as u16, modifiers: KeyModifiers::NONE }, app.hit_at(x as u16, y as u16));
         assert!(wheel == Some(key(KeyCode::Up)) && app.in_messages, "the wheel over the messages scrolls them");
+    }
+
+    #[test]
+    fn a_drag_over_a_card_hands_the_mouse_to_the_terminal_on_every_page_until_a_key() {
+        use ratatui::crossterm::event::MouseButton;
+        for page in [crate::board::Page::Work, crate::board::Page::Backlog, crate::board::Page::Areas, crate::board::Page::Routines, crate::board::Page::Settings] {
+            let mut app = carded(true);
+            app.page = page;
+            let drag = |kind| MouseEvent { kind, column: 30, row: 6, modifiers: KeyModifiers::NONE };
+            assert!(!app.release_on_drag(&drag(MouseEventKind::Down(MouseButton::Left))), "a click stays the board's: {page:?}");
+            assert!(app.release_on_drag(&drag(MouseEventKind::Drag(MouseButton::Left))), "a drag lets go of the mouse: {page:?}");
+            let (rows, _) = render(&mut app, 112, 40);
+            assert!(!find(&rows, "Mouse handed to the terminal").is_empty(), "the bottom line says how to select and how to get the mouse back: {page:?}");
+            app.handle_key(key(KeyCode::Char('p')), None);
+            assert!(!app.mouse_released && matches!(app.mode, crate::board::Mode::Normal), "the key takes the mouse back and does nothing else, so p pushes nothing: {page:?}");
+        }
+        let source = include_str!("mouse.rs");
+        let mouse = &source[source.find("pub(super) fn mouse(").unwrap()..];
+        assert!(mouse[..mouse.find("let hit").unwrap()].contains("release_on_drag("), "the release comes before any page or window takes the event");
+        let board = include_str!("mod.rs");
+        assert!(board.contains("terminal::mouse_capture(&mut std::io::stdout(), captured)"), "the board's loop turns capture off while the mouse is released");
     }
 }

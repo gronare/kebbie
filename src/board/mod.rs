@@ -271,6 +271,7 @@ struct App {
     ctrl_c: Option<Instant>,
     go_again: Option<(String, Instant)>,
     notice: Option<(String, Instant)>,
+    mouse_released: bool,
     lead_chat: Option<bool>,
     restart_auto: bool,
     machine_lines: Vec<String>,
@@ -768,6 +769,9 @@ impl App {
 
     // Without a terminal (in tests) the steps that leave the board for an editor or a long start are skipped.
     fn handle_key(&mut self, key: KeyEvent, terminal: Option<&mut DefaultTerminal>) {
+        if std::mem::take(&mut self.mouse_released) {
+            return;
+        }
         let map = keys::map();
         if keys::ctrl_c(&key) {
             if self.ctrl_c.is_some_and(|at| at.elapsed() < Duration::from_secs(2)) {
@@ -955,6 +959,10 @@ impl App {
 
     fn under_way(&self) -> Vec<String> {
         self.jobs.iter().map(|job| self.job_line(job)).chain(self.areas.running()).chain(self.routines.running()).collect()
+    }
+
+    fn released_line(&self) -> Option<String> {
+        self.mouse_released.then(|| "Mouse handed to the terminal: drag over any text to select and copy it · any key gives the board the mouse back".to_string())
     }
 
     fn leaving_line(&self) -> Option<String> {
@@ -1402,7 +1410,7 @@ impl App {
             graphics: Graphics::Off, images: HashMap::new(), cell_guessed: false, viewer: None, focus_tint: background::focus_tint(None), decoded: HashMap::new(), image_requests: None, image_results: None, plans: HashMap::new(), plan_links: HashMap::new(), plan_reads: Default::default(), card_read: None, card_reader: false,
             updates: Vec::new(), updater: std::sync::Arc::new(|| update::run(&crate::doctor::Env::current().claude_dir, false, &crate::release::Request::Channel).map(|outcome| outcome.details.join("\n"))), update: None, progress_file: None, recheck: None, stale: Vec::new(), stale_at: 0, restart_after_update: false,
             agent_offer: None, model_offer: None, model_later: Vec::new(), agent_mode: std::sync::Arc::new(|| config::agent_updates_in(&config::path())), installer: agent_updates::default_install(),
-            filter: None, ctrl_c: None, go_again: None, notice: None, lead_chat: None, restart_auto: true, machine_lines: Vec::new(), overdue_promises: Vec::new(), lead_restarter: std::sync::Arc::new(crate::lead_restart::restart_now), lead_fresh_starter: std::sync::Arc::new(crate::lead_restart::fresh_now), lead_checker: std::sync::Arc::new(crate::lead::restart_refusal), lead_restarted: std::sync::Arc::default(), lead_context: None, lead_context_limit: crate::config::DEFAULT_LEAD_CONTEXT, restart_why: String::new(), devices: Vec::new(), subject: None, shown: None, toast: None, hub_paths: None, hub_banner: None,
+            filter: None, ctrl_c: None, go_again: None, notice: None, mouse_released: false, lead_chat: None, restart_auto: true, machine_lines: Vec::new(), overdue_promises: Vec::new(), lead_restarter: std::sync::Arc::new(crate::lead_restart::restart_now), lead_fresh_starter: std::sync::Arc::new(crate::lead_restart::fresh_now), lead_checker: std::sync::Arc::new(crate::lead::restart_refusal), lead_restarted: std::sync::Arc::default(), lead_context: None, lead_context_limit: crate::config::DEFAULT_LEAD_CONTEXT, restart_why: String::new(), devices: Vec::new(), subject: None, shown: None, toast: None, hub_paths: None, hub_banner: None,
             comments: Vec::new(), comment_panel: Default::default(), ask_focus: None, comment_dir: None, copier: comments::default_copier(), reopener: comments::default_reopener(), pusher: jobs::live_pusher(), jobs: Vec::new(), outcomes: Vec::new(), dropper: jobs::live_dropper(), lead_teller: std::sync::Arc::new(crate::backlog_file::tell_lead), telling_drafts: Default::default(),
             subtask_row: None, subtask_io: Default::default(), reads: Default::default(), loads: Default::default(), space_repos: Default::default(), new_io: Default::default(), beside: Default::default(),
         }
@@ -1500,6 +1508,7 @@ pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
     let mut terminal = if renewed { terminal::continue_terminal() } else { init_terminal() };
     let mut hold = renewed.then(|| Instant::now() + RENEW_HOLD);
     let mut shift_enter = false;
+    let mut captured = true;
     app.focus_tint = background::focus_tint(background::ask());
     let graphics = GraphicsEnv::current();
     (app.graphics, app.cell_guessed) = graphics.startup();
@@ -1652,6 +1661,10 @@ pub fn run(overlay: bool, project: Option<String>) -> Result<String> {
             if typing != shift_enter {
                 shift_enter = typing;
                 terminal::shift_enter(&mut std::io::stdout(), typing);
+            }
+            if app.mouse_released == captured {
+                captured = !app.mouse_released;
+                terminal::mouse_capture(&mut std::io::stdout(), captured);
             }
             let wait = if app.page == Page::Areas && app.areas.waiting() { 20 } else { 250 };
             if event::poll(Duration::from_millis(wait)).map_err(|error| error.to_string())? {

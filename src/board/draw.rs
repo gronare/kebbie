@@ -51,7 +51,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App) {
         None => (full_hints, short_hints),
     };
     let mut status = status_lines(full_hints, short_hints, updates, app.usage.as_ref(), area.width as usize, super::clock::now());
-    if let Some(text) = app.leaving_line().or_else(|| app.notice.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(3)).map(|(text, _)| text.clone()))
+    if let Some(text) = app.released_line().or_else(|| app.leaving_line()).or_else(|| app.notice.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(3)).map(|(text, _)| text.clone()))
         && let Some(last) = status.last_mut()
     {
         *last = Line::from(Span::styled(text, style(PEACH)));

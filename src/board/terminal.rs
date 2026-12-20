@@ -25,6 +25,11 @@ pub fn shift_enter(out: &mut impl Write, on: bool) {
     let _ = if on { execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)) } else { execute!(out, PopKeyboardEnhancementFlags) };
 }
 
+// herdr and the terminal select and copy text only while the pane's app does not take the mouse.
+pub fn mouse_capture(out: &mut impl Write, on: bool) {
+    let _ = if on { execute!(out, EnableMouseCapture) } else { execute!(out, DisableMouseCapture) };
+}
+
 pub fn init_terminal() -> DefaultTerminal {
     open(false)
 }
@@ -184,6 +189,16 @@ mod tests {
         assert!(fresh.contains("\x1b[?1049h") && fresh.contains("\x1b[2J"), "{fresh:?}");
         assert!(!renewed.contains("\x1b[?1049h") && !renewed.contains("\x1b[2J"), "herdr erases the pane on either, and it blinks: {renewed:?}");
         assert!(renewed.contains("\x1b[?2004h") && renewed.contains("\x1b[?1000h"), "{renewed:?}");
+    }
+
+    #[test]
+    fn the_board_hands_the_mouse_to_the_terminal_and_takes_it_back() {
+        let (mut off, mut on) = (Vec::new(), Vec::new());
+        mouse_capture(&mut off, false);
+        mouse_capture(&mut on, true);
+        let (off, on) = (String::from_utf8(off).unwrap(), String::from_utf8(on).unwrap());
+        assert!(off.contains("\x1b[?1000l") && off.contains("\x1b[?1002l") && off.contains("\x1b[?1003l"), "every drag goes to herdr's selection: {off:?}");
+        assert!(on.contains("\x1b[?1000h"), "{on:?}");
     }
 
     #[test]
