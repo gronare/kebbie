@@ -339,7 +339,7 @@ The row, marked `⧗`, carries a title from its backlog item or the first senten
 A task that is out, with green CI, and waits only on the check it named for you (`kebbie report --verify-after-push`) after trying it itself, stands here rather than under Needs you: nothing in it is urgent, and it holds up no task queued behind it.
 
 - Its row says `out 2 d`, how long the check has waited, and under it, in grey, `check: <check>`.
-- Selected, it unfolds `why you`, the task's reason only you can make the check, `it ran`, the last commands the task ran while it tried it with `✓` or `✗` and the exit, `landed`, the last commit the push brought, and `answer`: `s` opens the check, where `1` Verified closes the task, `2` Not yet leaves it waiting and `3` Something is wrong sends the task what you saw.
+- Selected, it unfolds `why you`, the task's reason only you can make the check, and `answer`: `s` opens the check, where `1` Verified closes the task, `2` Not yet leaves it waiting and `3` Something is wrong sends the task what you saw.
 - The status line counts it as `◌ 1 to check`, apart from `● need you` and `? questions`, and asking it sends no notice to your notify command or the phone.
 - `N` and `kebbie next` list it under To check, unnumbered, never as a push. The phone shows the same group last, with the same details on the check's card.
 

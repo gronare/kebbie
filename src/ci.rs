@@ -1157,11 +1157,12 @@ pub fn check_message(landed: &str, what: &str) -> String {
 }
 
 pub fn users_check_message(landed: &str, what: &str) -> String {
+    let language = crate::item_template::content_language();
     format!(
         "{landed}. Before kebbie asks the user, run the check named for them yourself, on what is live now: {what}\n\
          Reach it however you can: a command, a page fetch, a log, the phone through the hub. \
          When it holds, run kebbie report --state ready --next nothing \"<the command you ran and what it showed>\": kebbie then closes this task as done, and refuses the report while you have run no command since this message. \
-         When only the user's own eyes or hands can make it, run kebbie report --state ready --next nothing --verify-after-push \"<what the user checks, and where>\" \"<why only they can>\": kebbie asks them and shows them why, beside the commands you ran since this message. \
+         When only the user's own eyes or hands can make it, run kebbie report --state ready --next nothing --verify-after-push \"<what the user does, where, and what they should see>\" \"<why only their eyes or hands can>\": kebbie asks them the check, with the reason under it. Both are read cold on the board and the phone, so write each in {language} as one or two plain sentences in words the user knows; kebbie refuses either when it names commit ids, file paths or names, or holds backticks. \
          When it does not hold, change nothing and run kebbie report --state needs-you --next \"<what failed, in the user's words>\" \"<what you saw>\": the user decides what follows."
     )
 }
@@ -1248,7 +1249,7 @@ fn check_unreported(state: &Path, watch: &Watch) -> Event {
 fn users_check_unreported(state: &Path, watch: &Watch) -> Event {
     forget(state, &watch.address);
     let why = format!("the task never reported its try in {} min", CHECK_UNREPORTED_AFTER / 60);
-    crate::verify_after::needs_user(state, &watch.address, None, &why);
+    crate::verify_after::unreported(state, &watch.address, &why);
     let text = match crate::verify_after::hold(state, &watch.address, Some(&watch.pushed.commits)) {
         Some(waits) => format!("{}: {why}. {waits}", watch.address),
         None => format!("{}: {why}, and kebbie had no check of the user's left to ask.", watch.address),

@@ -154,23 +154,12 @@ fn wrapped_field(label: &str, text: &str, color: Color, width: usize, max_lines:
         .map(|(index, part)| field(if index == 0 { label } else { "" }, vec![Span::styled(part, style(color))])).collect()
 }
 
-// The check a pushed task waits on the user for: what to check, why only they can, what the task ran and what landed.
+// The check a pushed task waits on the user for and why only they can; what the task ran and what landed stay in the lead's view.
 pub(super) fn check_lines(item: &Item, width: usize) -> Vec<Line<'static>> {
     let Some(held) = item.check.as_ref().filter(|_| item.group() == crate::status::Group::ToCheck) else { return Vec::new() };
     let mut lines = wrapped_field("check", &held.what, TEXT, width, 3);
-    if let Some(why) = &held.why {
+    if let Some(why) = crate::verify_after::shown_why(held) {
         lines.extend(wrapped_field("why you", why, SUBTEXT, width, 3));
-    }
-    if !held.ran.is_empty() {
-        let ran: Vec<String> = held.ran.iter().map(|ran| match ran.exit {
-            Some(0) => format!("{} ✓", ran.command),
-            Some(code) => format!("{} ✗ {code}", ran.command),
-            None => format!("{} · in the background", ran.command),
-        }).collect();
-        lines.extend(wrapped_field("it ran", &ran.join(" · "), SUBTEXT, width, 3));
-    }
-    if let Some(landed) = held.landed.as_deref().and_then(|landed| landed.lines().last()) {
-        lines.extend(wrapped_field("landed", landed, MUTED, width, 1));
     }
     lines.push(field("answer", vec![Span::styled(keys::key(Act::Card).to_string(), style(MAUVE)), Span::styled(" Verified closes it · Not yet · Something is wrong", style(SUBTEXT))]));
     lines

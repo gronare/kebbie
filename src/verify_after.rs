@@ -16,6 +16,7 @@ pub struct Held {
     pub why: Option<String>,
     pub repo: Option<PathBuf>,
     pub ran: Vec<Ran>,
+    pub why_by_kebbie: bool,
 }
 
 // A command the task ran while it tried the check, and how it ended; exit is none for one left in the background.
@@ -29,6 +30,26 @@ pub const RAN_KEPT: usize = 5;
 pub const RAN_CHARS: usize = 200;
 
 pub const FLAG: &str = "--verify-after-push";
+
+pub const WHY_LIMIT: usize = 300;
+
+// The user reads the check and its reason cold on the board and the phone, so neither may carry the task's trail: the task rewrites it in their words.
+pub fn plain(part: &str, text: &str) -> Result<()> {
+    let found = crate::plan_brief::technical(text);
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "Not asked: the {part} the user reads names {}. Write it in {} as one or two plain sentences on what they do, where, and what they should see, by the skill `kebbie:write-question`; the commits, files and commands you ran stay in your report to the lead.",
+        found.join(", "),
+        crate::item_template::content_language()
+    ))
+}
+
+// A reason kept from before kebbie refused technical ones is left off what the user reads.
+pub fn shown_why(held: &Held) -> Option<&str> {
+    held.why.as_deref().filter(|why| !held.why_by_kebbie && plain("reason", why).is_ok())
+}
 
 fn file(state: &Path, address: &str) -> PathBuf {
     state.join("verify-after-push").join(format!("{address}.json"))
@@ -47,13 +68,14 @@ pub fn goes_with(state: &str, verify: Option<&str>, usage: &str, limit: usize) -
         return Err(format!("{FLAG} is over {limit} characters; the user reads it as one question, so name what to check and where, not its steps"));
     }
     crate::verify_weigh::refuse_task_page(&verify)?;
+    plain("check", &verify)?;
     Ok(Some(verify))
 }
 
 pub fn load(state: &Path, address: &str) -> Option<Held> {
     let value: Value = serde_json::from_str(&fs::read_to_string(file(state, address)).ok()?).ok()?;
     let ran = value["ran"].as_array().into_iter().flatten().filter_map(|ran| Some(Ran { command: ran["command"].as_str()?.to_string(), exit: ran["exit"].as_i64() })).collect();
-    Some(Held { what: value["what"].as_str()?.to_string(), asked: value["asked"].as_str().map(str::to_string), landed: value["landed"].as_str().map(str::to_string), fixing: value["fixing"].as_u64(), why: value["why"].as_str().map(str::to_string), repo: value["repo"].as_str().map(PathBuf::from), ran })
+    Some(Held { what: value["what"].as_str()?.to_string(), asked: value["asked"].as_str().map(str::to_string), landed: value["landed"].as_str().map(str::to_string), fixing: value["fixing"].as_u64(), why: value["why"].as_str().map(str::to_string), repo: value["repo"].as_str().map(PathBuf::from), ran, why_by_kebbie: value["why_by_kebbie"].as_bool().unwrap_or_default() })
 }
 
 // Held across each read, change and write of the file, which the report, the push or CI watch and the user's answer each rewrite from their own process.
@@ -63,7 +85,7 @@ fn locked(state: &Path, address: &str) -> Result<crate::state::Locked> {
 
 fn save(state: &Path, address: &str, held: &Held) -> Result<()> {
     let ran: Vec<Value> = held.ran.iter().map(|ran| json!({ "command": ran.command, "exit": ran.exit })).collect();
-    crate::state::write(&file(state, address), json!({ "what": held.what, "asked": held.asked, "landed": held.landed, "fixing": held.fixing, "why": held.why, "repo": held.repo, "ran": ran }).to_string())
+    crate::state::write(&file(state, address), json!({ "what": held.what, "asked": held.asked, "landed": held.landed, "fixing": held.fixing, "why": held.why, "repo": held.repo, "ran": ran, "why_by_kebbie": held.why_by_kebbie }).to_string())
 }
 
 // A later ready report names the check anew, withdrawing a question about the old one; the commits of a push already out and a fix still to push stay.
@@ -80,18 +102,27 @@ pub fn name_in(state: &Path, address: &str, what: &str, repo: Option<&Path>) -> 
         crate::kebbie_questions::withdraw(state, id);
     }
     let repo = repo.map(Path::to_path_buf).or(held.repo.clone());
-    save(state, address, &Held { what: what.to_string(), asked: None, why: None, repo, ran: Vec::new(), ..held })
+    save(state, address, &Held { what: what.to_string(), asked: None, why: None, why_by_kebbie: false, repo, ran: Vec::new(), ..held })
 }
 
 // An agent tried the check and only the user can make it: what, when given, is the check as the agent words it for the user.
 pub fn needs_user(state: &Path, address: &str, what: Option<&str>, why: &str) {
+    keep_why(state, address, what, why, false);
+}
+
+// kebbie's own reason, in its words rather than the user's language, reaches the lead and stays off the user's card.
+pub fn unreported(state: &Path, address: &str, why: &str) {
+    keep_why(state, address, None, why, true);
+}
+
+fn keep_why(state: &Path, address: &str, what: Option<&str>, why: &str, by_kebbie: bool) {
     let _held = locked(state, address).map_err(|error| eprintln!("kebbie keeps why {address}'s check needs the user without its lock: {error}")).ok();
     let Some(held) = load(state, address).or_else(|| what.map(|what| Held { what: what.to_string(), ..Held::default() })) else { return };
     if let Some(id) = held.asked.as_ref().filter(|_| what.is_some_and(|what| what != held.what)) {
         crate::kebbie_questions::withdraw(state, id);
     }
     let what = what.map_or(held.what.clone(), str::to_string);
-    if let Err(error) = save(state, address, &Held { what, why: Some(crate::verify_weigh::one_line(why)), ..held }) {
+    if let Err(error) = save(state, address, &Held { what, why: Some(crate::verify_weigh::one_line(why)), why_by_kebbie: by_kebbie, ..held }) {
         eprintln!("kebbie could not keep why {address}'s check needs the user: {error}");
     }
 }
@@ -149,28 +180,35 @@ pub fn hold(state: &Path, address: &str, pushed: Option<&str>) -> Option<String>
         return Some(tries(&held.what));
     }
     let landed = pushed.map(str::to_string).filter(|commits| !commits.is_empty()).or(held.landed.clone());
-    let Some(why) = held.why.clone().or_else(|| match crate::ci::hand_users_check(state, address, &held.what, landed.as_deref(), held.repo.as_deref(), messages::now()) {
-        Ok(_) => None,
-        Err(error) => Some(format!("kebbie could not hand it to the task ({error})")),
-    }) else {
-        if let Err(error) = save(state, address, &Held { landed, fixing: None, ..held.clone() }) {
-            eprintln!("kebbie could not keep the commits of {address}'s push: {error}");
-        }
-        return Some(tries(&held.what));
+    let unhanded = match &held.why {
+        Some(_) => None,
+        None => match crate::ci::hand_users_check(state, address, &held.what, landed.as_deref(), held.repo.as_deref(), messages::now()) {
+            Ok(_) => {
+                if let Err(error) = save(state, address, &Held { landed, fixing: None, ..held.clone() }) {
+                    eprintln!("kebbie could not keep the commits of {address}'s push: {error}");
+                }
+                return Some(tries(&held.what));
+            }
+            Err(error) => Some(error),
+        },
     };
-    let task = crate::status::with_titles_in(state, address);
-    let asked = match crate::kebbie_questions::ask_solved(state, address, &format!("{task} is out. Check: {}. Asked of you because {why}.", held.what)) {
+    let asked = match crate::kebbie_questions::ask_solved(state, address, &held.what) {
         Ok(asked) => asked,
         Err(error) => {
             eprintln!("kebbie could not ask you to verify {address}, so it closes the task without it: {error}");
             return None;
         }
     };
-    if let Err(error) = save(state, address, &Held { asked: Some(asked.id), landed, fixing: None, why: Some(why.clone()), ..held.clone() }) {
+    if let Err(error) = save(state, address, &Held { asked: Some(asked.id), landed, fixing: None, ..held.clone() }) {
         eprintln!("kebbie could not keep that {address} waits on your verification: {error}");
     }
     crate::phase::record(state, address, "verify", &crate::phase::Event::VerifyAsked);
-    if let Err(error) = messages::to_lead_about(address, messages::ToLead::Notice, &format!("{address} is out and waits on the user's verification under To check: {}, asked because {why}. Verified closes it.", held.what)) {
+    let because = match (&held.why, &unhanded) {
+        (Some(why), _) => format!("asked because {why}"),
+        (None, Some(error)) => format!("asked since kebbie could not hand it to the task ({error})"),
+        (None, None) => String::new(),
+    };
+    if let Err(error) = messages::to_lead_about(address, messages::ToLead::Notice, &format!("{address} is out and waits on the user's verification under To check: {}, {because}. Verified closes it.", held.what)) {
         eprintln!("Could not tell the lead: {error}");
     }
     Some(waits(&held.what))
@@ -188,7 +226,7 @@ fn waits(what: &str) -> String {
 pub fn reopen(state: &Path, address: &str) {
     let _held = locked(state, address).map_err(|error| eprintln!("kebbie reopens {address}'s verification without its lock: {error}")).ok();
     if let Some(held) = load(state, address) {
-        let _ = save(state, address, &Held { asked: None, fixing: Some(messages::now()), why: None, ran: Vec::new(), ..held });
+        let _ = save(state, address, &Held { asked: None, fixing: Some(messages::now()), why: None, why_by_kebbie: false, ran: Vec::new(), ..held });
     }
 }
 
@@ -258,9 +296,9 @@ mod tests {
         let state = crate::sh::test_dir("verify-after-name");
         assert_eq!(load(&state, "billing@app"), None);
         name(&state, "billing@app", "the invoice page loads").unwrap();
-        save(&state, "billing@app", &Held { what: "the invoice page loads".to_string(), asked: Some("kq-1".to_string()), landed: Some("abc fix".to_string()), fixing: Some(5), why: Some("only the user's phone shows it".to_string()), repo: None, ran: Vec::new() }).unwrap();
+        save(&state, "billing@app", &Held { what: "the invoice page loads".to_string(), asked: Some("kq-1".to_string()), landed: Some("abc fix".to_string()), fixing: Some(5), why: Some("only the user's phone shows it".to_string()), repo: None, ran: Vec::new(), why_by_kebbie: false }).unwrap();
         name(&state, "billing@app", "the refund page loads").unwrap();
-        assert_eq!(load(&state, "billing@app"), Some(Held { what: "the refund page loads".to_string(), asked: None, landed: Some("abc fix".to_string()), fixing: Some(5), why: None, repo: None, ran: Vec::new() }), "a check named anew is tried anew");
+        assert_eq!(load(&state, "billing@app"), Some(Held { what: "the refund page loads".to_string(), asked: None, landed: Some("abc fix".to_string()), fixing: Some(5), why: None, repo: None, ran: Vec::new(), why_by_kebbie: false }), "a check named anew is tried anew");
         forget(&state, "billing@app");
         assert_eq!(load(&state, "billing@app"), None);
         fs::remove_dir_all(state).unwrap();
@@ -312,7 +350,8 @@ mod tests {
         let asked = crate::report::report(&slot.path, Some("ready"), Some("nothing"), None, &[], None, Some("the refunds page shows totals on your phone"), None, None, "curl shows the page; only the user's iPhone renders the totals").unwrap();
         assert!(asked.contains("only the user can make the check"), "{asked}");
         let asked = solved().expect("the task's word asks the user");
-        assert!(asked.text.contains("is out. Check: the refunds page shows totals on your phone. Asked of you because curl shows the page; only the user's iPhone renders the totals"), "{}", asked.text);
+        assert_eq!(asked.text, "the refunds page shows totals on your phone", "the question is the task's check in its own words, with no template around it");
+        assert_eq!(load(&state, &address).and_then(|held| held.why).as_deref(), Some("curl shows the page; only the user's iPhone renders the totals"));
         assert_eq!(crate::phase::load(&state, &address).map(|record| record.phase), Some(Phase::NeedsYou(Why::Verify)));
         assert_eq!(load(&state, &address).and_then(|held| held.landed).as_deref(), Some("abcdef0 Add refunds"), "the done record keeps what the push named");
         assert_eq!(load(&state, &address).map(|held| held.ran.len()), Some(RAN_KEPT), "what the task ran stays beside the check the user is asked");
@@ -337,13 +376,71 @@ mod tests {
     }
 
     #[test]
+    fn a_check_or_reason_naming_commits_or_files_goes_back_to_the_task_and_the_card_shows_only_the_check_and_its_reason() {
+        use crate::kebbie_questions::Kind;
+        let (dir, origin, slot, _) = crate::tasks::test_support::task_with_a_commit("quietcheck");
+        let state = crate::lead::state_dir().unwrap();
+        let address = crate::peers::address("quietcheck", &crate::repo::name_of(&dir));
+        crate::repo::git(&slot.path, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "--amend", "-m", "Add the To check group\n\nThe phone lists checks apart now."]).unwrap();
+        let check = "Öppna boardet i kebbie-appen på telefonen och dra för att uppdatera: gruppen Att kontrollera står överst.";
+        let leaky = format!("{check} Rör inte screens.js.");
+        assert!(crate::report::report(&slot.path, Some("ready"), Some("push"), None, &[], None, Some(&leaky), None, None, "done").unwrap_err().contains("file paths or names (screens.js)"), "a check naming a file goes back to the task");
+        assert!(crate::kebbie_questions::ask_from_task(&slot.path, &leaky).unwrap_err().contains("screens.js"), "kebbie ask --verify sends it back too");
+        crate::report::report(&slot.path, Some("ready"), Some("push"), None, &[], None, Some(check), None, None, "done").unwrap();
+        assert!(hold(&state, &address, Some("abcdef0 Add the To check group")).is_some_and(|said| said.contains("tries")));
+        assert!(trying(&state, &address));
+        let handed = crate::messages::load().into_iter().rev().find(|message| message.to == address && message.text.contains("Before kebbie asks the user")).expect("handed to the task").text;
+        assert!(handed.contains("plain sentences") && handed.contains("refuses either when it names commit ids, file paths or names"), "the task hears who reads the reason and what kebbie refuses: {handed}");
+        note_ran(&state, &address, "curl -s https://hub.example/board.js", Some(0));
+        let reason = "The hub serves kebbie-hub 42048e3's phone scripts (screens.js byte-identical, board.js has the TO CHECK group, pod image 706f123), but the board is end-to-end encrypted";
+        let refused = crate::report::report(&slot.path, Some("ready"), Some("nothing"), None, &[], None, Some(check), None, None, reason).unwrap_err();
+        assert!(refused.contains("commit ids (42048e3, 706f123)") && refused.contains("screens.js") && refused.contains("kebbie:write-question"), "{refused}");
+        let solved = || crate::kebbie_questions::load(&state).into_iter().find(|asked| asked.address == address && asked.kind == Kind::Solved);
+        assert!(solved().is_none() && trying(&state, &address), "a refused reason asks the user nothing and the task still tries the check");
+        let long = "ord ".repeat(WHY_LIMIT / 4 + 1);
+        assert!(crate::report::report(&slot.path, Some("ready"), Some("nothing"), None, &[], None, Some(check), None, None, &long).unwrap_err().contains("over 300 characters"));
+        let why = "Boardet är krypterat hela vägen till telefonen, så bara din telefon kan visa det.";
+        crate::report::report(&slot.path, Some("ready"), Some("nothing"), None, &[], None, Some(check), None, None, why).unwrap();
+        let asked = solved().expect("a plain reason asks the user");
+        assert_eq!(asked.text, check, "the question is the check alone, with no English around it");
+        let held = load(&state, &address).unwrap();
+        assert_eq!(shown_why(&held), Some(why));
+        assert!(!held.ran.is_empty() && held.landed.is_some(), "the lead's record keeps what the task ran and what landed");
+        let shown = crate::hub::board::check_shown(&held).unwrap();
+        assert_eq!((shown.what.as_str(), shown.why.as_deref(), shown.ran.len(), shown.landed.as_deref()), (check, Some(why), 0, None), "the phone shows the check and its reason, never commands or commits");
+        let old = Held { why: Some(reason.to_string()), ..held };
+        assert_eq!(shown_why(&old), None, "a reason kept from before is left off the card");
+        forget(&state, &address);
+        crate::kebbie_questions::forget(&address);
+        crate::tasks::test_support::cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn kebbies_own_reason_for_asking_reaches_the_lead_and_stays_off_the_users_card() {
+        use crate::kebbie_questions::Kind;
+        let state = crate::sh::test_dir("verify-after-unreported");
+        name(&state, "billing@app", "Öppna sidan Återbetalningar: summan står överst.").unwrap();
+        unreported(&state, "billing@app", "the task never reported its try in 60 min");
+        assert!(hold(&state, "billing@app", Some("abc Add refunds")).is_some());
+        let asked = crate::kebbie_questions::load(&state).into_iter().find(|asked| asked.kind == Kind::Solved).expect("asked");
+        assert_eq!(asked.text, "Öppna sidan Återbetalningar: summan står överst.");
+        let held = load(&state, "billing@app").unwrap();
+        assert_eq!((held.why.as_deref(), shown_why(&held)), (Some("the task never reported its try in 60 min"), None), "kept for the lead, left off the card");
+        name(&state, "billing@app", "Öppna sidan Återbetalningar igen.").unwrap();
+        needs_user(&state, "billing@app", None, "Bara din telefon visar summan.");
+        assert_eq!(shown_why(&load(&state, "billing@app").unwrap()), Some("Bara din telefon visar summan."), "a task's reason after it shows again");
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
     fn a_check_kebbie_cannot_hand_to_a_task_reaches_the_user_with_why() {
         use crate::kebbie_questions::Kind;
         let state = crate::sh::test_dir("verify-after-unhanded");
         name(&state, "gone@nowhere", "the refunds page loads").unwrap();
         assert!(hold(&state, "gone@nowhere", Some("abc Add refunds")).is_some());
         let asked = crate::kebbie_questions::load(&state).into_iter().find(|asked| asked.kind == Kind::Solved).expect("asked");
-        assert!(asked.text.contains("Asked of you because kebbie could not hand it to the task"), "{}", asked.text);
+        assert_eq!(asked.text, "the refunds page loads", "kebbie's own error reaches the lead, never the user's card");
+        assert_eq!(load(&state, "gone@nowhere").and_then(|held| held.why), None);
         fs::remove_dir_all(state).unwrap();
     }
 
@@ -359,7 +456,7 @@ mod tests {
         assert!(solved().is_empty(), "the question about the old check goes");
         hold(&state, "billing@app", None);
         assert_eq!(solved().len(), 1);
-        assert!(solved()[0].contains("Check: the refunds page shows totals. Asked of you because"), "{:?}", solved());
+        assert_eq!(solved(), ["the refunds page shows totals"]);
         crate::kebbie_questions::ask_solved(&state, "billing@app", "billing is out. Check: something else").unwrap();
         assert_eq!(solved(), ["billing is out. Check: something else"], "a second question about the task takes the place of the first");
         fs::remove_dir_all(state).unwrap();

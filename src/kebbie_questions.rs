@@ -174,6 +174,7 @@ pub fn ask_from_task(cwd: &Path, text: &str) -> Result<String> {
         return Err("kebbie ask --verify needs what the user checks and where: kebbie ask --verify \"<what to check, and where>\"".to_string());
     }
     crate::verify_weigh::refuse_task_page(&text)?;
+    crate::verify_after::plain("check", &text)?;
     let state = state_dir()?;
     if let Some(reason) = crate::verify_weigh::refused(&state, &me, &text) {
         return Err(crate::verify_weigh::refusal(&text, &reason));

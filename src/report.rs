@@ -211,6 +211,10 @@ fn check_reported(cwd: &Path, state: &Path, me: &str, watch: &crate::ci::Watch, 
     let check = watch.checking().map(|check| check.what.clone()).unwrap_or_default();
     let staged = !watch.pushed.stages.is_empty();
     if let Some(verify) = verify.filter(|_| report.state == "ready" && watch.trying().is_some()) {
+        crate::verify_after::plain("reason", summary)?;
+        if summary.chars().count() > crate::verify_after::WHY_LIMIT {
+            return Err(format!("Not asked: the reason the user reads is over {} characters. Say in one or two plain sentences why only their eyes or hands can make the check; what you ran stays in your report to the lead.", crate::verify_after::WHY_LIMIT));
+        }
         crate::verify_after::needs_user(state, me, Some(verify), summary);
         crate::ci::forget(state, me);
         messages::log_report(me, report, summary)?;

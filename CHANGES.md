@@ -13,8 +13,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A project's board opens the project's progress page with P: every landed task's card and screenshots, kept after it closes, beside what runs, what waits on you and its mocks.
 - kebbie notices when Codex has a newer model than the one your Codex profiles name, from Codex's model list and the model switches Codex offered you, and the board asks whether to move them: one ⏎ writes the new model in each profile.
 - A pushed task that waits only on your check sits under To check, last on the board, instead of Needs you: the header counts it apart, its row shows why only you can make it, and it sends no notice.
-- A check that waits on you shows the last commands its task ran while it tried it, and how each ended.
-- The phone shows the same To check group last, and a check's card with why it is yours, what the task ran and what landed.
+- The phone shows the same To check group last, and a check's card with why it is yours.
 
 ### Fixed
 
@@ -30,6 +29,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - kebbie's push under your push permission goes out again after a task ran kebbie update: the keeper no longer starts with a task's environment, where every push failed with transport 'kebbie-blocks-push' not allowed, and kebbie's own push ignores a task's push block wherever it runs.
 - A plan you are asked to approve says first what situation it deals with and why it matters, then shows only the parts the plan has: no part saying just "none", a reason with each thing left out, and any open question in full with its options.
 - A task no longer asks you to check a page on localhost, an IP or a .local name, which answers only while the task serves it: it tests such a page itself.
+- A check after a push reaches you as the task's own plain step, with its reason under it: kebbie sends back a check or reason naming commits, file names or paths.
 - A drag on the board hands the mouse to the terminal, so the next drag selects and copies any text on a card, a question or a link; any key gives the board the mouse back.
 - The keeper's log says when the board took a second or more to draw and write a frame, so a board that looks frozen because its pane drains slowly names that as its cause.
 - What you type into a task's pane while its question or mock waits counts as your answer, so no push waits on a question the board no longer shows.

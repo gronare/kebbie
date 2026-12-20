@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use kebbie_hub_protocol::{Link, LinkKind, MAX_LINKS, MAX_QUESTION_BODY_CHARS, MAX_QUESTION_TITLE_CHARS, is_link_url};
 use kebbie_hub_protocol::{Agent, AgentStatus, Board, Checkout, Ci, CiState, Counts, Git, Group, Item, Later, LaterState, MAX_RULE_NAMES, NextPart, NextRow, OverrideBy, Prompt, PromptOption, PushPermission, Question, QuestionOption, Recover, Report, RoutineSummary, Rules, RulesOverride, RulesState, SecondOpinion, Verdict, VerdictOutcome};
-use kebbie_hub_protocol::{CheckShown, MAX_CHECK_LINE_CHARS, MAX_CHECK_RAN, MAX_RAN_COMMAND_CHARS, Ran};
+use kebbie_hub_protocol::{CheckShown, MAX_CHECK_LINE_CHARS};
 use kebbie_hub_protocol::{Added, Assessment, AssessmentWord, Judgement, MAX_ASSESSMENT_REASON_CHARS, DecidedBy, DecisionKind, KebbieQuestion, MAX_ADDED_REASON_CHARS, MAX_OBSTACLE_CHARS, Obstacle, ObstacleDecision, ObstacleState, OrderRow, Pushable, Stage, Subtask, SubtaskState};
 
 use super::blobs::{Attachment, PLAN_LIMIT};
@@ -422,11 +422,10 @@ fn kebbie_questions(address: &str, stages: Option<&[Stage]>, check: Option<&crat
     (!wired.is_empty()).then(|| wired[wired.len().saturating_sub(kebbie_hub_protocol::MAX_KEBBIE_QUESTIONS)..].to_vec())
 }
 
-// The check after the push as the phone's card shows it, each line cut to what the protocol takes.
-fn check_shown(held: &crate::verify_after::Held) -> Option<CheckShown> {
+// The check after the push as the phone's card shows it, each line cut to what the protocol takes; what the task ran and what landed stay off the user's card.
+pub fn check_shown(held: &crate::verify_after::Held) -> Option<CheckShown> {
     let line = |text: &str| Some(text.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|line| !line.is_empty()).map(|line| crate::board::widgets::cut(&line, MAX_CHECK_LINE_CHARS));
-    let ran = held.ran.iter().rev().take(MAX_CHECK_RAN).rev().filter_map(|ran| Some(Ran { command: crate::board::widgets::cut(&line(&ran.command)?, MAX_RAN_COMMAND_CHARS), exit: ran.exit })).collect();
-    Some(CheckShown { what: line(&held.what)?, why: held.why.as_deref().and_then(line), ran, landed: held.landed.as_deref().and_then(|landed| landed.lines().last()).and_then(line) })
+    Some(CheckShown { what: line(&held.what)?, why: crate::verify_after::shown_why(held).and_then(line), ran: Vec::new(), landed: None })
 }
 
 // A task's latest obstacle as the phone shows it, with the decision on it; one decided in the lead's or the user's own words, which name no kind, stays off.
@@ -939,7 +938,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_pushed_tasks_check_reaches_the_phone_under_to_check_with_why_what_ran_and_what_landed() {
+    fn a_pushed_tasks_check_reaches_the_phone_under_to_check_with_why_and_without_what_ran_or_landed() {
         let mut item = task(Some("idle"), Some("ready"), 0);
         crate::status::tests::in_phase(&mut item, crate::phase::Phase::NeedsYou(crate::phase::Why::Verify));
         let ran = (0..7).map(|at| crate::verify_after::Ran { command: format!("curl -s\n https://app.example/{at}"), exit: Some(at) }).collect();
@@ -953,9 +952,7 @@ pub(crate) mod tests {
         assert_eq!((sent.group, sent.next_for_you.as_deref()), (Group::ToCheck, None), "no push asked of the user");
         let questions = sent.kebbie_questions.as_ref().unwrap();
         let check = questions[0].check.as_ref().expect("the check rides on its question");
-        assert_eq!((check.what.as_str(), check.why.as_deref(), check.landed.as_deref()), ("the refunds page shows totals on your phone", Some("only your iPhone renders them"), Some("def5678 Show totals")));
-        assert_eq!(check.ran.iter().map(|ran| (ran.command.as_str(), ran.exit)).collect::<Vec<_>>().first(), Some(&("curl -s https://app.example/2", Some(2))), "the last five, each on one line");
-        assert_eq!(check.ran.len(), kebbie_hub_protocol::MAX_CHECK_RAN);
+        assert_eq!((check.what.as_str(), check.why.as_deref(), check.landed.as_deref(), check.ran.len()), ("the refunds page shows totals on your phone", Some("only your iPhone renders them"), None, 0), "the task's commands and commits stay off the user's card");
         assert!(questions[1].check.is_none(), "only the check after the push carries it");
     }
 

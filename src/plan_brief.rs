@@ -6,7 +6,7 @@ pub const SKILL: &str = "kebbie:write-plan-brief";
 
 const NAMED: usize = 3;
 
-const FILE_ENDINGS: [&str; 17] = ["rs", "md", "toml", "json", "yml", "yaml", "ts", "tsx", "py", "rb", "go", "sh", "sql", "lock", "html", "css", "erb"];
+const FILE_ENDINGS: [&str; 21] = ["rs", "md", "toml", "json", "yml", "yaml", "ts", "tsx", "js", "jsx", "mjs", "py", "rb", "go", "sh", "sql", "lock", "html", "css", "erb", "swift"];
 
 // The board's hub shows a control character nowhere but as a line break, so the brief is kept as it shows.
 pub fn tidy(text: &str) -> String {
@@ -64,6 +64,23 @@ fn problems(text: &str) -> Vec<String> {
     problems
 }
 
+// What in a text the user reads is the task's own trail rather than their words: backticks, commit ids, file paths and names.
+pub fn technical(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    if text.contains('`') {
+        found.push(format!("backticks ({})", listed(&backticked(text))));
+    }
+    let ids = commit_ids(text);
+    if !ids.is_empty() {
+        found.push(format!("commit ids ({})", listed(&ids)));
+    }
+    let paths = file_paths(text);
+    if !paths.is_empty() {
+        found.push(format!("file paths or names ({})", listed(&paths)));
+    }
+    found
+}
+
 fn listed(found: &[String]) -> String {
     let shown: Vec<&str> = found.iter().take(NAMED).map(String::as_str).collect();
     let more = found.len().saturating_sub(NAMED);
@@ -111,7 +128,8 @@ fn path(word: &str) -> bool {
     }
     let name = word.rsplit('/').next().unwrap_or(word);
     let Some((stem, ending)) = name.rsplit_once('.') else { return false };
-    !stem.is_empty() && FILE_ENDINGS.contains(&ending)
+    let product = ending == "js" && !word.contains('/') && stem.starts_with(|char: char| char.is_uppercase());
+    !stem.is_empty() && FILE_ENDINGS.contains(&ending) && !product
 }
 
 #[cfg(test)]
@@ -154,6 +172,7 @@ mod tests {
         assert!(refused("Approve 6a1225a9 and ~/notes and board.rs.").contains("~/notes"));
         assert!(refused("Approve one ` alone").contains("backticks (`)"));
         assert!(refused("Approve /etc/caddy/kebbie.caddy").contains("/etc/caddy/kebbie.caddy"));
+        assert!(refused("Approve screens.js and web/board.js").contains("screens.js, web/board.js"), "a script by its file name is a file, where Node.js is a product");
         assert!(check("Approve the retry plan.\n\n- It moves src/hub/board.rs and runs `cargo test` at f33621d.").is_ok(), "the brief under the first line is the task's to write");
     }
 

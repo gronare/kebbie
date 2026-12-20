@@ -836,7 +836,8 @@ mod tests {
             assert_eq!(app.s_question(&out), Some(0), "s on the row opens the check to answer it");
             assert!(screen.contains("check: send the lead a message from the phone") && screen.contains("out 2 d"), "{screen}");
             assert!(screen.contains("◌ 1 to check") && screen.contains("● 0 need you") && !screen.contains("? 1 question") && !screen.contains("question waits on you"), "the header counts the check apart from what needs an answer now: {screen}");
-            assert_eq!(screen.contains("why you") && screen.contains("only your paired phone reaches the hub") && screen.contains("3f2a91c Let a phone message wait") && screen.contains("it ran") && screen.contains("kebbie hub status ✓ · curl -s hub/board ✗ 7") && screen.contains("Verified closes it · Not yet · Something is wrong"), selected == 0, "the selected row says why only the user can make it, what the task ran and what landed: {screen}");
+            assert_eq!(screen.contains("why you") && screen.contains("only your paired phone reaches the hub") && screen.contains("Verified closes it · Not yet · Something is wrong"), selected == 0, "the selected row says why only the user can make it: {screen}");
+            assert!(!screen.contains("3f2a91c") && !screen.contains("it ran") && !screen.contains("kebbie hub status"), "what the task ran and what landed stay off the user's card: {screen}");
         }
     }
 
