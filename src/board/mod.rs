@@ -1676,12 +1676,14 @@ fn board(overlay: bool, project: Option<String>) -> Result<String> {
             let now = Instant::now();
             if hold.is_none() && redraw_due(changed || repaint, app.page == Page::Work && matches!(app.mode, Mode::Normal), drawn_at, now) && resize.draw_now(size, now) {
                 let every_cell = std::mem::take(&mut repaint);
+                let framing = Instant::now();
                 terminal.draw(|frame| {
                     draw(frame, &mut app);
                     if every_cell {
                         terminal::write_every_cell(frame.buffer_mut());
                     }
                 }).map_err(|error| error.to_string())?;
+                log_pulse(pulse::Pulse::framed(framing.elapsed()).into_iter().collect());
                 (changed, drawn_at) = (false, Some(now));
                 log_pulse(pulse.drawn(now, app.tasks.iter().map(|item| format!("{}@{} {:?}", item.name, item.place, item.group())).collect()));
             } else if changed || repaint {

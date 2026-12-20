@@ -30,6 +30,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - kebbie's push under your push permission goes out again after a task ran kebbie update: the keeper no longer starts with a task's environment, where every push failed with transport 'kebbie-blocks-push' not allowed, and kebbie's own push ignores a task's push block wherever it runs.
 - A plan you are asked to approve says first what situation it deals with and why it matters, then shows only the parts the plan has: no part saying just "none", a reason with each thing left out, and any open question in full with its options.
 - A drag on the board hands the mouse to the terminal, so the next drag selects and copies any text on a card, a question or a link; any key gives the board the mouse back.
+- The keeper's log says when the board took a second or more to draw and write a frame, so a board that looks frozen because its pane drains slowly names that as its cause.
 - What you type into a task's pane while its question or mock waits counts as your answer, so no push waits on a question the board no longer shows.
 - A mock stays under Needs you while its task revises it, until you call it done.
 - On a loaded machine the board's panel shows a task's screen and its worktree details as fresh as the machine allows: a read slower than the board draws is asked once until it answers, instead of piling up reads whose answers came minutes late.

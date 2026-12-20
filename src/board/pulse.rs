@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 const SNAPSHOT_LATE: Duration = Duration::from_secs(30);
 const DRAW_LATE: Duration = Duration::from_secs(5);
+const FRAME_SLOW: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub(super) struct Pulse {
@@ -37,6 +38,11 @@ impl Pulse {
             lines.push(format!("board: drew {}", gone.chain(came).collect::<Vec<_>>().join(" ")));
         }
         lines
+    }
+
+    // The checks run between draws, so a frame whose write to the pane blocks, as when herdr drains it slowly on a loaded machine, shows only here, once it returns.
+    pub(super) fn framed(took: Duration) -> Option<String> {
+        (took >= FRAME_SLOW).then(|| format!("board: a frame took {:.1} s to draw and write to the pane", took.as_secs_f64()))
     }
 
     pub(super) fn check(&mut self, now: Instant, gates: impl FnOnce() -> String) -> Vec<String> {
@@ -75,5 +81,14 @@ mod tests {
         assert_eq!(pulse.drawn(at(50), vec!["a@app ReadyToPush".to_string(), "b@app ReadyToPush".to_string()]), ["board: drew again after 9 s", "board: drew +b@app ReadyToPush"]);
         pulse.waits(at(51));
         assert_eq!(pulse.drawn(at(51), vec!["b@app ReadyToPush".to_string()]), ["board: drew -a@app ReadyToPush"], "a prompt draw is no news");
+    }
+
+    #[test]
+    fn a_frame_whose_write_blocks_is_logged_with_how_long_it_took() {
+        assert_eq!(Pulse::framed(Duration::from_millis(40)), None);
+        assert_eq!(Pulse::framed(Duration::from_millis(73_400)).as_deref(), Some("board: a frame took 73.4 s to draw and write to the pane"));
+        let board = include_str!("mod.rs");
+        let drawn = &board[board.find("let every_cell = std::mem::take(&mut repaint);").unwrap()..];
+        assert!(drawn[..drawn.find("log_pulse(pulse.drawn(").unwrap()].contains("log_pulse(pulse::Pulse::framed(framing.elapsed()).into_iter().collect());"), "the board times each frame it writes");
     }
 }
