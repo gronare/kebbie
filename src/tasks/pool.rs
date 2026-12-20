@@ -245,7 +245,7 @@ pub(crate) fn clean_build_output(worktree: &Path, folders: &[String]) -> Vec<(St
     removed
 }
 
-pub(super) fn bytes_in(path: &Path) -> u64 {
+pub(crate) fn bytes_in(path: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(path) else { return 0 };
     entries.flatten().map(|entry| match entry.metadata() {
         Ok(meta) if meta.is_dir() => bytes_in(&entry.path()),

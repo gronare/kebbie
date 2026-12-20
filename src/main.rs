@@ -8,6 +8,7 @@ mod behind;
 mod builds;
 mod disk;
 mod disk_trim;
+mod installs;
 mod assessment;
 mod backlog;
 mod backlog_file;

@@ -8,6 +8,8 @@ This page explains how one command updates kebbie, its Claude Code plugin, the v
 
 herdr installs kebbie into a folder of its choosing, and herdr's startup links `~/.local/share/kebbie/current` to it. The binary on your `PATH`, the Claude Code plugin's marketplace and the hooks all point through that link. When `kebbie update` checks out new code there and installs its binary, every part moves together.
 
+herdr installs each update from GitHub into a new folder under its `plugins/github-installations/kebbie-*/` and leaves the one before, a full checkout with its build of some 730 MB. `kebbie update` moves the link to the new folder and then removes the old ones: it keeps the folder in use, the one the link names, the 2 newest before them for a rollback, and any folder a running program was started from or works in, such as a keeper or board still on the old binary, or that a running session's command line, role or settings file names. The keeper's disk round removes those that are left once they go out of use. On macOS, where kebbie cannot see which programs run, it removes none.
+
 ## Prebuilt binaries
 
 herdr's install and `kebbie update` both put the binary in place with `scripts/build.sh`, in this order:

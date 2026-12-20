@@ -65,7 +65,7 @@ pub(crate) use plan::{Placed, Subtask, Subtasks, State as SubtaskState, order_js
 pub(crate) use plan::{done_at as subtasks_done_at, list_at as subtasks_list_at};
 pub(crate) use order::{Asked as OrderAsked, command as order};
 pub(crate) use rollout::command as stages;
-pub(crate) use pool::{Slot, clean_build_output, find_task, list, move_work, slots, task_of, task_slots};
+pub(crate) use pool::{Slot, bytes_in, clean_build_output, find_task, list, move_work, slots, task_of, task_slots};
 pub(crate) use push_steps::watched as push_watched;
 #[cfg(test)]
 pub(crate) use push_steps::step as push_step;

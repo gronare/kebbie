@@ -282,7 +282,10 @@ pub fn tick(state: &Path) -> Vec<String> {
     let repos = crate::repo::pooled_checkouts();
     let builds = crate::builds::dir().ok();
     let building = |address: &str| building_in(&builds.as_deref().map(crate::builds::load).unwrap_or_default(), address);
-    let freed = std::cell::RefCell::new(Vec::new());
+    let trims = Path::new("/proc").is_dir();
+    let roots = crate::installs::roots_here(None);
+    let pruned = if trims { crate::installs::prune(&roots, Path::new("/proc")) } else { Vec::new() };
+    let freed = std::cell::RefCell::new(pruned.iter().filter_map(|(install, bytes)| Some((install.parent()?.to_path_buf(), *bytes))).collect::<Vec<_>>());
     let trim = |seen: &Seen| {
         let folders = crate::config::resolve(Some(&seen.repo)).map(|loaded| loaded.settings.clean_on_release.value).unwrap_or_else(|_| vec!["target".to_string()]);
         let removed = crate::tasks::clean_build_output(&seen.path, &folders);
@@ -290,19 +293,23 @@ pub fn tick(state: &Path) -> Vec<String> {
         removed
     };
     let world = World {
-        trims: Path::new("/proc").is_dir(),
+        trims,
         space: &|path: &Path| crate::disk::space_within(path, usable),
-        disks: repos.iter().cloned().chain(crate::disk::build_cache()).collect(),
+        disks: repos.iter().cloned().chain(crate::disk::build_cache()).chain(crate::installs::folder(&roots)).collect(),
         seen: &|| seen_now(&repos),
         building: &building,
         in_use: &|seen: &Seen| in_use(&seen.path, seen.rank == Rank::Free, Path::new("/proc")),
         trim: &trim,
     };
-    let (mut notes, short) = round(limit, critical, &world);
+    let (trimmed, short) = round(limit, critical, &world);
+    let mut notes = crate::installs::notes(&pruned);
+    notes.extend(trimmed);
     if usable.is_some() {
         notes.extend(give_back(&freed.into_inner(), &mount_of, &mut fstrim));
     }
     record_and_tell(state, short.as_ref(), critical, crate::messages::now(), &mut |text| {
+        let worded = crate::installs::kept_line(&roots).map_or_else(|| text.to_string(), |kept| format!("{text} {kept}"));
+        let text = worded.as_str();
         if let Err(error) = crate::messages::to_main_lead(crate::messages::ToLead::DiskLow, text) {
             notes.push(format!("disk: could not tell the lead: {error}"));
         }

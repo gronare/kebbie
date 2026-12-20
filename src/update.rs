@@ -256,6 +256,7 @@ fn finish_in(claude_dir: &Path, state: &Path, tracker: &mut Option<Tracker>) -> 
     said.extend(board_summary(&board));
     lines.push(board);
     lines.extend(crate::issues::after_update(state, root.as_deref()));
+    lines.extend(crate::installs::notes(&crate::installs::prune(&crate::installs::roots_here(root.as_deref()), Path::new("/proc"))));
     step(tracker, progress::RESTART, "Sessions move to the new kebbie", true);
     if let Some(tracker) = tracker.as_mut() {
         tracker.progress.summary = Some(Summary { restart: said, sessions: restarted, restarted_at, ..Summary::default() });
