@@ -996,6 +996,14 @@ fn the_reviewer_picks_list_review_profiles_alone_and_write_review_profile_and_re
     press(&mut fixture.page, &[KeyCode::Enter]);
     press(&mut fixture.page, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
     assert_eq!(file(&fixture, "config.toml"), "[review]\nprofile = \"careful-review\"\nsecond = \"always codex-review\"\n");
+    go_to(&mut fixture.page, "review.for_claude");
+    press(&mut fixture.page, &[KeyCode::Enter]);
+    assert_eq!(answers(&fixture.page), ["none", "reviewer", "careful-review", "codex-review"], "none leaves Claude tasks to review.profile");
+    assert!(screen(&mut fixture.page).contains("│ Who reviews Claude tasks?"), "{}", screen(&mut fixture.page));
+    press(&mut fixture.page, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
+    assert!(file(&fixture, "config.toml").contains("for_claude = \"codex-review\"\n"), "{}", file(&fixture, "config.toml"));
+    press(&mut fixture.page, &[KeyCode::Enter, KeyCode::Up, KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
+    assert!(!file(&fixture, "config.toml").contains("for_claude"), "none removes it: {}", file(&fixture, "config.toml"));
     go_to(&mut fixture.page, "task.profile");
     press(&mut fixture.page, &[KeyCode::Enter]);
     assert!(!answers(&fixture.page).iter().any(|label| label.contains("review")), "a review profile never starts a task: {:?}", answers(&fixture.page));

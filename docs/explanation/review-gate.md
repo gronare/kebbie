@@ -46,7 +46,7 @@ Its findings go to the lead, which passes the ones that matter back to the task.
 
 ## You choose the reviewer, and a second opinion holds nothing
 
-The reviewer is a profile: `review.profile` names it, the built-in `reviewer` unless you pick a review profile of your own. A review profile takes only what a reader needs, its agent, model, effort and role, so no profile can hand a reviewer write access or permission rules. Its verdict is the one the push waits on.
+The reviewer is a profile: `review.profile` names it, the built-in `reviewer` unless you pick a review profile of your own. A review profile takes only what a reader needs, its agent, model, effort and role, so no profile can hand a reviewer write access or permission rules. Its verdict is the one the push waits on. `review.for_claude` and `review.for_codex` name a reviewer for the tasks of one agent in its place, so a repo whose tasks run on both can have each reviewed by the other model; kebbie reads the agent from the task's own session record.
 
 A second reviewer, on another model or another agent, often catches what the first misses. But two verdicts that both hold the push would make every task wait on the slower one, and a disagreement between them would have no owner. So `review.second` names a second opinion that never holds the push: its points go to the lead, which weighs them and passes on the ones that matter, as it does with a review's findings. You ask for it per task with `s` or `o` in the `v` menu, or have it run with every review.
 

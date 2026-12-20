@@ -203,6 +203,8 @@ task = "Pin hub to {sha} and deploy it: bump the rev, then move the image tag in
 | --- | --- | --- | --- |
 | `docs.required` | `false` | repo config only | Whether this repo's docs keep in step with its code. |
 | `review.profile` | `"reviewer"` | either | The review profile that reviews by default; its verdict holds the push. |
+| `review.for_claude` | none | either | The review profile that reviews a task on Claude in place of `review.profile`; its verdict holds that task's push. |
+| `review.for_codex` | none | either | The review profile that reviews a task on Codex in place of `review.profile`; its verdict holds that task's push. |
 | `review.second` | none | either | A second opinion: a review profile offered with `s` in the board's `v` menu, or `"always <profile>"` to run it with every review. It never holds the push. |
 | `review.model` | none | either | The model the reviewer `review.profile` names runs on. |
 | `review.auto` | `"suggest"` | either | What kebbie does with work the assessor says needs a review: `"suggest"`, `"run"` or `"require"`; or `"always"`, a held review for every ready task with no assessor. |
@@ -211,9 +213,11 @@ task = "Pin hub to {sha} and deploy it: bump the rev, then move the image tag in
 
 `review.profile` names a review profile, one with `kind = "review"` in `~/.config/kebbie/profiles/`, or the built-in `reviewer`, which `"none"` also names. A task's profile is refused. The Settings page picks from the review profiles whose agent you set up. See [Add a review profile](../how-to/give-tasks-a-profile.md#add-a-review-profile).
 
-`review.second` names another review profile. The task's panel shows it reading, then its points, on a line of its own under the reviewer's verdict; the points go to the lead, which passes them to the task as a review's findings; the push never waits on them. Set, `s` (review with a second opinion) and `o` (the second opinion only) join the board's `v` menu, and `kebbie review --second` and `--second-only` run it. `"always <profile>"` runs it with every review, `v` included. `"none"` turns off a second opinion config.toml sets.
+`review.for_claude` and `review.for_codex` pick the reviewer by the agent a task runs on, so each task can be checked by the other model: with `for_claude = "codex-review"` and `for_codex = "reviewer"`, a Claude task's push waits on Codex and a Codex task's on Claude. Each names a review profile, as `review.profile` does; `"none"`, or leaving it out, leaves that agent's tasks to `review.profile`. The board's `v` menu names the reviewer the task gets.
 
-`review.model` is the `model` of the profile `review.profile` names, by another name, and ahead of it when both are set. Unset leaves it to that profile, and then to its agent's default.
+`review.second` names another review profile. The task's panel shows it reading, then its points, on a line of its own under the reviewer's verdict; the points go to the lead, which passes them to the task as a review's findings; the push never waits on them. Set, `s` (review with a second opinion) and `o` (the second opinion only) join the board's `v` menu, and `kebbie review --second` and `--second-only` run it. `"always <profile>"` runs it with every review, `v` included. `"none"` turns off a second opinion config.toml sets. A task whose reviewer is the profile `review.second` names gets no second opinion: `"always"` and `kebbie review --second` review it alone, `s` and `o` are not offered, and `--second-only` refuses.
+
+`review.model` is the `model` of the profile `review.profile` names, by another name, and ahead of it when both are set. A reviewer `review.for_claude` or `review.for_codex` names keeps its own model. Unset leaves it to that profile, and then to its agent's default.
 
 `review.auto`: on a ready report, a read-only assessor judges whether the task's work since it started, pushed steps included, needs an independent review.
 

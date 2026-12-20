@@ -515,7 +515,7 @@ Send the task to the reviewer: a separate, read-only Claude reviews its commits 
 | `--second-only` | Run the second opinion alone, leaving the task's review as it is. |
 | `--show` | Print the task's verdict and findings, and its second opinion's points, as the reviewer wrote them. A task runs it outside its sandbox, which hides kebbie's state folder, so this is how it reads its own review. |
 
-The reviewer is the review profile `review.profile` names, the built-in `reviewer` by default. With `review.second = "always <profile>"`, every `kebbie review` runs the second opinion too.
+The reviewer is the review profile `review.profile` names, the built-in `reviewer` by default, or for a task on Claude or Codex the one `review.for_claude` or `review.for_codex` names. With `review.second = "always <profile>"`, every `kebbie review` runs the second opinion too.
 
 ### `kebbie evidence [name] [--json]`
 

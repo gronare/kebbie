@@ -7,6 +7,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### What's new
 
 - review.auto = "always" sends every ready task to review and holds its push until the reviewer passes.
+- review.for_claude and review.for_codex let Codex review your Claude tasks and Claude your Codex tasks, in one repo.
 - disk.usable gives the space a thinly provisioned disk can really hold, such as a virtual machine's disk on an overbooked storage pool: kebbie counts free space and its disk limits within it, so trimming and the lead's warning start before the storage runs out.
 - With disk.usable set, after a trim round that freed 5 GB or more, the keeper runs fstrim on each filesystem it trimmed, so a thinly provisioned disk hands the space back to its storage pool.
 - A project's board opens the project's progress page with P: every landed task's card and screenshots, kept after it closes, beside what runs, what waits on you and its mocks.

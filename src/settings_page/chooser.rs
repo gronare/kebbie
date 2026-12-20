@@ -127,9 +127,16 @@ impl Page {
             }
             Kind::ReviewProfile => {
                 let runs = |profile: &Profile| self.reviewer_runs(profile);
-                let mut choices: Vec<Choice> = self.agents.reviewers().map(|profile| choice(&profile.name, &runs(profile), Then::Write(Change::Set(Set::Text(profile.name.clone()))), profile.name == now)).collect();
-                keep_current(&mut choices, 0, Some(now.as_str()), |name| choice(name, "no review profile loads by this name, or its agent is not set up", Then::Write(Change::Set(Set::Text(name.to_string()))), true));
-                return Chooser::new(entry.key.to_string(), "Who reviews by default?", "Its verdict holds the push. Review profiles only.".to_string(), choices, Vec::new());
+                let agent = crate::agent::Agent::ALL.into_iter().find(|agent| entry.key == format!("review.for_{}", agent.key()));
+                let set = agent.map_or(Some(now.as_str()), |_| (entry.layer != Layer::Default && now != "none").then_some(now.as_str()));
+                let mut choices: Vec<Choice> = agent.map(|_| choice("none", "review.profile reviews these tasks", Then::Write(Change::Remove), set.is_none())).into_iter().collect();
+                choices.extend(self.agents.reviewers().map(|profile| choice(&profile.name, &runs(profile), Then::Write(Change::Set(Set::Text(profile.name.clone()))), set == Some(profile.name.as_str()))));
+                keep_current(&mut choices, 0, set, |name| choice(name, "no review profile loads by this name, or its agent is not set up", Then::Write(Change::Set(Set::Text(name.to_string()))), true));
+                let (title, explain) = match agent {
+                    Some(agent) => (format!("Who reviews {} tasks?", agent.name()), "Its verdict holds their push, in place of review.profile. Review profiles only.".to_string()),
+                    None => ("Who reviews by default?".to_string(), "Its verdict holds the push. Review profiles only.".to_string()),
+                };
+                return Chooser::new(entry.key.to_string(), &title, explain, choices, Vec::new());
             }
             Kind::SecondOpinion => {
                 let current = config::Second::parse(&now).unwrap_or_default();

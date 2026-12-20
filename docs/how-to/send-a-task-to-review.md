@@ -32,7 +32,7 @@ On a ready report, an assessor judges whether the work needs a review, and the l
 
 ## Choose who reviews
 
-The reviewer is the review profile `review.profile` names, the built-in `reviewer` unless you pick another. Its verdict is the one the push waits on.
+The reviewer is the review profile `review.profile` names, the built-in `reviewer` unless you pick another. Its verdict is the one the push waits on. To have each task checked by the other model, pick `review.for_claude` and `review.for_codex` too: a Claude task then waits on the reviewer `review.for_claude` names, a Codex task on `review.for_codex`'s.
 
 1. Add a review profile: on the Settings page (`,`), go to Profiles, press `n`, and answer Review to "What is it for?". See [Add a review profile](give-tasks-a-profile.md#add-a-review-profile).
 2. On the Settings page, select `review.profile` under Review & docs and press `⏎`. The pick lists review profiles only.

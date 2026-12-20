@@ -100,15 +100,22 @@ pub(super) fn draw_review_menu(frame: &mut Frame, menu: &ReviewMenu) -> Vec<(Rec
     (0..menu.choices.len()).map(|choice| (Rect::new(area.x, area.y + 1 + top + 2 * choice as u16, area.width, 2), Hit::Choice(choice))).filter(|(rect, _)| rect.y + 1 < area.bottom()).collect()
 }
 
+// The agent the task runs on, as its review reads it: the session record, else the agent in its pane.
+fn agent_of(item: &Item) -> crate::agent::Agent {
+    let recorded = item.repo.as_deref().zip(crate::lead::state_location().ok()).map(|(repo, state)| crate::tasks::recorded_agent(&state, &crate::peers::address(&item.name, &crate::repo::name_of(repo))));
+    recorded.or_else(|| item.agent.as_ref().map(|agent| agent.kind)).unwrap_or(crate::agent::Agent::Claude)
+}
+
 fn reviewers(item: &Item) -> (Named, Option<(Named, bool)>) {
     let settings = super::space::settings_of(item);
     let dir = profiles::dir();
-    let default_name = settings.as_ref().map_or_else(|| profiles::REVIEWER.to_string(), |settings| settings.review_profile.value.clone());
+    let agent = agent_of(item);
+    let default_name = settings.as_ref().map_or_else(|| profiles::REVIEWER.to_string(), |settings| settings.reviewer_for(agent).to_string());
     let default = match &settings {
-        Some(settings) => named(&default_name, review::default_reviewer(&dir, settings)),
+        Some(settings) => named(&default_name, review::default_reviewer(&dir, settings, agent)),
         None => named(&default_name, profiles::built_in(profiles::REVIEWER).ok_or_else(|| "the built-in reviewer is missing".to_string())),
     };
-    let second = settings.as_ref().map(|settings| settings.review_second.value.clone()).unwrap_or_default();
+    let second = settings.as_ref().map(|settings| review::second_for(settings, agent)).unwrap_or_default();
     let second = match &second {
         Second::None => None,
         Second::Offered(name) | Second::Always(name) => Some((named(name, profiles::for_review(&dir, name)), second.always())),
@@ -210,6 +217,14 @@ mod tests {
 
     fn codex_review() -> Named {
         Named { name: "codex-review".to_string(), runs: "codex · gpt-6.1-sol".to_string() }
+    }
+
+    #[test]
+    fn the_menu_s_reviewer_follows_the_agent_in_the_task_s_pane_when_no_record_names_one() {
+        let mut item = billing();
+        assert_eq!(agent_of(&item), crate::agent::Agent::Claude);
+        item.agent.as_mut().unwrap().kind = crate::agent::Agent::Codex;
+        assert_eq!(agent_of(&item), crate::agent::Agent::Codex);
     }
 
     fn keys(menu: &ReviewMenu) -> String {

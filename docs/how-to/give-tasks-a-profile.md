@@ -220,4 +220,4 @@ effort = "high"
 - A Codex review profile runs in Codex's read-only sandbox without your Codex config. See [The reviewer only reads](../explanation/review-gate.md#the-reviewer-only-reads).
 - The Settings page offers a review profile only when setup chose its agent.
 
-Then pick it on the Settings page for `review.profile` or `review.second`. See [Ask for a second opinion](send-a-task-to-review.md#ask-for-a-second-opinion).
+Then pick it on the Settings page for `review.profile` or `review.second`, or for `review.for_claude` or `review.for_codex` to review only the tasks on that agent, such as a Codex reviewer for your Claude tasks. See [Ask for a second opinion](send-a-task-to-review.md#ask-for-a-second-opinion).

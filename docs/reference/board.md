@@ -517,7 +517,7 @@ A task counts as pushed once every commit is on the default branch and kebbie wa
 
 | Key | Action | Offered when |
 | --- | --- | --- |
-| `v` | Review: the reviewer [`review.profile`](configuration.md#review-and-docs) names reads its commits; the task waits under In review. With `review.second = "always …"` the second opinion runs beside it. | It is not in review. |
+| `v` | Review: the task's reviewer, [`review.for_claude` or `review.for_codex`](configuration.md#review-and-docs) by its agent, else `review.profile`, reads its commits; the task waits under In review. With `review.second = "always …"` the second opinion runs beside it. | It is not in review. |
 | `v` | Withdraw from review: the reviewer stops, its verdict and any second opinion go, push is offered again. Yours alone. | It is in review. |
 | `l` | Last review: the reviewer checks only the findings of its last verdict, with no new points; a pass lets it through, otherwise it waits under Needs you with what is left. Yours alone. | kebbie stopped sending its review back. |
 | `s` | Review with a second opinion: the reviewer, and `review.second`'s profile beside it. | `review.second` names a profile, not `always`, and it is not in review. |
@@ -1102,7 +1102,7 @@ The selected row shows its role in its two layers: kebbie's own role, from the i
 - `x` keeps kebbie's profiles, a profile an open task runs on, named with that task, one `task.profile` names in config.toml or a repo config, one a routine starts its tasks with, and the one `lead.profile` names. A role file goes with the profile only when no other file in the folder names it, one that does not load included.
 - A review profile, the `reviewer` and each of yours with `kind = "review"`, takes only an agent, a model, an effort and a role, and its kebbie role is the review skill, `skills/review/SKILL.md`. It starts from another review profile, and is never offered as a task's start or as `task.profile`.
 - The row of the profile [`review.profile`](configuration.md#review-and-docs) names shows the model `kebbie review` runs: `review.model` when it is set, with its layer, ahead of the profile's own. `m` on it writes `review.model` in config.toml, and its default removes the key; `e` sets the profile's effort.
-- `review.profile` and `review.second` under Review & docs are picks of the review profiles whose agent setup chose, each with its agent, model and effort; `review.second` adds None and Always, and leaves out the profile `review.profile` names.
+- `review.profile` and `review.second` under Review & docs are picks of the review profiles whose agent setup chose, each with its agent, model and effort; `review.second` adds None and Always, and leaves out the profile `review.profile` names. `review.for_claude` and `review.for_codex` are the same pick with None, which leaves that agent's tasks to `review.profile`.
 - A task already running keeps its model and effort until it restarts: `kebbie restart` and the next start take the new ones.
 - Codex's list is read, never written. Without it, `m` offers Codex's default and a model you type.
 - A change to a key from a `team link` asks first: `t` changes the team's file for everyone who links it, `o` makes the link a file of this machine's own with the change.

@@ -570,17 +570,35 @@ pub enum Request {
 
 // Starts the reviewer as a process of its own, so neither the board nor the caller waits for it.
 pub fn request(cwd: &Path, name: Option<&str>, send: Request) -> Result<String> {
-    let settings = config::resolve(Some(&main_checkout(cwd)?))?.settings;
-    reviewers_of(&crate::profiles::dir(), &settings, send)?;
-    let second = settings.review_second.value;
-    request_as(&state_dir()?, &crate::permit::caller(), cwd, name, &peers::own_exe()?, &crate::trusted_spawn::reviewer_env(std::env::vars()), send, &second, None)
+    let repo = main_checkout(cwd)?;
+    let settings = config::resolve(Some(&repo))?.settings;
+    let state = state_dir()?;
+    let agent = agent_of(&state, &repo, name, cwd)?;
+    let send = with_second_for(&settings, agent, send);
+    reviewers_of(&crate::profiles::dir(), &settings, send, agent)?;
+    request_as(&state, &crate::permit::caller(), cwd, name, &peers::own_exe()?, &crate::trusted_spawn::reviewer_env(std::env::vars()), send, &second_for(&settings, agent), None)
+}
+
+// A review with a second opinion is a review alone for a task whose reviewer is the second opinion already.
+fn with_second_for(settings: &config::Settings, agent: crate::agent::Agent, send: Request) -> Request {
+    let skipped = settings.review_second.value.profile().is_some() && second_for(settings, agent) == config::Second::None;
+    if send == Request::WithSecond && skipped { Request::Review } else { send }
+}
+
+// The agent the task a request names runs on, which picks its reviewer.
+fn agent_of(state: &Path, repo: &Path, name: Option<&str>, cwd: &Path) -> Result<crate::agent::Agent> {
+    let slot = tasks::find_task(repo, name, cwd)?;
+    Ok(tasks::recorded_agent(state, &peers::address(tasks::task_of(&slot), &name_of(repo))))
 }
 
 // Send to review from the phone: the full review, as v starts it, of the subtask it names or the whole task; the keeper starts the reviewer.
 pub fn request_from(caller: &crate::permit::Caller, worktree: &Path, subtask: Option<&str>) -> Result<String> {
-    let settings = config::resolve(Some(&main_checkout(worktree)?))?.settings;
-    reviewers_of(&crate::profiles::dir(), &settings, Request::Review)?;
-    request_as(&state_dir()?, caller, worktree, None, &peers::own_exe()?, &crate::trusted_spawn::reviewer_env(std::env::vars()), Request::Review, &settings.review_second.value, subtask)
+    let repo = main_checkout(worktree)?;
+    let settings = config::resolve(Some(&repo))?.settings;
+    let state = state_dir()?;
+    let agent = agent_of(&state, &repo, None, worktree)?;
+    reviewers_of(&crate::profiles::dir(), &settings, Request::Review, agent)?;
+    request_as(&state, caller, worktree, None, &peers::own_exe()?, &crate::trusted_spawn::reviewer_env(std::env::vars()), Request::Review, &second_for(&settings, agent), subtask)
 }
 
 // Only your own or the lead's request starts the reviewer at once; anyone else's waits for the keeper, so no task's PATH or nonce reaches it.
@@ -810,7 +828,8 @@ fn review(repo: &Path, slot: &Slot, address: &str, state: &Path, which: Which, s
         return Err("a last review needs the sha its last verdict read, which git no longer has; send it to a full review with v".to_string());
     }
     let input = brief(&Brief { address, worktree: &slot.path, upstream: &upstream, sha: &sha, commits: &commits, rules, rules_file: rules_file.as_deref(), quoted: quoted.as_deref(), said: &said, tests: &tests, also_noticed: settings.also_noticed.value, docs: docs.as_deref(), card: card.as_deref(), focus: focus.as_deref(), settled: settled.as_deref(), previous: previous.as_deref() });
-    let reviewer = match which { Which::Default => default_reviewer(&crate::profiles::dir(), &settings)?, Which::Second => second_reviewer(&crate::profiles::dir(), &settings)? };
+    let agent = tasks::recorded_agent(state, address);
+    let reviewer = match which { Which::Default => default_reviewer(&crate::profiles::dir(), &settings, agent)?, Which::Second => second_reviewer(&crate::profiles::dir(), &settings, agent)? };
     let role = match which { Which::Default => "review", Which::Second => "second" };
     let answer = ask_reviewer(&Ask { address, worktree: &slot.path, settings: &settings, rules_file: rules_file.as_deref().filter(|_| quoted.is_none()), docs: docs.is_some(), input: &input, timeout: None, role, program: Some(&crate::trusted_spawn::claude_from_keeper()?), group_file: None, prompt: None, profile: Some(&reviewer) })?;
     let recorded = record(&answer, &sha).ok_or_else(|| no_verdict(&answer))?;
@@ -1134,43 +1153,61 @@ pub(crate) fn helper_profile(reviewer: &crate::profiles::Profile, settings: &con
     reviewer_profile(reviewer, settings.review_model.value.as_deref().filter(|_| settings.review_profile.value == crate::profiles::REVIEWER))
 }
 
-// The profile whose verdict holds the push: review.profile, with review.model ahead of its own model.
-pub fn default_reviewer(dir: &Path, settings: &config::Settings) -> Result<crate::profiles::Profile> {
-    let profile = crate::profiles::for_review(dir, &settings.review_profile.value).map_err(|error| format!("review.profile: {error}"))?;
+// The key that names a task's holding reviewer: review.for_<agent> when it is set, else review.profile.
+fn reviewer_key(settings: &config::Settings, agent: crate::agent::Agent) -> String {
+    if settings.reviewer_for(agent) == settings.review_profile.value { "review.profile".to_string() } else { format!("review.for_{}", agent.key()) }
+}
+
+// The profile whose verdict holds the push of a task on this agent; review.model is the model of review.profile's reviewer alone.
+pub fn default_reviewer(dir: &Path, settings: &config::Settings, agent: crate::agent::Agent) -> Result<crate::profiles::Profile> {
+    let name = settings.reviewer_for(agent);
+    let profile = crate::profiles::for_review(dir, name).map_err(|error| format!("{}: {error}", reviewer_key(settings, agent)))?;
     offered_agent(&profile)?;
-    Ok(reviewer_profile(&profile, settings.review_model.value.as_deref()))
+    Ok(reviewer_profile(&profile, settings.review_model.value.as_deref().filter(|_| name == settings.review_profile.value)))
+}
+
+// review.second for a task on this agent: none where it names the reviewer that already holds the task's push.
+pub fn second_for(settings: &config::Settings, agent: crate::agent::Agent) -> config::Second {
+    let second = &settings.review_second.value;
+    if second.profile() == Some(settings.reviewer_for(agent)) { config::Second::None } else { second.clone() }
 }
 
 // The reviewers a request would start, refused at once with the words their background run would end on.
-fn reviewers_of(dir: &Path, settings: &config::Settings, send: Request) -> Result<()> {
+fn reviewers_of(dir: &Path, settings: &config::Settings, send: Request, agent: crate::agent::Agent) -> Result<()> {
     if send != Request::SecondOnly {
-        default_reviewer(dir, settings)?;
+        default_reviewer(dir, settings, agent)?;
     }
-    let second = &settings.review_second.value;
-    if second.profile().is_some() && (send != Request::Review || second.always()) {
-        second_reviewer(dir, settings)?;
+    let second = second_for(settings, agent);
+    let asked = send != Request::Review && settings.review_second.value.profile().is_some();
+    if asked || second.always() {
+        second_reviewer(dir, settings, agent)?;
     }
     Ok(())
 }
 
+// A reviewer is checked for every agent a task can run on, since each may have its own.
 pub fn doctor(dir: &Path, settings: &config::Settings) -> Option<String> {
-    let mut wrong = Vec::new();
-    if let Err(error) = default_reviewer(dir, settings) {
-        wrong.push(error);
+    let mut wrong: Vec<String> = Vec::new();
+    for agent in crate::agent::Agent::ALL {
+        if let Err(error) = default_reviewer(dir, settings, agent) && !wrong.contains(&error) {
+            wrong.push(error);
+        }
     }
-    if settings.review_second.value.profile().is_some() && let Err(error) = second_reviewer(dir, settings) {
-        wrong.push(error);
+    let seconds: Vec<Result<crate::profiles::Profile>> = crate::agent::Agent::ALL.into_iter().map(|agent| second_reviewer(dir, settings, agent)).collect();
+    if settings.review_second.value.profile().is_some() && let Some(Err(error)) = seconds.iter().find(|second| second.is_err()).filter(|_| seconds.iter().all(Result::is_err)) {
+        wrong.push(error.clone());
     }
     (!wrong.is_empty()).then(|| wrong.join("; "))
 }
 
-// The profile review.second names, which never is the default reviewer.
-pub fn second_reviewer(dir: &Path, settings: &config::Settings) -> Result<crate::profiles::Profile> {
+// The profile review.second names, which never is the reviewer that holds the task's push.
+pub fn second_reviewer(dir: &Path, settings: &config::Settings, agent: crate::agent::Agent) -> Result<crate::profiles::Profile> {
     let Some(name) = settings.review_second.value.profile() else {
         return crate::notice::Notice::new(crate::notice::Tone::NotNow, "No second opinion is set").next("Pick one for review.second on the Settings page (,).").err();
     };
-    if name == settings.review_profile.value {
-        return Err(format!("review.second: \"{name}\" is the default reviewer (review.profile) already; name another review profile"));
+    if name == settings.reviewer_for(agent) {
+        let key = reviewer_key(settings, agent);
+        return Err(format!("review.second: \"{name}\" is the reviewer of a {} task ({key}) already; name another review profile", agent.name()));
     }
     let profile = crate::profiles::for_review(dir, name).map_err(|error| format!("review.second: {error}"))?;
     offered_agent(&profile)?;
@@ -1991,25 +2028,64 @@ mod tests {
         fs::write(dir.join("careful-review.toml"), "kind = \"review\"\nmodel = \"sonnet\"\neffort = \"max\"\n").unwrap();
         fs::write(dir.join("designer.toml"), "model = \"opus\"\n").unwrap();
         let mut settings = config::settings(&config::Worktree::default(), &config::Machine::default());
-        assert_eq!(default_reviewer(&dir, &settings).unwrap(), crate::profiles::built_in(crate::profiles::REVIEWER).unwrap(), "the built-in reviewer by default");
+        assert_eq!(default_reviewer(&dir, &settings, crate::agent::Agent::Claude).unwrap(), crate::profiles::built_in(crate::profiles::REVIEWER).unwrap(), "the built-in reviewer by default");
         settings.review_profile.value = "careful-review".to_string();
-        let chosen = default_reviewer(&dir, &settings).unwrap();
+        let chosen = default_reviewer(&dir, &settings, crate::agent::Agent::Claude).unwrap();
         assert_eq!((chosen.name.as_str(), chosen.model.as_deref(), chosen.effort.as_deref()), ("careful-review", Some("sonnet"), Some("max")));
         settings.review_model.value = Some("opus".to_string());
-        assert_eq!(default_reviewer(&dir, &settings).unwrap().model.as_deref(), Some("opus"), "review.model is the default reviewer's model, whichever profile that is");
+        assert_eq!(default_reviewer(&dir, &settings, crate::agent::Agent::Claude).unwrap().model.as_deref(), Some("opus"), "review.model is the model of review.profile's reviewer, whichever profile that is");
         let reviewer = crate::profiles::built_in(crate::profiles::REVIEWER).unwrap();
         assert_eq!(helper_profile(&reviewer, &settings).model, None, "the assessor's reviewer keeps its own model once review.profile is another");
         settings.review_profile.value = "designer".to_string();
-        assert!(default_reviewer(&dir, &settings).unwrap_err().contains("review.profile: \"designer\" is a task's profile"));
+        assert!(default_reviewer(&dir, &settings, crate::agent::Agent::Claude).unwrap_err().contains("review.profile: \"designer\" is a task's profile"));
         settings.review_profile.value = "careful-review".to_string();
         settings.review_second.value = config::Second::Offered("careful-review".to_string());
-        assert!(second_reviewer(&dir, &settings).unwrap_err().contains("is the default reviewer (review.profile) already"));
+        assert!(second_reviewer(&dir, &settings, crate::agent::Agent::Claude).unwrap_err().contains("is the reviewer of a Claude task (review.profile) already"));
         settings.review_second.value = config::Second::Offered("reviewer".to_string());
-        assert_eq!(second_reviewer(&dir, &settings).unwrap().name, "reviewer");
+        assert_eq!(second_reviewer(&dir, &settings, crate::agent::Agent::Claude).unwrap().name, "reviewer");
         let review = include_str!("review.rs");
         let review = &review[review.find("\nfn review(").unwrap()..review.find("\n// A pass of a review that read").unwrap()];
-        assert!(review.contains("profile: Some(&reviewer)") && review.contains("default_reviewer(&crate::profiles::dir(), &settings)?"), "the trusted run reads with the profile review.profile names");
+        assert!(review.contains("profile: Some(&reviewer)") && review.contains("let agent = tasks::recorded_agent(state, address);") && review.contains("default_reviewer(&crate::profiles::dir(), &settings, agent)?"), "the trusted run reads with the reviewer of the task's own agent");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_reviewer_that_holds_the_push_is_picked_by_the_agent_the_task_runs_on() {
+        use crate::agent::Agent::{Claude, Codex};
+        let dir = crate::sh::test_dir("review-by-agent");
+        fs::write(dir.join("careful-review.toml"), "kind = \"review\"\nmodel = \"sonnet\"\n").unwrap();
+        let repo = config::parse_repo("[review]\nmodel = \"opus\"\nfor_codex = \"careful-review\"\n", "app.toml").unwrap();
+        let mut settings = config::settings(&repo, &config::Machine::default());
+        let (claude, codex) = (default_reviewer(&dir, &settings, Claude).unwrap(), default_reviewer(&dir, &settings, Codex).unwrap());
+        assert_eq!((claude.name.as_str(), codex.name.as_str()), (crate::profiles::REVIEWER, "careful-review"), "one repo, a reviewer for each agent's tasks");
+        assert_eq!((claude.model.as_deref(), codex.model.as_deref()), (Some("opus"), Some("sonnet")), "review.model is review.profile's reviewer's model alone, never another agent's reviewer's");
+        settings.review_second.value = config::Second::Always("careful-review".to_string());
+        assert_eq!((second_for(&settings, Claude), second_for(&settings, Codex)), (config::Second::Always("careful-review".to_string()), config::Second::None), "a second opinion that holds the task's push already is skipped for that task");
+        assert!(reviewers_of(&dir, &settings, Request::Review, Codex).is_ok() && reviewers_of(&dir, &settings, Request::Review, Claude).is_ok());
+        assert!(reviewers_of(&dir, &settings, Request::SecondOnly, Codex).unwrap_err().contains("\"careful-review\" is the reviewer of a Codex task (review.for_codex) already"));
+        settings.review_second.value = config::Second::Offered("careful-review".to_string());
+        assert_eq!((with_second_for(&settings, Codex, Request::WithSecond), with_second_for(&settings, Claude, Request::WithSecond)), (Request::Review, Request::WithSecond), "--second reviews a task alone whose reviewer is the second opinion");
+        assert_eq!(with_second_for(&settings, Codex, Request::SecondOnly), Request::SecondOnly, "--second-only still says why it has nothing to run");
+        assert!(doctor(&dir, &settings).is_none(), "a second opinion that some agent's tasks get is no fault");
+        settings.review_for_claude.value = Some("gone".to_string());
+        assert!(default_reviewer(&dir, &settings, Claude).unwrap_err().starts_with("review.for_claude: No profile \"gone\""));
+        assert!(doctor(&dir, &settings).unwrap().starts_with("review.for_claude: "), "the doctor reads every agent's reviewer");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_request_reads_the_agent_from_the_task_s_session_record() {
+        use crate::tasks::test_support::*;
+        let (dir, origin, slot, _) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let address = peers::address("billing", &name_of(&dir));
+        assert_eq!(agent_of(&state, &dir, None, &slot.path).unwrap(), crate::agent::Agent::Claude, "a task with no record is on Claude");
+        fs::create_dir_all(state.join("sessions")).unwrap();
+        fs::write(state.join("sessions").join(&address), "{\"agent\": \"codex\"}").unwrap();
+        assert_eq!(agent_of(&state, &dir, None, &slot.path).unwrap(), crate::agent::Agent::Codex);
+        assert_eq!(agent_of(&state, &dir, Some("billing"), &dir).unwrap(), crate::agent::Agent::Codex, "named from outside its worktree too");
+        let _ = fs::remove_dir_all(&state);
+        cleanup(dir, origin, &slot);
     }
 
     #[test]
@@ -2017,18 +2093,18 @@ mod tests {
         let dir = crate::sh::test_dir("review-request-refused");
         fs::write(dir.join("designer.toml"), "model = \"opus\"\n").unwrap();
         let mut settings = config::settings(&config::Worktree::default(), &config::Machine::default());
-        assert!(reviewers_of(&dir, &settings, Request::Review).is_ok() && doctor(&dir, &settings).is_none());
+        assert!(reviewers_of(&dir, &settings, Request::Review, crate::agent::Agent::Claude).is_ok() && doctor(&dir, &settings).is_none());
         settings.review_profile.value = "designer".to_string();
-        let refused = reviewers_of(&dir, &settings, Request::Review).unwrap_err();
-        assert_eq!(refused, default_reviewer(&dir, &settings).unwrap_err(), "the same words the background run ends on");
-        assert!(reviewers_of(&dir, &settings, Request::SecondOnly).is_ok(), "a second opinion alone runs no default reviewer");
+        let refused = reviewers_of(&dir, &settings, Request::Review, crate::agent::Agent::Claude).unwrap_err();
+        assert_eq!(refused, default_reviewer(&dir, &settings, crate::agent::Agent::Claude).unwrap_err(), "the same words the background run ends on");
+        assert!(reviewers_of(&dir, &settings, Request::SecondOnly, crate::agent::Agent::Claude).is_ok(), "a second opinion alone runs no default reviewer");
         assert!(doctor(&dir, &settings).unwrap().contains("review.profile: \"designer\" is a task's profile"));
         settings.review_profile.value = crate::profiles::REVIEWER.to_string();
         settings.review_second.value = config::Second::Offered("gone".to_string());
-        assert!(reviewers_of(&dir, &settings, Request::Review).is_ok(), "an offered second opinion is read only when asked for");
-        assert!(reviewers_of(&dir, &settings, Request::WithSecond).unwrap_err().starts_with("review.second: No profile \"gone\""));
+        assert!(reviewers_of(&dir, &settings, Request::Review, crate::agent::Agent::Claude).is_ok(), "an offered second opinion is read only when asked for");
+        assert!(reviewers_of(&dir, &settings, Request::WithSecond, crate::agent::Agent::Claude).unwrap_err().starts_with("review.second: No profile \"gone\""));
         settings.review_second.value = config::Second::Always("gone".to_string());
-        assert!(reviewers_of(&dir, &settings, Request::Review).unwrap_err().starts_with("review.second: "), "one that runs with every review is read with every review");
+        assert!(reviewers_of(&dir, &settings, Request::Review, crate::agent::Agent::Claude).unwrap_err().starts_with("review.second: "), "one that runs with every review is read with every review");
         assert!(doctor(&dir, &settings).unwrap().starts_with("review.second: No profile \"gone\""));
         fs::remove_dir_all(dir).unwrap();
     }

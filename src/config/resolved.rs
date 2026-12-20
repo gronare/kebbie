@@ -65,6 +65,8 @@ pub struct Settings {
     pub review_model: Setting<Option<String>>,
     pub review_auto: Setting<ReviewAuto>,
     pub review_profile: Setting<String>,
+    pub review_for_claude: Setting<Option<String>>,
+    pub review_for_codex: Setting<Option<String>>,
     pub review_second: Setting<Second>,
     pub investigate_profile: Setting<String>,
     pub notify_command: Setting<Option<String>>,
@@ -120,6 +122,17 @@ pub struct Settings {
     pub ideas_machine: Setting<Option<String>>,
 }
 
+impl Settings {
+    // The review profile whose verdict holds the push of a task on this agent: review.for_<agent> when set, else review.profile.
+    pub fn reviewer_for(&self, agent: crate::agent::Agent) -> &str {
+        let own = match agent {
+            crate::agent::Agent::Claude => &self.review_for_claude,
+            crate::agent::Agent::Codex => &self.review_for_codex,
+        };
+        own.value.as_deref().unwrap_or(&self.review_profile.value)
+    }
+}
+
 pub struct Loaded {
     pub machine: PathBuf,
     pub repo: Option<PathBuf>,
@@ -168,6 +181,8 @@ pub fn settings(repo: &Worktree, machine: &Machine) -> Settings {
         review_auto: or_default(pick(repo.review_auto.as_ref(), machine.worktree.review_auto.as_ref()), ReviewAuto::default()),
         review_profile: or_default(pick(repo.review_profile.as_ref(), machine.worktree.review_profile.as_ref()), crate::profiles::REVIEWER.to_string())
             .map(|name| if name == NONE { crate::profiles::REVIEWER.to_string() } else { name }),
+        review_for_claude: optional(pick(repo.review_for_claude.as_ref(), machine.worktree.review_for_claude.as_ref())).map(|name| name.filter(|name| name != NONE)),
+        review_for_codex: optional(pick(repo.review_for_codex.as_ref(), machine.worktree.review_for_codex.as_ref())).map(|name| name.filter(|name| name != NONE)),
         review_second: or_default(pick(repo.review_second.as_ref(), machine.worktree.review_second.as_ref()), Second::default()),
         investigate_profile: or_default(pick(repo.investigate_profile.as_ref(), machine.worktree.investigate_profile.as_ref()), crate::obstacle::INVESTIGATOR.to_string()),
         notify_command: optional(pick(None, machine.worktree.notify_command.as_ref())),

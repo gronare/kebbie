@@ -25,6 +25,8 @@ pub struct Worktree {
     pub review_model: Option<String>,
     pub review_auto: Option<ReviewAuto>,
     pub review_profile: Option<String>,
+    pub review_for_claude: Option<String>,
+    pub review_for_codex: Option<String>,
     pub review_second: Option<Second>,
     pub investigate_profile: Option<String>,
     pub notify_command: Option<String>,
@@ -74,6 +76,8 @@ fn worktree(table: &Table) -> Result<Worktree> {
         review_model: None,
         review_auto: None,
         review_profile: None,
+        review_for_claude: None,
+        review_for_codex: None,
         review_second: None,
         investigate_profile: None,
         notify_command: None,
@@ -131,7 +135,8 @@ fn with_task(table: &Table, mut worktree: Worktree) -> Result<Worktree> {
 }
 
 fn profile(table: &Table, key: &str) -> Result<Option<String>> {
-    let Some(name) = text(table, "profile", key)? else { return Ok(None) };
+    let field = key.rsplit('.').next().unwrap_or(key);
+    let Some(name) = text(table, field, key)? else { return Ok(None) };
     if name != NONE {
         crate::profiles::name(&name).map_err(|error| format!("{key}: {error}"))?;
     }
@@ -157,6 +162,8 @@ fn with_review(table: &Table, mut worktree: Worktree) -> Result<Worktree> {
         worktree.review_model = unsettable(review, "model", "review.model")?;
         worktree.review_auto = review_auto(review)?;
         worktree.review_profile = profile(review, "review.profile")?;
+        worktree.review_for_claude = profile(review, "review.for_claude")?;
+        worktree.review_for_codex = profile(review, "review.for_codex")?;
         worktree.review_second = text(review, "second", "review.second")?.map(|text| Second::parse(&text)).transpose()?;
     }
     if let Some(investigate) = subtable(table, "investigate", "investigate")? {

@@ -428,6 +428,10 @@ fn review_profile_names_the_default_reviewer_and_review_second_a_second_opinion_
     assert_eq!(Second::Always("codex-review".to_string()).key(), "always codex-review");
     assert!(Second::parse("often codex-review").unwrap_err().contains("review.second: \"often codex-review\" is not a choice"));
     assert!(parse_repo("[review]\nprofile = \"Bad Name\"\n", "app.toml").unwrap_err().contains("review.profile: \"Bad Name\" is not a profile name"));
+    let mixed = settings(&repo("[review]\nfor_codex = \"reviewer\"\nfor_claude = \"none\"\n"), &machine("[review]\nprofile = \"careful-review\"\nfor_claude = \"codex-review\"\n"));
+    assert_eq!((mixed.reviewer_for(crate::agent::Agent::Claude), mixed.reviewer_for(crate::agent::Agent::Codex)), ("careful-review", "reviewer"), "each agent's tasks get their own reviewer, and none in a repo leaves them to review.profile");
+    assert!(unknown_repo("[review]\nfor_claude = \"codex-review\"\nfor_codex = \"reviewer\"\n").is_empty(), "both are known keys");
+    assert!(parse_repo("[review]\nfor_codex = \"Bad Name\"\n", "app.toml").unwrap_err().contains("review.for_codex: \"Bad Name\" is not a profile name"));
     let shown = describe(&Loaded { machine: PathBuf::from("/c.toml"), repo: None, settings: own });
     assert!(shown.contains("review.profile = \"careful-review\"  (repo config)") && shown.contains("review.second = \"codex-review\"  (repo config)\n  A second opinion from another review profile"), "{shown}");
 }
@@ -799,7 +803,7 @@ fn sample(entry: &Entry) -> String {
 fn each_keys_scope_is_the_files_that_take_it_and_what_its_text_says() {
     let loaded = Loaded { machine: PathBuf::from("/nowhere/config.toml"), repo: None, settings: settings(&Worktree::default(), &Machine::default()) };
     let all = entries(&loaded);
-    assert_eq!(all.len(), 77);
+    assert_eq!(all.len(), 79);
     for entry in all {
         let (section, field) = entry.key.rsplit_once('.').unwrap();
         let text = format!("[{section}]\n{field} = {}\n", sample(&entry));
