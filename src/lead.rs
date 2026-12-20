@@ -1619,6 +1619,29 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_brief_opens_on_the_situation_and_shows_only_the_parts_its_plan_has() {
+        let brief = include_str!("../skills/write-plan-brief/SKILL.md");
+        for fixed in ["The goal the user gave stays out", "\"None\" is an answer", "an empty part says so in one bullet", "**Four parts**", "The four headings"] {
+            assert!(!brief.contains(fixed), "the skill no longer holds every brief to four fixed parts: {fixed}");
+        }
+        for says in ["**The situation**", "each with why it is left out", "said in full, with its options", "A part the plan has nothing for is left out"] {
+            assert!(brief.contains(says), "the plan brief skill asks for it: {says}");
+        }
+        let example = brief.split("This, for a Swedish vault:\n\n```\n").nth(1).and_then(|rest| rest.split("\n```").next()).expect("the skill shows a Swedish example");
+        crate::plan_brief::check(example).expect("the example fits the board");
+        let situation = example.split("\n\n").nth(1).unwrap_or_default();
+        assert!(!situation.is_empty() && !situation.starts_with("**") && !situation.starts_with('-'), "the example says the situation in plain words under its first line: {situation:?}");
+        let parts: Vec<&str> = example.split("\n\n").skip(2).collect();
+        assert!(parts.iter().all(|part| part.starts_with("**")), "every part after the situation is a heading with its bullets: {parts:?}");
+        for part in &parts {
+            let bullets: Vec<&str> = part.lines().skip(1).collect();
+            assert!(!bullets.is_empty() && bullets.iter().all(|bullet| !["- inget", "- ingenting", "- inga", "- none"].contains(&bullet.trim_end_matches('.').to_lowercase().as_str())), "a part the plan has nothing for is left out, not shown empty: {part}");
+        }
+        let left_out = parts.iter().find(|part| part.starts_with("**Vad som inte ingår**")).expect("the example leaves something out");
+        assert!(left_out.lines().skip(1).all(|bullet| bullet.contains("eftersom") || bullet.contains(" för att ")), "each exclusion says why: {left_out}");
+    }
+
+    #[test]
     fn the_lead_reads_a_branchs_runs_and_hands_a_new_run_to_a_task_or_an_agent() {
         let role = role_text(include_str!("../roles/lead.md"), "/opt/kebbie/kebbie", &[Source::Local], false, true, "English");
         assert!(role.contains("`kebbie evidence <task>` says if its branch is green. A new run or build goes to the task or an agent you start, through `task.test_commands`: kebbie refuses one in your session."), "{role}");
