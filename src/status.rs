@@ -217,6 +217,8 @@ pub struct Item {
     pub unrecorded: Option<String>,
     pub push_left: Option<String>,
     pub left_times: usize,
+    pub push_stopped: Option<tasks::StoppedPush>,
+    pub push_spent: bool,
     pub staged: bool,
     pub subtasks: tasks::Subtasks,
     pub to_accept: Option<tasks::Unaccepted>,
@@ -273,7 +275,7 @@ impl Item {
             name: wait.task.clone(), title, place: name_of(&wait.repo), repo: Some(wait.repo.clone()), path: None, workspace: None, agent: None, git: None,
             report: None, question: None, unanswered: false, asked: String::new(), ci: None, recover: None, routine: None, push_waits: None,
             queued: Some(Queued { after, blocked: wait.blocked.clone(), waiting, names, base, at, backlog: wait.backlog.is_some(), notes: wait.notes.clone() }),
-            held_by_draft: None, held_messages: 0, queued_from_you: Vec::new(), side_answers: Vec::new(), unsent_start: false, phase: None, landed: None, ci_outside: None, check: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(), mock: None,
+            held_by_draft: None, held_messages: 0, queued_from_you: Vec::new(), side_answers: Vec::new(), unsent_start: false, phase: None, landed: None, ci_outside: None, check: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, push_stopped: None, push_spent: false, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(), mock: None,
         }
     }
 
@@ -447,7 +449,10 @@ impl Item {
     fn phase_note(&self) -> Option<String> {
         match self.phase()? {
             Phase::Closing => Some("pushed · kebbie closes it".to_string()),
-            Phase::NeedsYou(Why::Failed) => Some("kebbie could not finish its push or close it; the lead has why".to_string()),
+            Phase::NeedsYou(Why::Failed) => Some(match &self.push_stopped {
+                Some(stop) => format!("its push failed: {}", stop.why),
+                None => "kebbie could not finish its push or close it; the lead has why".to_string(),
+            }),
             Phase::NeedsYou(Why::LeftLine) => Some(self.left_note()),
             Phase::NeedsYou(Why::Unseen) => self.ci.as_ref().map(crate::ci::Watch::note),
             Phase::NeedsYou(Why::Blocked) => Some(format!("blocked {} with no wait kebbie can end · answer it or tell the lead", crate::keeper::span(messages::now().saturating_sub(self.report.as_ref().map_or(0, |report| report.at))))),
@@ -571,8 +576,8 @@ impl Item {
             Phase::Idle if self.obstacle.as_ref().is_some_and(|obstacle| obstacle.state != crate::obstacle::State::Asked) => Group::Working,
             Phase::Idle => Group::Idle,
             Phase::NeedsYou(Why::Blocked) if self.obstacle.as_ref().is_some_and(|obstacle| obstacle.state != crate::obstacle::State::Asked) => Group::Working,
-            Phase::NeedsYou(Why::LeftLine) if self.lead_pushes() && self.left_times <= tasks::REPUSHES => Group::GoingOut,
-            Phase::NeedsYou(Why::Failed) if self.lead_pushes() && self.git.as_ref().is_some_and(|git| git.ahead > 0) => Group::GoingOut,
+            Phase::NeedsYou(Why::LeftLine) if self.lead_pushes() && self.left_times <= tasks::REPUSHES && self.push_stall().is_none() => Group::GoingOut,
+            Phase::NeedsYou(Why::Failed) if self.lead_pushes() && self.push_stall().is_none() && self.git.as_ref().is_some_and(|git| git.ahead > 0) => Group::GoingOut,
             Phase::NeedsYou(Why::Verify) => Group::ToCheck,
             Phase::NeedsYou(Why::NothingToPush) if self.done_asking_nothing() => Group::Idle,
             Phase::NeedsYou(_) | Phase::CiRed { .. } => Group::NeedsYou,
@@ -583,6 +588,7 @@ impl Item {
             Phase::Ready { .. } | Phase::Staged { .. } if self.to_accept.is_some() => Group::NeedsYou,
             Phase::Pushing { .. } if self.push_fixing() => Group::Working,
             Phase::Pushing { .. } => Group::GoingOut,
+            Phase::Ready { .. } if self.lead_pushes() && self.push_stall().is_some() => Group::NeedsYou,
             Phase::Ready { .. } if self.lead_pushes() => Group::GoingOut,
             Phase::Ready { .. } | Phase::Staged { .. } => Group::ReadyToPush,
             Phase::CiRunning { .. } => Group::CiRunning,
@@ -675,6 +681,9 @@ impl Item {
         if let Some(waits) = self.accept_waits().filter(|_| !self.held_by_changes()) {
             return Some(&waits.next);
         }
+        if let Some(stall) = self.push_stall() {
+            return Some(&stall.why);
+        }
         self.report.as_ref()?.next_for_you()
     }
 
@@ -703,6 +712,9 @@ impl Item {
         }
         if let Some(held) = &self.held_by_draft {
             return Some(held.clone());
+        }
+        if let Some(stall) = self.push_stall().filter(|_| self.question.is_none()) {
+            return Some(format!("kebbie has not got it pushed for {}: {} · it keeps trying, or push it yourself", crate::keeper::span(messages::now().saturating_sub(stall.since)), stall.why));
         }
         if matches!(self.phase(), Some(Phase::NeedsYou(Why::LeftLine))) && self.question.is_none() {
             return Some(self.left_note());
@@ -736,9 +748,20 @@ impl Item {
         self.question.as_ref()?.question.as_ref()?.mock.as_deref()
     }
 
-    // The lead holds push permission for it, so accepting and pushing it are the lead's unless task.require_accept leaves accepting to the user; a held review not passed yet refuses its push.
+    // A push under the user's permission that kebbie has not got out in time, so the user hears of it; a refused ready report stalls only while it is the latest.
+    fn push_stall(&self) -> Option<&tasks::StoppedPush> {
+        let stop = self.push_stopped.as_ref().filter(|stop| stop.stalled)?;
+        let of_now = match self.phase()? {
+            Phase::NeedsYou(Why::Failed | Why::LeftLine) => stop.refused.is_none(),
+            Phase::Ready { .. } => stop.refused.is_some() && stop.refused.as_deref() == self.report.as_ref().map(|report| report.id.as_str()),
+            _ => false,
+        };
+        (of_now && self.lead_pushes()).then_some(stop)
+    }
+
+    // Under the user's permission kebbie pushes it once per ready report, so one whose push was taken out of the line, or went out in part, waits for the user or the next report. The lead holds push permission for it, so accepting and pushing it are the lead's unless task.require_accept leaves accepting to the user; a held review not passed yet refuses its push.
     pub fn lead_pushes(&self) -> bool {
-        crate::permit::kebbie_pushes(self.permit, self.to_accept.is_some(), self.awaiting_review()) && !self.unanswered
+        crate::permit::kebbie_pushes(self.permit, self.to_accept.is_some(), self.awaiting_review()) && !self.unanswered && !self.push_spent
     }
 
     // A task that reported ready is pushed whole, so without task.require_accept nothing in it waits on accepting.
@@ -1351,6 +1374,8 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 unrecorded: state.as_deref().and_then(|state| crate::evidence::unrecorded_for(state, &address, repo)),
                 push_left: state.as_deref().and_then(|state| tasks::push_left(state, &address)),
                 left_times: state.as_deref().map_or(0, |state| tasks::push_left_count(state, &address)),
+                push_stopped: state.as_deref().and_then(|state| tasks::push_stopped(state, &address)),
+                push_spent: state.as_deref().zip(reports.get(&address)).is_some_and(|(state, report)| tasks::push_spent(state, &address, &report.id)),
                 staged: state.as_deref().is_some_and(|state| tasks::staged(state, repo, &address)),
                 subtasks: steps,
                 to_accept: state.as_deref().filter(|_| accept_required && ahead > 0).zip(shas.as_ref()).and_then(|(state, shas)| tasks::unaccepted_at(state, &address, &slot.path, &shas.tips)),
@@ -1374,6 +1399,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
             });
             item.mock = state.as_deref().zip(item.question.as_ref().filter(|question| question.question.as_ref().is_some_and(|asked| asked.mock.is_some()))).and_then(|(state, question)| crate::mock::load(state, &question.id));
             item.drop_settled_confirmation();
+            item.push_spent &= item.reported_ready();
             item.settle_orphaned_push();
             items.push(item);
         }
@@ -1442,6 +1468,8 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
             unrecorded: None,
             push_left: None,
             left_times: 0,
+            push_stopped: None,
+            push_spent: false,
             staged: false,
             subtasks: tasks::Subtasks::default(),
             to_accept: None,
@@ -1563,6 +1591,8 @@ pub(crate) mod tests {
             unrecorded: None,
             push_left: None,
             left_times: 0,
+            push_stopped: None,
+            push_spent: false,
             staged: false,
             subtasks: tasks::Subtasks::default(),
             to_accept: None,
@@ -2210,6 +2240,20 @@ pub(crate) mod tests {
             assert_eq!(item.group(), Group::GoingOut, "{why:?}: the lead pushes it again, so it never needs the user: {summary}");
             assert!(summary.ends_with(PERMIT_PUSHES) && (why != Why::LeftLine || summary.contains("out of the push line: it reported needs-you")), "{summary}");
         }
+        for (phase, refused) in [(Phase::NeedsYou(Why::Failed), None), (Phase::NeedsYou(Why::LeftLine), None), (Phase::Ready { head: None }, Some("r1"))] {
+            in_phase(&mut item, phase.clone());
+            item.report.as_mut().unwrap().id = "r1".to_string();
+            item.push_stopped = Some(tasks::StoppedPush::of("git refused the push", refused, false));
+            assert_eq!(item.group(), Group::GoingOut, "{phase:?}: kebbie is on it");
+            item.push_stopped = Some(tasks::StoppedPush::of("git refused the push", refused, true));
+            assert_eq!(item.group(), Group::NeedsYou, "{phase:?}: it never went out, so the user hears of it");
+            assert_eq!(item.next_for_you(), Some("git refused the push"), "{phase:?}: on the phone too");
+            assert!(item.wanted("enter").is_some_and(|next| next.contains("git refused the push")), "{phase:?}: with the reason: {:?}", item.wanted("enter"));
+        }
+        item.push_stopped = None;
+        item.push_spent = true;
+        assert_eq!(item.group(), Group::ReadyToPush, "taken out of the line, kebbie pushes it no more on this report");
+        item.push_spent = false;
         in_phase(&mut item, Phase::NeedsYou(Why::LeftLine));
         item.left_times = tasks::REPUSHES;
         assert_eq!(item.group(), Group::GoingOut, "the third time out the lead still pushes it again");

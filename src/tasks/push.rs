@@ -674,6 +674,7 @@ pub(super) fn join_on(state: &Path, caller: &Caller, repo: &Path, slot: &Slot, t
     intent::forget_left(state, &address);
     if by.is_user() {
         intent::forget_left_count(state, &address);
+        super::stopped::forget(state, &address);
     }
     if let Some(seen) = &seen {
         super::permitted::used_up(state, &address, seen);

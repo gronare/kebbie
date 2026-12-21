@@ -286,7 +286,7 @@ fn turn(state: &Path, head: &Intent, log: &[Message], now: u64, read: Read, work
                 return give_way(state, head, now);
             }
             let whose = if head.work == Work::Turn { "a rebase in its worktree" } else { "its Claude's rebase" };
-            return leave(state, head, &format!("{whose} did not finish within {} minutes, so the pushes behind it went on", CEILING / 60));
+            return leave(state, head, now, &format!("{whose} did not finish within {} minutes, so the pushes behind it went on", CEILING / 60));
         }
         return Turn::Waits;
     }
@@ -295,11 +295,11 @@ fn turn(state: &Path, head: &Intent, log: &[Message], now: u64, read: Read, work
     let current = upstream.as_ref().ok().and_then(|upstream| pushed_fingerprint(&slot.path, upstream, head.through).ok());
     if head.work == Work::Turn {
         if !approved && !current.as_deref().is_some_and(|current| covers(&head.fingerprint, current)) {
-            return leave(state, head, &format!("its commits changed after {} chose push; push it again once they are checked", head.by.word()));
+            return leave(state, head, now, &format!("its commits changed after {} chose push; push it again once they are checked", head.by.word()));
         }
     } else {
         if since("needs-you") {
-            return leave(state, head, "its Claude reported needs-you instead of ready");
+            return leave(state, head, now, "its Claude reported needs-you instead of ready");
         }
         if let Some(report) = report.filter(|_| since("ready")) {
             super::permitted::used_up(state, &head.address, &report.id);
@@ -311,7 +311,7 @@ fn turn(state: &Path, head: &Intent, log: &[Message], now: u64, read: Read, work
                     return give_way(state, head, now);
                 }
                 let why = if since("ready") { "the lead did not approve its new commits" } else { "its Claude did not report ready" };
-                return leave(state, head, &format!("{why} within {} minutes, so the pushes behind it went on", CEILING / 60));
+                return leave(state, head, now, &format!("{why} within {} minutes, so the pushes behind it went on", CEILING / 60));
             }
             Next::Wait => return Turn::Waits,
             Next::Drop(why) => return Turn::Out(why),
@@ -321,6 +321,7 @@ fn turn(state: &Path, head: &Intent, log: &[Message], now: u64, read: Read, work
     match push(head, &slot) {
         Ok(Sent::Pushed(said)) => {
             intent::forget(state, &head.address);
+            super::stopped::forget(state, &head.address);
             if skipped.is_empty() {
                 return Turn::Pushed(said);
             }
@@ -336,7 +337,11 @@ fn turn(state: &Path, head: &Intent, log: &[Message], now: u64, read: Read, work
             intent::forget(state, &head.address);
             phase::record(state, &head.address, "push", &Event::PushFailed);
             let text = format!("kebbie could not finish the push of {} that {} asked for: {error}", head.address, head.by.word());
-            tell_lead(&head.address, &failed_text(&text, lead_pushes_again(state, head)));
+            let again = lead_pushes_again(state, head);
+            let pushed = default_branch(&head.repo).and_then(|upstream| pushed_fingerprint(&slot.path, &upstream, head.through)).unwrap_or_else(|_| head.fingerprint.clone());
+            if !again || super::stopped::failed(state, head, &pushed, &error, now) {
+                tell_lead(&head.address, &failed_text(&text, again));
+            }
             Turn::Out(text)
         }
     }
@@ -354,30 +359,37 @@ fn open_before(head: &Intent, log: &[Message]) -> Vec<String> {
     }).collect()
 }
 
-const AGAIN: &str = "The user's push permission covers it, so it stays under Going out, off the user's Needs you: kebbie puts it in the line again, at its end, on its next ready report.";
+const FAILED_AGAIN: &str = "The user's push permission covers it, so kebbie pushes it again itself every few minutes while its commits stand as they were checked, and asks its Claude for a fresh ready report when they do not. It stays under Going out meanwhile; after 30 minutes it goes to Needs you with the reason, and you hear it.";
+const LEFT_AGAIN: &str = "The user's push permission covers it, so kebbie asks its Claude for a fresh ready report and puts it in the line again, at its end, once that comes. It stays under Going out meanwhile; after 30 minutes it goes to Needs you with the reason, and you hear it.";
 
-// A task under the user's push permission is kebbie's to push again on its next ready report once it leaves the line, up to REPUSHES times.
+// A task under the user's push permission is kebbie's to push again once its push stops, and out of the line up to REPUSHES times.
 fn lead_pushes_again(state: &Path, head: &Intent) -> bool {
     crate::permit::in_state(state, &head.address, &name_of(&head.repo)).is_some() && intent::lead_may_repush(state, &head.address)
 }
 
 fn failed_text(text: &str, lead: bool) -> String {
-    if lead { format!("{text}. {AGAIN}") } else { text.to_string() }
+    if lead { format!("{text}. {FAILED_AGAIN}") } else { text.to_string() }
 }
 
 fn left_text(address: &str, why: &str, lead: bool) -> String {
-    let waits = if lead { AGAIN } else { "It waits for the user under Needs you; a push from there puts it at the end of the line." };
+    let waits = if lead { LEFT_AGAIN } else { "It waits for the user under Needs you; a push from there puts it at the end of the line." };
     format!("kebbie took {address} out of the push line, unpushed: {why}. {waits}")
 }
 
 // The push leaves its line for good; a task already under Needs you keeps its own reason there.
-fn leave(state: &Path, head: &Intent, why: &str) -> Turn {
+fn leave(state: &Path, head: &Intent, now: u64, why: &str) -> Turn {
     intent::forget(state, &head.address);
     intent::record_left(state, &head.address, why);
     crate::faults::incidents::Incident::left_line(&head.address, why).note();
     phase::update(state, &head.address, "push", |current| (!matches!(current, Some(Phase::NeedsYou(_)))).then_some(Phase::NeedsYou(Why::LeftLine)));
     let spent = crate::permit::in_state(state, &head.address, &name_of(&head.repo)).is_some() && !intent::lead_may_repush(state, &head.address);
-    let text = left_text(&head.address, why, lead_pushes_again(state, head));
+    let again = lead_pushes_again(state, head) && phase::load(state, &head.address).is_some_and(|record| record.phase == Phase::NeedsYou(Why::LeftLine));
+    if again {
+        super::stopped::left(state, head, why, now);
+    } else {
+        super::stopped::forget(state, &head.address);
+    }
+    let text = left_text(&head.address, why, again);
     tell_lead(&head.address, &if spent { format!("{text} It left the line more than {} times, so your push permission no longer covers it until the user pushes it.", intent::REPUSHES) } else { text });
     Turn::Out(format!("out of the push line: {why}"))
 }
@@ -418,7 +430,7 @@ mod tests {
         assert!(leads.contains("stays under Going out") && !leads.contains("waits for the user"), "{leads}");
         let failed = "kebbie could not finish the push of billing@web that the lead asked for: remote hung up";
         assert_eq!(failed_text(failed, false), failed, "without the permission the push is the user's again");
-        assert_eq!(failed_text(failed, true), format!("{failed}. {AGAIN}"), "under the permission the lead hears kebbie pushes it again");
+        assert_eq!(failed_text(failed, true), format!("{failed}. {FAILED_AGAIN}"), "under the permission the lead hears kebbie pushes it again");
         std::fs::remove_dir_all(state).unwrap();
     }
 

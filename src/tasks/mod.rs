@@ -25,6 +25,7 @@ mod red_ci;
 pub(crate) mod rollout;
 mod stage;
 mod started;
+mod stopped;
 pub(crate) mod unblocked;
 mod waiting;
 #[cfg(test)]
@@ -48,7 +49,8 @@ pub(crate) use intent::{By as PushBy, Pending as PendingPush, Work as PushWork, 
 pub(crate) use left_spaces::{EVERY as LEFT_SPACES_EVERY, tick as left_spaces_tick};
 pub(crate) use leftovers::{EVERY as LEFTOVERS_EVERY, tick as leftovers_tick};
 pub(crate) use line::{complete as complete_pushes, heads as push_heads};
-pub(crate) use permitted::tick as push_permitted;
+pub(crate) use permitted::{spent as push_spent, tick as push_permitted};
+pub(crate) use stopped::{Stopped as StoppedPush, load as push_stopped};
 pub(crate) use park::{all as parked_all, Parked, UNPARKED, load as park_of, morning_in as park_morning_in, park, park_address, unpark, unpark_address, until as park_until};
 pub(crate) use landed::{AfterCancel, EVERY as LANDED_EVERY, after_cancel, branch_runs, made_nothing, passed_later, Unsure as LandedUnsure, mark as landed_mark, tick as landed_tick, tick_cli as landed_tick_cli};
 pub(crate) use red_ci::{dismiss as dismiss_ci, dismissed as ci_dismissed, dismissed_in as ci_dismissed_in, outside as ci_outside, outside_reason as ci_outside_reason, over as red_ci_over};

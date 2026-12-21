@@ -382,7 +382,7 @@ pub fn notice_ready(cwd: &Path, state: &Path, me: &str, summary: &str) {
 }
 
 // The board's own rule, asked of this worktree: under the user's push permission kebbie pushes the task, so the board shows it Going out.
-fn kebbie_pushes_it(cwd: &Path, state: &Path, me: &str, review: Option<&crate::review::Shown>) -> bool {
+pub(crate) fn kebbie_pushes_it(cwd: &Path, state: &Path, me: &str, review: Option<&crate::review::Shown>) -> bool {
     let Ok(repo) = main_checkout(cwd) else { return false };
     let permit = crate::permit::in_state(state, me, &name_of(&repo));
     let to_accept = permit.is_some() && tasks::accept_required(&repo) && unaccepted(cwd, state, me, &repo).is_some();

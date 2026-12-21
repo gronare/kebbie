@@ -245,7 +245,7 @@ pub(crate) fn wait_in(state: &Path, caller: &Caller, asked: &Asked, known: &Know
 // A push already in its repo's line would go out before what the task now waits for; a red CI's fix is on main's side already and stays.
 fn cancel_push(state: &Path, wait: &Waiting) -> Option<String> {
     let task = task_part(&wait.address);
-    intent::load(state, &wait.address).filter(|pending| pending.work != Work::Ci)?;
+    let pending = intent::load(state, &wait.address).filter(|pending| pending.work != Work::Ci)?;
     let Some(_turnstile) = Turnstile::try_take(state, &wait.repo) else {
         return Some(format!("kebbie is pushing it right now, so that push may still go out; kebbie push {task} --cancel takes it out if it has not"));
     };
@@ -255,6 +255,9 @@ fn cancel_push(state: &Path, wait: &Waiting) -> Option<String> {
             intent::forget(state, &wait.address);
             super::line::restamp(state, &wait.repo);
         }
+    }
+    if pending.by == intent::By::Keeper {
+        super::permitted::forget(state, &wait.address);
     }
     Some(format!("its push in the line is cancelled, unpushed; kebbie push {task} --anyway pushes it before them"))
 }
@@ -847,6 +850,12 @@ mod tests {
         assert!(intent::load(&state, &address).is_none(), "the push it had in the line will not go out before what it waits for");
         let again = wait_in(&state, &Caller::Lead, &ask, &known, 100, &mut |_, _| {}).unwrap();
         assert!(!again.contains("cancelled"), "with nothing in the line there is nothing to say: {again}");
+        for (by, spent) in [(By::User, true), (By::Keeper, false)] {
+            super::super::permitted::used_up(&state, &address, "r1");
+            intent::save(&state, &Intent { by: by.clone(), ..pending(Work::Turn) }).unwrap();
+            wait_in(&state, &Caller::Lead, &ask, &known, 100, &mut |_, _| {}).unwrap();
+            assert_eq!(super::super::permitted::spent(&state, &address, "r1"), spent, "{by:?}: only kebbie's own push goes in the line again on the same report once the wait ends");
+        }
         intent::save(&state, &pending(Work::Ci)).unwrap();
         let red = wait_in(&state, &Caller::Lead, &ask, &known, 100, &mut |_, _| {}).unwrap();
         assert!(!red.contains("cancelled") && intent::load(&state, &address).is_some(), "a red CI's fix push stays: {red}");

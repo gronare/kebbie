@@ -4,38 +4,164 @@ use std::path::Path;
 use crate::messages::{self, Message};
 use crate::peers;
 use crate::permit::Caller;
-use crate::repo::name_of;
+use crate::phase::{self, Phase, Why};
+use crate::repo::{ahead_behind, default_branch, name_of};
 use crate::sh::Result;
+use super::approval::{approval_holds, fingerprint};
 use super::intent::{self, Through};
 use super::pool::{Slot, slots};
+use super::stopped::{self, Stopped};
 
-pub(super) type Join<'a> = &'a mut dyn FnMut(&Path, &Slot, &str) -> Result<()>;
+type Join<'a> = &'a mut dyn FnMut(&Path, &Slot, &str, Through, Option<&str>) -> Result<()>;
 
-// Each round, a ready task under the user's push permission joins its repo's push line as kebbie's own push, once per ready report and while it left the line no more than REPUSHES times; the line's own checks decide whether its commits may go.
+// What a round may do about a task's push, each a seam its tests replace.
+struct Hands<'a> {
+    join: Join<'a>,
+    ask: &'a mut dyn FnMut(&str, &str) -> Result<()>,
+    tell: &'a mut dyn FnMut(&str, &str),
+    working: &'a dyn Fn(&str) -> bool,
+}
+
+// Each round, a ready task under the user's push permission joins its repo's push line as kebbie's own push, once per ready report; one that stopped before it went out is kebbie's to get going again, and the user's to hear of once that takes too long. The line's own checks decide whether its commits may go.
 pub(crate) fn tick(state: &Path) -> Vec<String> {
     let reports = messages::latest_reports(&messages::load());
-    let mut join = |repo: &Path, slot: &Slot, seen: &str| super::push::join_on(state, &Caller::Keeper, repo, slot, Through::All, Some(seen.to_string()), None);
+    let sessions = std::cell::OnceCell::new();
+    let working = |address: &str| sessions.get_or_init(|| peers::sessions().unwrap_or_default()).iter().any(|session| session.address == address && session.pane.is_some() && session.status.as_deref() == Some("working"));
+    let mut hands = Hands {
+        join: &mut |repo, slot, seen, through, to| super::push::join_on(state, &Caller::Keeper, repo, slot, through, Some(seen.to_string()), to),
+        ask: &mut |address, text| messages::hand_to(address, text),
+        tell: &mut |address, text| {
+            if let Err(error) = messages::to_lead_about(address, messages::ToLead::PushFailed, text) {
+                eprintln!("Could not tell the lead: {error}");
+            }
+        },
+        working: &working,
+    };
+    let now = messages::now();
     let mut notes = Vec::new();
     for repo in crate::repo::pooled_checkouts() {
         let Ok(found) = slots(&repo) else { continue };
-        notes.extend(found.iter().filter_map(|slot| consider(state, &repo, slot, &reports, &mut join)));
+        notes.extend(found.iter().filter_map(|slot| consider(state, &repo, slot, &reports, now, &mut hands)));
     }
     notes
 }
 
-fn consider(state: &Path, repo: &Path, slot: &Slot, reports: &HashMap<String, Message>, join: Join) -> Option<String> {
+fn consider(state: &Path, repo: &Path, slot: &Slot, reports: &HashMap<String, Message>, now: u64, hands: &mut Hands) -> Option<String> {
     let task = slot.task.as_deref()?;
     let address = peers::address(task, &name_of(repo));
     crate::permit::in_state(state, &address, &name_of(repo))?;
-    let report = reports.get(&address).filter(|report| report.report.as_ref().is_some_and(|report| report.state == "ready"))?;
-    if intent::load(state, &address).is_some() || super::waiting::load(state, &address).is_some() || last_joined(state, &address).as_deref() == Some(report.id.as_str()) || !intent::lead_may_repush(state, &address) {
+    if intent::load(state, &address).is_some() || super::waiting::load(state, &address).is_some() || !intent::lead_may_repush(state, &address) {
         return None;
     }
-    join(repo, slot, &report.id).ok()?;
-    Some(format!("push: {address}: joined the push line under the user's push permission"))
+    let report = reports.get(&address);
+    let ready = report.filter(|report| report.report.as_ref().is_some_and(|report| report.state == "ready"));
+    let Some(fresh) = ready.filter(|report| !spent(state, &address, &report.id)) else { return restart(state, repo, slot, &address, ready, now, hands) };
+    match (hands.join)(repo, slot, &fresh.id, Through::All, None) {
+        Ok(()) => Some(format!("push: {address}: joined the push line under the user's push permission")),
+        Err(_) if !going_out(state, slot, repo, &address) => {
+            stopped::forget(state, &address);
+            None
+        }
+        Err(why) => {
+            let mut stop = stopped::refused(state, &address, &fresh.id, &why, now);
+            stalls(state, &address, &mut stop, now, hands)
+        }
+    }
 }
 
-// The report the task's last push was asked on, by anyone: a push that left the line, failed or was taken out waits for the task's next ready report.
+// Whether the board shows it Going out: ready, with commits to push, and no review, assessor, open question or subtask to accept holding it, as each of those has a row of its own there.
+fn going_out(state: &Path, slot: &Slot, repo: &Path, address: &str) -> bool {
+    if !phase::load(state, address).is_some_and(|record| matches!(record.phase, Phase::Ready { .. })) || !default_branch(repo).and_then(|upstream| ahead_behind(&slot.path, &upstream)).is_ok_and(|(ahead, _)| ahead > 0) {
+        return false;
+    }
+    let review = default_branch(repo).ok().and_then(|upstream| crate::review::shown(address, &slot.path, &upstream));
+    crate::report::kebbie_pushes_it(&slot.path, state, address, review.as_ref()) && crate::assessment::holds_push(state, address).is_none() && crate::questions::push_waits_on(&messages::load(), address).is_none()
+}
+
+// A push that failed goes in the line again while its commits stand as they were checked; any other stop needs its Claude's fresh ready report, asked for once.
+fn restart(state: &Path, repo: &Path, slot: &Slot, address: &str, ready: Option<&Message>, now: u64, hands: &mut Hands) -> Option<String> {
+    let phase = phase::load(state, address)?.phase;
+    let why = match phase {
+        Phase::NeedsYou(why @ (Why::Failed | Why::LeftLine)) => why,
+        Phase::Pushing { .. } => return cut_short(state, repo, address),
+        _ => return None,
+    };
+    let upstream = default_branch(repo).ok()?;
+    if ahead_behind(&slot.path, &upstream).ok()?.0 == 0 {
+        return None;
+    }
+    let mut stop = stopped::load(state, address).filter(|stop| stop.refused.is_none()).unwrap_or_else(|| {
+        let found = Stopped::found(now);
+        stopped::save(state, address, &found);
+        found
+    });
+    if let Some(note) = stalls(state, address, &mut stop, now, hands) {
+        return Some(note);
+    }
+    let checked = || {
+        (stop.through != Through::All || super::push::committed(&slot.path, address).is_ok())
+            && super::push::pushed_fingerprint(&slot.path, &upstream, stop.through).is_ok_and(|current| stop.same_commits(&current))
+            && (fingerprint(&slot.path, &upstream).is_ok_and(|whole| approval_holds(state, address, &whole)) || super::push::checked_in_code(&slot.path, &upstream, address))
+    };
+    match ready.filter(|_| why == Why::Failed) {
+        Some(report) if stop.retry_due(now) && checked() => {
+            stop.tried = now;
+            match (hands.join)(repo, slot, &report.id, stop.through, stop.to.as_deref()) {
+                Ok(()) => {
+                    stopped::save(state, address, &stop);
+                    Some(format!("push: {address}: in the push line again, as its push failed and its commits stand as they were checked"))
+                }
+                Err(why) => {
+                    stopped::save(state, address, &Stopped { why: stopped::one_line(&why), ..stop });
+                    Some(format!("push: {address}: not in the push line again yet: {why}"))
+                }
+            }
+        }
+        Some(_) if !stop.retry_due(now) => None,
+        _ if stop.asked => None,
+        _ => {
+            let text = format!("kebbie has not pushed this task yet: {}. Its push needs a fresh ready report from you: see that your commits stand as you mean them, run the tests and the lint on HEAD, and report ready. kebbie then puts it in the push line again. If something stops you, report what it is instead.", stop.why);
+            if let Err(error) = (hands.ask)(address, &text) {
+                return Some(format!("push: {address}: could not ask its Claude for a fresh ready report: {error}"));
+            }
+            stopped::save(state, address, &Stopped { asked: true, ..stop });
+            Some(format!("push: {address}: asked its Claude for a fresh ready report, as its push stopped: {}", stop_why(state, address)))
+        }
+    }
+}
+
+fn stop_why(state: &Path, address: &str) -> String {
+    stopped::load(state, address).map(|stop| stop.why).unwrap_or_default()
+}
+
+// Its Claude at work on it, as on the tests kebbie asked for, holds the user's notice back for a while longer.
+fn stalls(state: &Path, address: &str, stop: &mut Stopped, now: u64, hands: &mut Hands) -> Option<String> {
+    let waited = now.saturating_sub(stop.since);
+    if stop.stalled || waited < stopped::STALLS_AFTER || (waited < crate::builds::HELD_AS_WORK && (hands.working)(address)) {
+        return None;
+    }
+    stop.stalled = true;
+    stopped::save(state, address, stop);
+    (hands.tell)(address, &format!("kebbie has not got the push of {address} out under the user's push permission for {}: {}. It stands under Needs you now with that reason. Find what stops it and clear it; kebbie keeps trying meanwhile.", crate::keeper::span(waited), stop.why));
+    Some(format!("push: {address}: under Needs you, as its push has not gone out for {}: {}", crate::keeper::span(waited), stop.why))
+}
+
+// A push whose process ended between taking it from the line and sending it: nobody holds the line, and nothing is in it.
+fn cut_short(state: &Path, repo: &Path, address: &str) -> Option<String> {
+    let _turnstile = super::line::Turnstile::try_take(state, repo)?;
+    if intent::load(state, address).is_some() {
+        return None;
+    }
+    let moved = phase::update(state, address, "push", |current| matches!(current, Some(Phase::Pushing { .. })).then_some(Phase::NeedsYou(Why::Failed)));
+    moved.map(|_| format!("push: {address}: its push was cut short before it went out"))
+}
+
+// Whether a push was asked on this ready report already, so kebbie takes it as no new word to push.
+pub(crate) fn spent(state: &Path, address: &str, report: &str) -> bool {
+    last_joined(state, address).as_deref() == Some(report)
+}
+
+// The report the task's last push was asked on, by anyone: only a task's next ready report is a new word to push.
 pub(super) fn used_up(state: &Path, address: &str, report: &str) {
     let _ = crate::state::write(&file(state, address), report);
 }
@@ -66,13 +192,17 @@ mod tests {
         HashMap::from([(address.to_string(), message)])
     }
 
+    fn round(state: &Path, dir: &Path, slot: &Slot, reports: &HashMap<String, Message>, now: u64, join: Join) -> Option<String> {
+        consider(state, dir, slot, reports, now, &mut Hands { join, ask: &mut |_, _| Ok(()), tell: &mut |_, _| {}, working: &|_| false })
+    }
+
     #[test]
     fn a_ready_task_under_a_permission_joins_the_line_once_per_ready_report_and_nothing_else_does() {
         let (dir, origin, slot, _) = task_with_a_commit("billing");
         let state = state_of(&dir);
         let address = peers::address("billing", &name_of(&dir));
         let mut joined = Vec::new();
-        let run = |reports: &HashMap<String, Message>, joined: &mut Vec<String>| consider(&state, &dir, &slot, reports, &mut |_, slot, seen| { joined.push(task_of(slot).to_string()); used_up(&state, &address, seen); Ok(()) });
+        let run = |reports: &HashMap<String, Message>, joined: &mut Vec<String>| round(&state, &dir, &slot, reports, 300, &mut |_, slot, seen, _, _| { joined.push(task_of(slot).to_string()); used_up(&state, &address, seen); Ok(()) });
         assert_eq!(run(&ready_of(&address, "r1", "ready"), &mut joined), None, "no permission: it waits for the user under Ready to push");
         crate::permit::set_task_in(&state, &address, true).unwrap();
         assert_eq!(run(&ready_of(&address, "r1", "needs-you"), &mut joined), None, "a task that asks something after its approval stays");
@@ -86,7 +216,7 @@ mod tests {
         crate::permit::set_repo_in(&state, &name_of(&dir), true).unwrap();
         assert!(run(&ready_of(&address, "r3", "ready"), &mut joined).is_some(), "the repo's permission covers it as the task's does");
         assert_eq!(joined, ["billing", "billing", "billing"]);
-        let refused = consider(&state, &dir, &slot, &ready_of(&address, "r4", "ready"), &mut |_, _, _| Err("no rules approval".to_string()));
+        let refused = round(&state, &dir, &slot, &ready_of(&address, "r4", "ready"), 300, &mut |_, _, _, _, _| Err("no rules approval".to_string()));
         assert!(refused.is_none() && last_joined(&state, &address).as_deref() == Some("r3"), "a push the line's checks refuse is tried again next round");
         for time in 0..=intent::REPUSHES {
             intent::record_left(&state, &address, &format!("left {time}"));
@@ -106,11 +236,11 @@ mod tests {
         let address = peers::address("billing", &name_of(&dir));
         crate::permit::set_task_in(&state, &address, true).unwrap();
         crate::tasks::push::join_on(&state, &Caller::User, &dir, &slot, Through::All, Some("u1".to_string()), None).unwrap();
-        intent::forget(&state, &address);
+        crate::tasks::push::cancel_as(&state, &Caller::User, &dir, &slot).unwrap();
         let mut joined = 0;
-        assert_eq!(consider(&state, &dir, &slot, &ready_of(&address, "u1", "ready"), &mut |_, _, _| { joined += 1; Ok(()) }), None, "the user took it out of the line, or it left it, on this same report");
+        assert_eq!(round(&state, &dir, &slot, &ready_of(&address, "u1", "ready"), 300, &mut |_, _, _, _, _| { joined += 1; Ok(()) }), None, "the user took it out of the line on this same report");
         assert_eq!(joined, 0);
-        assert!(consider(&state, &dir, &slot, &ready_of(&address, "u2", "ready"), &mut |_, _, _| { joined += 1; Ok(()) }).is_some(), "its next ready report puts it in the line");
+        assert!(round(&state, &dir, &slot, &ready_of(&address, "u2", "ready"), 300, &mut |_, _, _, _, _| { joined += 1; Ok(()) }).is_some(), "its next ready report puts it in the line");
         cleanup(dir, origin, &slot);
     }
 
@@ -125,7 +255,7 @@ mod tests {
         let answered = { let mut message = report("r2", 200, "ready"); message.from = address.clone(); message };
         let notes = crate::tasks::line::complete_in(&state, std::slice::from_ref(&answered), 300, &|_, _| None, &|_| false, &mut |_, _| Err("remote hung up".to_string()));
         assert!(intent::load(&state, &address).is_none() && notes.iter().any(|note| note.contains("could not finish the push")), "{notes:?}");
-        assert_eq!(consider(&state, &dir, &slot, &ready_of(&address, "r2", "ready"), &mut |_, _, _| Ok(())), None, "the tests' ready report was used up by the push that failed, so kebbie waits for the next one");
+        assert_eq!(round(&state, &dir, &slot, &ready_of(&address, "r2", "ready"), 300, &mut |_, _, _, _, _| Ok(())), None, "the tests' ready report was used up by the push that failed, so kebbie waits for the next one");
         cleanup(dir, origin, &slot);
     }
 
@@ -141,7 +271,170 @@ mod tests {
         let later = 100 + crate::tasks::line::CEILING + 1;
         let notes = crate::tasks::line::complete_in(&state, std::slice::from_ref(&answered), later, &|_, _| None, &|_| false, &mut |_, _| panic!("no rules approval, so nothing goes out"));
         assert!(intent::load(&state, &address).is_none() && notes.iter().any(|note| note.contains("out of the push line")), "{notes:?}");
-        assert_eq!(consider(&state, &dir, &slot, &ready_of(&address, "r2", "ready"), &mut |_, _, _| Ok(())), None, "the approval that comes later does not send it again on the report it left the line with");
+        let mut joined = 0;
+        let note = round(&state, &dir, &slot, &ready_of(&address, "r2", "ready"), later + 15, &mut |_, _, _, _, _| { joined += 1; Ok(()) });
+        assert!(joined == 0 && note.is_some_and(|note| note.contains("asked its Claude for a fresh ready report")), "the approval that comes later does not send it again on the report it left the line with");
+cleanup(dir, origin, &slot);
+    }
+
+    // One round of kebbie's own push at `now`, with what it asked the task and told the lead written down.
+    struct Rounds {
+        joined: Vec<(String, Through, Option<String>)>,
+        asked: Vec<String>,
+        told: Vec<String>,
+        working: bool,
+        refuse: Option<String>,
+    }
+
+    impl Rounds {
+        fn new() -> Rounds {
+            Rounds { joined: Vec::new(), asked: Vec::new(), told: Vec::new(), working: false, refuse: None }
+        }
+
+        fn at(&mut self, state: &Path, dir: &Path, slot: &Slot, reports: &HashMap<String, Message>, now: u64) -> Option<String> {
+            let Rounds { joined, asked, told, working, refuse } = self;
+            let refuse = refuse.clone();
+            consider(state, dir, slot, reports, now, &mut Hands {
+                join: &mut |_, _, seen, through, to| match &refuse {
+                    Some(why) => Err(why.clone()),
+                    None => { joined.push((seen.to_string(), through, to.map(str::to_string))); Ok(()) }
+                },
+                ask: &mut |_, text| { asked.push(text.to_string()); Ok(()) },
+                tell: &mut |_, text| told.push(text.to_string()),
+                working: &|_| *working,
+            })
+        }
+    }
+
+    // The push of `report` in the line as kebbie's own, its commits checked, ended by what `push` answers at `now`.
+    fn fails(state: &Path, dir: &Path, slot: &Slot, report: &str, through: Through, now: u64) {
+        let upstream = default_branch(dir).unwrap();
+        let current = crate::tasks::push::pushed_fingerprint(&slot.path, &upstream, through).unwrap();
+        let address = peers::address("billing", &name_of(dir));
+        save(state, &intent::Intent { work: intent::Work::Turn, seen: Some(report.to_string()), through, ..intent(By::Keeper, dir, &current) }).unwrap();
+        used_up(state, &address, report);
+        crate::tasks::line::complete_in(state, &[], now, &|_, _| None, &|_| false, &mut |_, _| Err("✗ Not pushed: git refused the push\n  error: fatal: transport 'kebbie-blocks-push' not allowed".to_string()));
+        assert_eq!(phase::load(state, &address).map(|record| record.phase), Some(Phase::NeedsYou(Why::Failed)));
+    }
+
+    fn approve(state: &Path, dir: &Path, slot: &Slot) {
+        let address = peers::address("billing", &name_of(dir));
+        let whole = fingerprint(&slot.path, &default_branch(dir).unwrap()).unwrap();
+        crate::tasks::approval::record_approval(state, &address, &whole, crate::tasks::ApprovedBy::Reviewer).unwrap();
+    }
+
+    const MINUTE: u64 = 60;
+
+    #[test]
+    fn a_failed_push_under_the_permission_goes_out_again_on_the_same_ready_report_until_the_user_hears_of_it() {
+        let (dir, origin, slot, _) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let address = peers::address("billing", &name_of(&dir));
+        crate::permit::set_task_in(&state, &address, true).unwrap();
+        approve(&state, &dir, &slot);
+        let ready = ready_of(&address, "r1", "ready");
+        let mut rounds = Rounds::new();
+        let start = 1000;
+        for failure in 0..6 {
+            let now = start + failure * 5 * MINUTE;
+            fails(&state, &dir, &slot, "r1", Through::First { count: 1, of: 1 }, now);
+            assert_eq!(rounds.at(&state, &dir, &slot, &ready, now + 15), None, "not at once, in every round");
+            assert_eq!(rounds.joined.len() as u64, failure);
+            assert!(rounds.at(&state, &dir, &slot, &ready, now + 5 * MINUTE).is_some());
+            if failure < 5 {
+                assert!(rounds.told.is_empty() && !stopped::load(&state, &address).unwrap().stalled);
+            }
+        }
+        assert_eq!(rounds.joined[0], ("r1".to_string(), Through::First { count: 1, of: 1 }, None), "the same commits as the push that failed");
+        assert!(rounds.asked.is_empty(), "nothing new to check");
+        let stop = stopped::load(&state, &address).unwrap();
+        assert!(stop.stalled && stop.since == start && stop.why == "Not pushed: git refused the push: fatal: transport 'kebbie-blocks-push' not allowed", "{stop:?}");
+        assert!(rounds.told.len() == 1 && rounds.told[0].contains("not allowed") && rounds.told[0].contains("Needs you"), "{:?}", rounds.told);
+        assert!(rounds.at(&state, &dir, &slot, &ready, start + 70 * MINUTE).is_some(), "it keeps trying");
+        assert_eq!((rounds.joined.len(), rounds.told.len()), (6, 1), "and says it once");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_failed_push_whose_commits_changed_since_asks_its_claude_once_for_a_fresh_ready_report() {
+        let (dir, origin, slot, _) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let address = peers::address("billing", &name_of(&dir));
+        crate::permit::set_task_in(&state, &address, true).unwrap();
+        fails(&state, &dir, &slot, "r1", Through::All, 1000);
+        commit(&slot.path, "e", "one more");
+        approve(&state, &dir, &slot);
+        let mut rounds = Rounds::new();
+        for minutes in [5, 6, 12] {
+            rounds.at(&state, &dir, &slot, &ready_of(&address, "r1", "ready"), 1000 + minutes * MINUTE);
+        }
+        assert!(rounds.joined.is_empty() && rounds.asked.len() == 1 && rounds.asked[0].contains("not allowed") && rounds.asked[0].contains("report ready"), "{:?}", rounds.asked);
+        assert!(rounds.at(&state, &dir, &slot, &ready_of(&address, "r2", "ready"), 1000 + 13 * MINUTE).is_some());
+        assert_eq!(rounds.joined.len(), 1, "its answer puts the push in the line");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_push_that_left_the_line_asks_its_claude_and_reaches_the_user_when_no_answer_comes() {
+        let (dir, origin, slot, _) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let address = peers::address("billing", &name_of(&dir));
+        crate::permit::set_task_in(&state, &address, true).unwrap();
+        save(&state, &intent::Intent { seen: Some("r1".to_string()), ..intent(By::Keeper, &dir, "changed since") }).unwrap();
+        used_up(&state, &address, "r1");
+        let left = 100 + crate::tasks::line::CEILING;
+        crate::tasks::line::complete_in(&state, &[], left, &|_, _| None, &|_| false, &mut |_, _| panic!("nothing goes out"));
+        assert_eq!(phase::load(&state, &address).map(|record| record.phase), Some(Phase::NeedsYou(Why::LeftLine)));
+        let working = ready_of(&address, "w1", "working");
+        let mut rounds = Rounds::new();
+        assert!(rounds.at(&state, &dir, &slot, &working, left + 15).is_some_and(|note| note.contains("asked its Claude")), "whatever it reported last");
+        assert_eq!(rounds.at(&state, &dir, &slot, &working, left + 30), None);
+        rounds.working = true;
+        assert_eq!(rounds.at(&state, &dir, &slot, &working, left + 31 * MINUTE), None, "its Claude is on it");
+        rounds.working = false;
+        assert!(rounds.at(&state, &dir, &slot, &working, left + 32 * MINUTE).is_some_and(|note| note.contains("under Needs you")));
+        assert_eq!((rounds.asked.len(), rounds.told.len(), rounds.joined.len()), (1, 1, 0));
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_failed_or_cut_short_push_nobody_kept_a_reason_for_is_taken_up_too() {
+        let (dir, origin, slot, _) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let address = peers::address("billing", &name_of(&dir));
+        crate::permit::set_task_in(&state, &address, true).unwrap();
+        approve(&state, &dir, &slot);
+        used_up(&state, &address, "r1");
+        phase::record(&state, &address, "push", &phase::Event::PushQueued { ahead: 0 });
+        let ready = ready_of(&address, "r1", "ready");
+        let mut rounds = Rounds::new();
+        assert!(rounds.at(&state, &dir, &slot, &ready, 1000).is_some_and(|note| note.contains("cut short")));
+        assert!(rounds.at(&state, &dir, &slot, &ready, 1015).is_some() && rounds.joined.len() == 1, "as a push that failed before the update that brought this");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_ready_report_the_checks_refuse_for_too_long_reaches_the_user_and_a_new_one_starts_its_own_time() {
+        let (dir, origin, slot, _) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let address = peers::address("billing", &name_of(&dir));
+        crate::permit::set_task_in(&state, &address, true).unwrap();
+        let mut rounds = Rounds { refuse: Some("– Not pushed: a rebase is under way in its worktree".to_string()), ..Rounds::new() };
+        for phase in [Phase::CiRunning { sha: "abc".to_string() }, Phase::NeedsYou(Why::Verify), Phase::Staged { head: None }] {
+            phase::update(&state, &address, "test", |_| Some(phase.clone()));
+            for minutes in [0, 31] {
+                rounds.at(&state, &dir, &slot, &ready_of(&address, "r0", "ready"), 1000 + minutes * MINUTE);
+            }
+            assert!(rounds.told.is_empty() && stopped::load(&state, &address).is_none(), "{phase:?}: it is not going out, so nothing stalls: {:?}", rounds.told);
+        }
+        phase::update(&state, &address, "test", |_| Some(Phase::Ready { head: None }));
+        for minutes in [0, 29, 30, 31] {
+            rounds.at(&state, &dir, &slot, &ready_of(&address, "r1", "ready"), 1000 + minutes * MINUTE);
+        }
+        assert_eq!(rounds.told.len(), 1, "{:?}", rounds.told);
+        assert!(stopped::load(&state, &address).is_some_and(|stop| stop.stalled && stop.refused.as_deref() == Some("r1")));
+        rounds.at(&state, &dir, &slot, &ready_of(&address, "r2", "ready"), 1000 + 32 * MINUTE);
+        assert!(stopped::load(&state, &address).is_some_and(|stop| !stop.stalled));
         cleanup(dir, origin, &slot);
     }
 }
