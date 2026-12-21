@@ -612,6 +612,7 @@ pub(crate) mod tests {
     pub(crate) fn result(name: &str, place: &str, minutes_ago: u64) -> Item {
         let mut item = named(task(Some("idle"), Some("ready"), 0), name, place);
         item.report.as_mut().unwrap().text = "recommends staying on the TUI".to_string();
+        item.report.as_mut().unwrap().report.as_mut().unwrap().next = "read its recommendation".to_string();
         item.report.as_mut().unwrap().at = now() - minutes_ago * 60;
         in_phase(&mut item, Phase::NeedsYou(Why::NothingToPush));
         since(item, minutes_ago)

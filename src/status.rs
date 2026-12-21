@@ -533,6 +533,11 @@ impl Item {
         self.blocked_on_a_prompt() || self.unsent_start || self.question.is_some() || self.held_by_draft.is_some() || self.landed.is_some_and(tasks::LandedUnsure::waits_for_you) || self.git_error().is_some()
     }
 
+    // Ready with nothing to push, a clean tree and nothing asked of the user: kebbie closes it once its turn is over, so it never waits under Needs you; a routine's findings wait for the user to read them.
+    pub(crate) fn done_asking_nothing(&self) -> bool {
+        self.routine.is_none() && self.git.as_ref().is_some_and(|git| git.ahead == 0 && git.uncommitted == 0) && self.report.as_ref().and_then(|message| message.report.as_ref()).is_some_and(|report| report.state == "ready" && report.asks_nothing())
+    }
+
     pub fn git_error(&self) -> Option<&str> {
         self.git.as_ref()?.error.as_deref()
     }
@@ -569,6 +574,7 @@ impl Item {
             Phase::NeedsYou(Why::LeftLine) if self.lead_pushes() && self.left_times <= tasks::REPUSHES => Group::GoingOut,
             Phase::NeedsYou(Why::Failed) if self.lead_pushes() && self.git.as_ref().is_some_and(|git| git.ahead > 0) => Group::GoingOut,
             Phase::NeedsYou(Why::Verify) => Group::ToCheck,
+            Phase::NeedsYou(Why::NothingToPush) if self.done_asking_nothing() => Group::Idle,
             Phase::NeedsYou(_) | Phase::CiRed { .. } => Group::NeedsYou,
             Phase::Ready { .. } if self.review_stopped() => Group::NeedsYou,
             Phase::Ready { .. } | Phase::Staged { .. } if self.reviewer_reading() => Group::InReview,
@@ -1704,7 +1710,8 @@ pub(crate) mod tests {
         rederive(&mut quiet);
         assert!(quiet.group() == Group::Idle);
         assert!(!quiet.summary().contains("rules"), "a commit form checked in code leaves nothing to say of the rules: {}", quiet.summary());
-        let empty = task(Some("idle"), Some("ready"), 0);
+        let mut empty = task(Some("idle"), Some("ready"), 0);
+        empty.report.as_mut().unwrap().report.as_mut().unwrap().next = "read the findings".to_string();
         assert!(empty.group() == Group::NeedsYou, "ready with nothing committed is no push");
         let mut working = task(Some("working"), Some("ready"), 2);
         working.git.as_mut().unwrap().approved = false;
@@ -1737,6 +1744,27 @@ pub(crate) mod tests {
         rederive(&mut dirty);
         assert!(dirty.group() == Group::NeedsYou);
         assert!(dirty.summary().contains("2 uncommitted files") && !dirty.summary().contains("rules"), "the approval holds; the row names what keeps it from push: {}", dirty.summary());
+    }
+
+    #[test]
+    fn a_ready_task_with_nothing_to_push_that_asks_nothing_never_waits_under_needs_you() {
+        let mut done = task(Some("idle"), Some("ready"), 0);
+        rederive(&mut done);
+        assert_eq!(done.phase(), Some(&Phase::NeedsYou(Why::NothingToPush)));
+        assert_ne!(done.group(), Group::NeedsYou, "nothing to push and nothing asked: kebbie closes it, the user is asked nothing");
+        done.report.as_mut().unwrap().report.as_mut().unwrap().next = "Inget.".to_string();
+        assert_ne!(done.group(), Group::NeedsYou, "the vault's Swedish says nothing too");
+        done.waits_on = Some(tasks::WaitsOn { after: vec![("rollout@ops".to_string(), "working".to_string())], names: Vec::new(), line: "Waits for rollout".to_string() });
+        assert_eq!(done.group(), Group::WaitingOn, "what is left is another task's: it waits on that task");
+        done.waits_on = None;
+        done.report.as_mut().unwrap().report.as_mut().unwrap().next = "läs fynden i noten".to_string();
+        assert_eq!(done.group(), Group::NeedsYou, "a task that leaves the user something to do waits for them");
+        done.report.as_mut().unwrap().report.as_mut().unwrap().next = "nothing".to_string();
+        done.git.as_mut().unwrap().uncommitted = 1;
+        assert_eq!(done.group(), Group::NeedsYou, "uncommitted files hold it for the user");
+        done.git.as_mut().unwrap().uncommitted = 0;
+        done.routine = Some("weekly".to_string());
+        assert_eq!(done.group(), Group::NeedsYou, "a routine's findings wait for the user to read them");
     }
 
     #[test]
@@ -2508,7 +2536,13 @@ pub(crate) mod tests {
 
     #[test]
     fn needs_you_puts_questions_then_asks_then_ready_first() {
-        let urgency = |status, report| task(Some(status), report, 0).urgency();
+        let urgency = |status, report| {
+            let mut item = task(Some(status), report, 0);
+            if let Some(said) = item.report.as_mut().and_then(|message| message.report.as_mut()) {
+                said.next = "read the findings".to_string();
+            }
+            item.urgency()
+        };
         assert_eq!([urgency("blocked", None), urgency("idle", Some("needs-you")), urgency("idle", Some("ready")), urgency("done", None)], [0, 1, 2, 3]);
     }
 

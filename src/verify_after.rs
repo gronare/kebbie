@@ -192,6 +192,14 @@ pub fn reopen(state: &Path, address: &str) {
     }
 }
 
+// The task the user told of a failed check reported done with nothing to push and no check named anew: no fix is coming, so nothing waits for one.
+pub fn no_fix_coming(state: &Path, address: &str) {
+    let _held = locked(state, address);
+    if load(state, address).is_some_and(|held| held.fixing.is_some() && held.asked.is_none()) {
+        let _ = fs::remove_file(file(state, address));
+    }
+}
+
 // Since when the user waits for a fix, and the commits they saw fail, which a commit made in that same second may still be.
 pub fn fixing(state: &Path, address: &str) -> Option<(u64, Vec<String>)> {
     let held = load(state, address)?;

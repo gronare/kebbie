@@ -69,6 +69,7 @@ pub(super) struct Seen {
     pub status: Option<String>,
     pub question: bool,
     pub talking: bool,
+    pub done: Option<u64>,
 }
 
 // The user is in the task's pane, or began a turn in its session that ended less than QUIET ago: kebbie closes no session the user is talking with.
@@ -190,19 +191,38 @@ fn landed_at(path: &Path, upstream: &str) -> Option<u64> {
     git(path, &args.iter().map(String::as_str).collect::<Vec<_>>()).ok()?.lines().next()?.parse().ok()
 }
 
+// A ready report on the task's head that asks nothing of the user is its word that it is done, built or not; a routine's findings wait for the user to read them.
+fn done_reported(address: &str, latest: Option<&Message>, head: Option<&str>) -> Option<u64> {
+    let message = latest?;
+    let report = message.report.as_ref()?;
+    (crate::routines::routine_of(address).is_none() && report.state == "ready" && report.asks_nothing() && head.is_some() && report.head.as_deref() == head).then_some(message.at)
+}
+
+// The task the user saw fail reported done since, with nothing to push and no check named anew: it says no fix is coming.
+fn no_fix_coming(state: &Path, address: &str, since: u64, seen: &Seen) -> bool {
+    seen.done.is_some_and(|at| at >= since) && !crate::verify_after::waiting(state, address) && !crate::verify_after::trying(state, address)
+}
+
 fn asks_user(report_at: u64, turn_started: Option<u64>, landed_at: Option<u64>) -> bool {
     report_at >= turn_started.unwrap_or(0) && landed_at.is_none_or(|landed| report_at >= landed)
 }
 
 pub(super) fn verdict(state: &Path, slot: &Slot, address: &str, upstream: &str, seen: &Seen, superseded: &mut dyn FnMut(&crate::ci::Watch) -> bool) -> Result<Verdict> {
-    if kept_open(state, address) || rebase_in_progress(&slot.path) || !landed(&slot.path, upstream)? {
+    if kept_open(state, address) || rebase_in_progress(&slot.path) || !(landed(&slot.path, upstream)? || (seen.done.is_some() && missing_from(&slot.path, upstream)?.is_empty())) {
+        return Ok(Verdict::Open);
+    }
+    if super::waiting::recorded(state, address) {
         return Ok(Verdict::Open);
     }
     if crate::ci::pushing(state, address, messages::now()) {
         return Ok(Verdict::Later);
     }
-    if crate::verify_after::holds_open(state, address) && crate::verify_after::fixing(state, address).is_none_or(|since| fix_on_main(&slot.path, upstream, since).is_none()) {
-        return Ok(Verdict::Open);
+    if crate::verify_after::holds_open(state, address) {
+        match crate::verify_after::fixing(state, address) {
+            Some(since) if fix_on_main(&slot.path, upstream, since.clone()).is_some() => {}
+            Some((since, _)) if no_fix_coming(state, address, since, seen) => {}
+            _ => return Ok(Verdict::Open),
+        }
     }
     let red_settled = match crate::ci::load(state, address) {
         Some(watch) if watch.running() || !superseded(&watch) => return Ok(Verdict::Later),
@@ -468,7 +488,9 @@ pub(super) fn pass(state: &Path, world: &World, close: Close, tell: &mut dyn FnM
             let on_branch = on_branch(state, &address);
             let status = |status: Option<String>| status.or_else(|| on_branch.is_some().then(|| "idle".to_string()));
             let talking = talking(state, &address, focused_of(&slot.path, world.workspaces, world.agents), world.log, world.began);
-            let seen = Seen { status: status(status_of(&slot.path, world.workspaces, world.agents)), question: questions.iter().any(|question| question.from == address) || asks(&address, &slot.path, &upstream), talking };
+            let claimed = super::pool::task_record(&slot.path).and_then(|record| record.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()).map(|at| at.as_secs());
+            let done = done_reported(&address, reports.get(&address), head(&slot.path).as_deref()).filter(|at| claimed.is_none_or(|claimed| *at >= claimed));
+            let seen = Seen { status: status(status_of(&slot.path, world.workspaces, world.agents)), question: questions.iter().any(|question| question.from == address) || asks(&address, &slot.path, &upstream), talking, done };
             let verdict = verdict(state, slot, &address, &upstream, &seen, &mut |watch| superseded(watch, world.gh));
             match verdict {
                 Ok(Verdict::Unsure(why)) => {
@@ -481,13 +503,18 @@ pub(super) fn pass(state: &Path, world: &World, close: Close, tell: &mut dyn FnM
                     }
                 }
                 Ok(Verdict::Close) => {
+                    drop_mark(state, &address);
                     let now = status(world.fresh.map_or_else(|| status_of(&slot.path, world.workspaces, world.agents), |fresh| fresh(&slot.path)));
                     if !matches!(now.as_deref(), Some("idle" | "done")) || crate::report::turn_started(&address).is_some_and(|at| at >= world.began) {
                         continue;
                     }
+                    if crate::verify_after::fixing(state, &address).is_some_and(|since| fix_on_main(&slot.path, &upstream, since.clone()).is_none() && no_fix_coming(state, &address, since.0, &seen)) {
+                        crate::verify_after::no_fix_coming(state, &address);
+                    }
                     if crate::verify_after::hold(state, &address, crate::verify_after::fixing(state, &address).and_then(|since| fix_on_main(&slot.path, &upstream, since)).or_else(|| crate::verify_after::head_line(&slot.path)).as_deref()).is_some() {
                         continue;
                     }
+                    let built_nothing = !landed(&slot.path, &upstream).unwrap_or(true);
                     let kebbie_pushed = crate::phase::load(state, &address).is_some_and(|record| record.phase == crate::phase::Phase::Closing);
                     let settled = crate::ci::load(state, &address).filter(|watch| !watch.running());
                     let red = crate::ci::held_red(state, &address).filter(|red| settled.is_some() || superseded(red, world.gh));
@@ -509,6 +536,7 @@ pub(super) fn pass(state: &Path, world: &World, close: Close, tell: &mut dyn FnM
                                 intent::forget(state, &address);
                             }
                             let text = match (&on_branch, kebbie_pushed) {
+                                _ if built_nothing => format!("kebbie closed {address} as done: it reported ready with nothing to push and nothing for the user to do."),
                                 (Some(branch), _) => format!("kebbie closed {address} as done: its commits on {branch} reached {main}."),
                                 (None, true) => format!("kebbie closed {address} as done, after its push to {main}."),
                                 (None, false) => format!("{address} landed on {main} outside kebbie's push, so kebbie closed it as done."),
@@ -643,7 +671,7 @@ mod tests {
     use crate::repo::branch_exists;
 
     fn idle() -> Seen {
-        Seen { status: Some("idle".to_string()), question: false, talking: false }
+        Seen { status: Some("idle".to_string()), question: false, talking: false, done: None }
     }
 
     fn never(_: &crate::ci::Watch) -> bool {
@@ -970,7 +998,7 @@ mod tests {
         let state = state_of(&dir);
         on_main(&dir, &slot, &upstream);
         for status in [None, Some("unknown".to_string()), Some("starting".to_string())] {
-            assert_eq!(verdict(&state, &slot, "billing@app", &upstream, &Seen { status, question: false, talking: false }, &mut never).unwrap(), Verdict::Later);
+            assert_eq!(verdict(&state, &slot, "billing@app", &upstream, &Seen { status, question: false, talking: false, done: None }, &mut never).unwrap(), Verdict::Later);
         }
         let repos = [dir.clone()];
         let away = Seen2 { workspaces: Vec::new(), agents: Vec::new() };
@@ -985,10 +1013,10 @@ mod tests {
         let state = state_of(&dir);
         on_main(&dir, &slot, &upstream);
         let address = peers::address("billing", &name_of(&dir));
-        let working = Seen { status: Some("working".to_string()), question: false, talking: false };
+        let working = Seen { status: Some("working".to_string()), question: false, talking: false, done: None };
         assert_eq!(verdict(&state, &slot, &address, &upstream, &working, &mut never).unwrap(), Verdict::Unsure(Unsure::Turn));
-        assert_eq!(verdict(&state, &slot, &address, &upstream, &Seen { status: Some("blocked".to_string()), question: false, talking: false }, &mut never).unwrap(), Verdict::Unsure(Unsure::Prompt));
-        assert_eq!(verdict(&state, &slot, &address, &upstream, &Seen { status: Some("done".to_string()), question: true, talking: false }, &mut never).unwrap(), Verdict::Unsure(Unsure::Question));
+        assert_eq!(verdict(&state, &slot, &address, &upstream, &Seen { status: Some("blocked".to_string()), question: false, talking: false, done: None }, &mut never).unwrap(), Verdict::Unsure(Unsure::Prompt));
+        assert_eq!(verdict(&state, &slot, &address, &upstream, &Seen { status: Some("done".to_string()), question: true, talking: false, done: None }, &mut never).unwrap(), Verdict::Unsure(Unsure::Question));
         std::fs::write(slot.path.join("d"), "edited").unwrap();
         assert_eq!(verdict(&state, &slot, &address, &upstream, &idle(), &mut never).unwrap(), Verdict::Unsure(Unsure::Uncommitted));
         let repos = [dir.clone()];
@@ -1018,7 +1046,7 @@ mod tests {
         let mut never_closed = |_: &Path, _: &str| -> Result<Notice> { panic!("only the user's Verified closes it") };
         pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut never_closed, &mut |_, _, _| ());
         assert_eq!(asked(), [crate::kebbie_questions::Kind::Solved], "landed on main, kebbie asks the user instead of closing");
-        let question = Seen { status: Some("done".to_string()), question: true, talking: false };
+        let question = Seen { status: Some("done".to_string()), question: true, talking: false, done: None };
         assert_eq!(verdict(&state, &slot, &address, &upstream, &question, &mut never).unwrap(), Verdict::Open, "nor asks whether to close it beside the task's own question");
         pass(&state, &world(&repos, &herdr(&slot, "idle"), &[], "false"), &mut never_closed, &mut |_, _, _| ());
         assert_eq!(asked().len(), 1, "asked once");
@@ -1106,6 +1134,120 @@ mod tests {
             assert!(before[before.rfind("\n}\n").unwrap()..].contains("kept_for_talk("), "{at} looks for the user's talk first");
         }
         assert!(source.contains("close_task(cwd, name, vault.as_ref(), landed, discard, Closer::User)"), "the user's own done closes at once");
+    }
+
+    fn ready(address: &str, next: &str, head: Option<String>, at: u64) -> Message {
+        Message {
+            id: "r1".to_string(), at, from: address.to_string(), to: crate::status::LEAD_LABEL.to_string(), text: "done".to_string(), held: false,
+            report: Some(crate::messages::Report { state: "ready".to_string(), next: next.to_string(), head, after: Vec::new() }), ended: false, question: None, about: None, kind: None, landed: None, why: None, forced: false, fyi: false,
+        }
+    }
+
+    #[test]
+    fn a_task_that_built_nothing_and_reports_ready_asking_nothing_closes_once_idle() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let fresh = create_slot(&dir, &upstream).unwrap();
+        git(&fresh.path, &["switch", "--quiet", "--create", "research"]).unwrap();
+        let fresh = find_task(&dir, Some("research"), &dir).unwrap();
+        let address = peers::address("research", &name_of(&dir));
+        let head = git(&fresh.path, &["rev-parse", "HEAD"]).ok();
+        let repos = [dir.clone()];
+        let seen = herdr(&fresh, "idle");
+        let asks = [ready(&address, "läs fynden i noten", head.clone(), messages::now())];
+        pass(&state, &world(&repos, &seen, &asks, "false"), &mut |_, task| if task == "research" { panic!("a task that leaves the user something to read waits for them") } else { Err("not this one".to_string()) }, &mut |_, _, _| {});
+        assert!(branch_exists(&dir, "research"));
+        let stale = [ready(&address, "nothing", Some("0000000".to_string()), messages::now())];
+        pass(&state, &world(&repos, &seen, &stale, "false"), &mut |_, task| if task == "research" { panic!("a report on another head is not its word on this one") } else { Err("not this one".to_string()) }, &mut |_, _, _| {});
+        let told = RefCell::new(Vec::new());
+        let done = [ready(&address, "nothing", head, messages::now())];
+        pass(&state, &world(&repos, &seen, &done, "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, text| told.borrow_mut().push(text.to_string()));
+        assert!(!branch_exists(&dir, "research"), "done with nothing to push and nothing for the user, kebbie closes it");
+        assert!(told.borrow().iter().any(|text| text.contains("nothing to push and nothing for the user")), "{:?}", told.borrow());
+        assert!(crate::kebbie_questions::load(&state).iter().all(|asked| asked.address != address), "and asks nothing");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_landed_task_the_user_saw_fail_that_reports_no_fix_needed_closes_without_asking_again() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        on_main(&dir, &slot, &upstream);
+        let address = peers::address("billing", &name_of(&dir));
+        crate::verify_after::name(&state, &address, "the To check group shows on the phone").unwrap();
+        let repos = [dir.clone()];
+        let seen = herdr(&slot, "idle");
+        pass(&state, &world(&repos, &seen, &[], "false"), &mut |_, _| panic!("only the user's Verified closes it"), &mut |_, _, _| ());
+        let asked = crate::kebbie_questions::load(&state).into_iter().find(|asked| asked.address == address).unwrap();
+        crate::kebbie_questions::answer_in(&state, &crate::permit::Caller::User, &asked.id, Some(2), "dont understand the question", &|_| panic!("Something is wrong never closes")).unwrap();
+        let head = git(&slot.path, &["rev-parse", "HEAD"]).ok();
+        let before = crate::verify_after::fixing(&state, &address).unwrap().0;
+        pass(&state, &world(&repos, &seen, &[ready(&address, "nothing", head.clone(), before - 1)], "false"), &mut |_, _| panic!("a report from before the user saw it fail says nothing of the fix"), &mut |_, _, _| {});
+        assert!(branch_exists(&dir, "billing"));
+        pass(&state, &world(&repos, &seen, &[ready(&address, "nothing", head, before)], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, _| {});
+        assert!(!branch_exists(&dir, "billing"), "the task's ready report with nothing to push and no check named is its word that no fix is coming");
+        assert!(crate::kebbie_questions::load(&state).iter().all(|asked| asked.address != address), "and the user is not asked to close it");
+        assert!(crate::verify_after::load(&state, &address).is_none());
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_task_that_threw_its_commits_away_and_reports_ready_asking_nothing_closes_too() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        git(&slot.path, &["reset", "--quiet", "--hard", &upstream]).unwrap();
+        let address = peers::address("billing", &name_of(&dir));
+        let repos = [dir.clone()];
+        let done = [ready(&address, "nothing", git(&slot.path, &["rev-parse", "HEAD"]).ok(), messages::now())];
+        pass(&state, &world(&repos, &herdr(&slot, "idle"), &done, "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, _| {});
+        assert!(!branch_exists(&dir, "billing"), "the board hides a done row with nothing to push, so kebbie closes it rather than leave it idle for good");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_landed_task_whose_earlier_needs_you_mark_is_over_loses_it_even_when_its_check_keeps_it_open() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        on_main(&dir, &slot, &upstream);
+        let address = peers::address("billing", &name_of(&dir));
+        let report = |state: &str| Message {
+            id: "r1".to_string(), at: messages::now(), from: address.clone(), to: crate::status::LEAD_LABEL.to_string(), text: "the hub runs the old build".to_string(), held: false,
+            report: Some(crate::messages::Report { state: state.to_string(), next: "roll the hub out".to_string(), head: None, after: Vec::new() }), ended: false, question: None, about: None, kind: None, landed: None, why: None, forced: false, fyi: false,
+        };
+        let repos = [dir.clone()];
+        let seen = herdr(&slot, "idle");
+        let mut never_closed = |_: &Path, _: &str| -> Result<Notice> { panic!("its check keeps it open") };
+        pass(&state, &world(&repos, &seen, &[report("needs-you")], "false"), &mut never_closed, &mut |_, _, _| {});
+        assert_eq!(mark(&state, &address, &slot.path), Some(Unsure::Question));
+        crate::verify_after::name_in(&state, &address, "the phone shows the new picker", Some(&dir)).unwrap();
+        pass(&state, &world(&repos, &seen, &[report("blocked")], "false"), &mut never_closed, &mut |_, _, _| {});
+        assert_eq!(mark(&state, &address, &slot.path), None, "the row no longer says it asks the user");
+        crate::verify_after::forget(&state, &address);
+        crate::ci::forget(&state, &address);
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_landed_task_whose_check_waits_on_a_recorded_rollout_waits_and_never_asks_the_user() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        on_main(&dir, &slot, &upstream);
+        let address = peers::address("billing", &name_of(&dir));
+        crate::verify_after::name_in(&state, &address, "the phone shows the new machine picker", Some(&dir)).unwrap();
+        let report = |state: &str, next: &str| Message {
+            id: "r1".to_string(), at: messages::now(), from: address.clone(), to: crate::status::LEAD_LABEL.to_string(), text: "the hub still runs the old build".to_string(), held: false,
+            report: Some(crate::messages::Report { state: state.to_string(), next: next.to_string(), head: None, after: Vec::new() }), ended: false, question: None, about: None, kind: None, landed: None, why: None, forced: false, fyi: false,
+        };
+        let repos = [dir.clone()];
+        let seen = herdr(&slot, "idle");
+        let mut never_closed = |_: &Path, _: &str| -> Result<Notice> { panic!("a task whose check waits on a rollout is not closed") };
+        pass(&state, &world(&repos, &seen, &[report("needs-you", "roll the hub out")], "false"), &mut never_closed, &mut |_, _, _| {});
+        crate::tasks::waiting::save_for_test(&state, &address, "pin-hub@ops");
+        pass(&state, &world(&repos, &seen, &[report("blocked", "nothing")], "false"), &mut never_closed, &mut |_, _, _| {});
+        assert_eq!(mark(&state, &address, &slot.path), None, "a task that waits on a recorded task is no landed task asking the user");
+        assert!(crate::kebbie_questions::load(&state).iter().all(|asked| asked.address != address), "nor is the user asked to check it before the rollout is out: {:?}", crate::kebbie_questions::load(&state));
+        crate::verify_after::forget(&state, &address);
+        cleanup(dir, origin, &slot);
     }
 
     #[test]

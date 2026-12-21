@@ -69,11 +69,17 @@ pub struct Report {
     pub after: Vec<String>,
 }
 
+impl Report {
+    // A report the user has nothing to do for says "nothing", in English or the vault's Swedish.
+    pub fn asks_nothing(&self) -> bool {
+        matches!(self.next.trim().trim_end_matches('.').to_lowercase().as_str(), "" | "nothing" | "none" | "inget" | "ingenting")
+    }
+}
+
 impl Message {
-    // A report the user has nothing to do for says "nothing".
     pub fn next_for_you(&self) -> Option<&str> {
-        let next = self.report.as_ref()?.next.trim();
-        (!next.is_empty() && !next.eq_ignore_ascii_case("nothing")).then_some(next)
+        let report = self.report.as_ref()?;
+        (!report.asks_nothing()).then_some(report.next.trim())
     }
 }
 

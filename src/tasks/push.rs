@@ -2513,7 +2513,7 @@ mod tests {
         pass(&state, &world, &mut |_, _| panic!("a task kept open is never closed by the round"), &mut |_, _, _| told.set(told.get() + 1));
         assert!(branch_exists(&dir, "billing") && told.get() == 0);
         assert_eq!(crate::tasks::landed_mark(&state, &address, &slot.path), None, "no landed line asks the user to close it");
-        let idle = Seen { status: Some("idle".to_string()), question: false, talking: false };
+        let idle = Seen { status: Some("idle".to_string()), question: false, talking: false, done: None };
         crate::tasks::landed::keep_open(&state, &address, false);
         crate::ci::forget(&state, &address);
         assert_eq!(verdict(&state, &slot, &address, &upstream, &idle, &mut |_| false).unwrap(), Verdict::Close, "it is the keep-open choice alone that holds it");
