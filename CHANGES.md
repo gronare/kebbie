@@ -67,6 +67,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A card line on an obstacle's decision shows on the phone as taken by whoever decided it, also when the task rewords it.
 - A Codex task's test and lint runs are recorded as a Claude task's are, so its ready report and push no longer wait for a run kebbie never saw; a run is judged by its result line or its own echo of the exit, since Codex hands kebbie no exit code.
 - A sandboxed Codex task deletes a branch, a tag or the cherry-pick marker a rebase left behind itself, so that marker no longer blocks it; the repo's git config, hooks and other worktrees stay out of its reach.
+- The lead can end a program kebbie does not run, such as a stuck iOS simulator service, and is refused only for a process kebbie runs or a target it cannot read.
 
 ## 0.45.0
 

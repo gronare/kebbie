@@ -61,6 +61,7 @@ mod keeper;
 mod keys;
 mod known;
 mod lead;
+mod kill_targets;
 mod lead_hands;
 mod lead_runs;
 mod lead_restart;

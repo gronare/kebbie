@@ -232,6 +232,10 @@ impl Caller {
 // The subcommands kebbie refuses to a task by who calls it: a task's settings deny each, and never take one out of the sandbox.
 pub const USER_ONLY: [&str; 38] = ["approve", "accept", "push", "try", "stage", "unstage", "setup", "choose", "after", "wait", "ci dismiss", "ci outside", "away", "decide", "defer", "answered", "notify", "follow", "release", "review --withdraw", "issue add", "issue hold","issue close", "issue retry", "issue reopen", "issue link", "issue send", "issue report", "issue recheck", "comment dismiss", "comment sent", "comment read", "review --run", "review --assess", "review --weigh-verify", "review --second-opinion", "project start", "project close"];
 
+pub fn is_agent(args: &str) -> bool {
+    role_of(args).is_some()
+}
+
 fn role_of(args: &str) -> Option<Caller> {
     let words: Vec<&str> = args.split_whitespace().collect();
     let program = words.first().map(|word| Path::new(word).file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default())?;
@@ -372,12 +376,12 @@ pub fn processes(table: &str) -> Vec<(u32, u32, String)> {
 
 // A ps that fails or answers nothing reads as an agent: no proof of the user is no permission.
 // By its path in a release, so a ps first on a task's PATH cannot pass its Claude off as the user; test builds read the sealed ps on PATH.
-const PS: &str = if cfg!(debug_assertions) { "ps" } else { "/bin/ps" };
+pub const PS: &str = if cfg!(debug_assertions) { "ps" } else { "/bin/ps" };
 
 // -ww: a hook runs with COLUMNS set, and ps cuts every line at it, which drops the lead's --settings and reads the lead as an agent.
 pub const TABLE: [&str; 4] = ["-ww", "-A", "-o", "pid=,ppid=,args="];
 
-fn process_table() -> Result<String> {
+pub fn process_table() -> Result<String> {
     crate::sh::run(PS, &TABLE, None)
 }
 

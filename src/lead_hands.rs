@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use crate::hooks::Payload;
+use crate::kill_targets::{Aim, Hit, Process};
 
 // The variable a hands-on command carries the user's own words in, when they asked for that act in this turn.
 pub const ASKED: &str = "KEBBIE_USER_ASKED";
@@ -8,8 +9,6 @@ pub const ASKED: &str = "KEBBIE_USER_ASKED";
 const HERDR_GROUPS: [&str; 6] = ["pane", "agent", "workspace", "tab", "session", "server"];
 
 const HERDR_LOOKS: [&str; 12] = ["list", "get", "current", "read", "layout", "process-info", "neighbor", "edges", "explain", "wait", "wait-output", "help"];
-
-const KILLS: [&str; 3] = ["kill", "pkill", "killall"];
 
 const WRAPPERS: [&str; 17] = ["timeout", "nohup", "env", "command", "exec", "sudo", "xargs", "do", "then", "else", "if", "elif", "while", "until", "!", "{", "time"];
 
@@ -20,11 +19,12 @@ const HERDR_VALUED: [&str; 4] = ["--session", "--machine", "--remote", "--socket
 #[derive(Debug, PartialEq)]
 pub struct HandsOn {
     pub act: String,
+    pub kills: Option<Aim>,
     pub asked: Option<String>,
 }
 
 enum Runs {
-    Act(String),
+    Act(String, Option<Aim>),
     Script(String),
 }
 
@@ -44,8 +44,9 @@ fn wrapper_option(word: &str) -> bool {
 // What a simple command runs: an act on herdr's panes and sessions or on a process by hand, or a script a shell or eval runs; reading them is no act.
 fn runs(words: &[String]) -> Option<Runs> {
     let mut rest = words.iter().map(String::as_str).skip_while(|word| assignment(word).is_some()).peekable();
-    while rest.peek().is_some_and(|word| WRAPPERS.contains(&program(word))) {
-        rest.next();
+    let mut fed = false;
+    while let Some(wrapper) = rest.next_if(|word| WRAPPERS.contains(&program(word))) {
+        fed |= program(wrapper) == "xargs";
         while rest.peek().is_some_and(|word| wrapper_option(word)) {
             rest.next();
         }
@@ -57,8 +58,8 @@ fn runs(words: &[String]) -> Option<Runs> {
     if SHELLS.contains(&first) {
         return rest.skip_while(|word| *word != "-c" && !(word.starts_with('-') && !word.starts_with("--") && word.ends_with('c'))).nth(1).map(|script| Runs::Script(script.to_string()));
     }
-    if KILLS.contains(&first) {
-        return (rest.next() != Some("-0")).then(|| Runs::Act(first.to_string()));
+    if crate::kill_targets::PROGRAMS.contains(&first) {
+        return crate::kill_targets::aim(first, &rest.collect::<Vec<_>>(), fed).map(|aim| Runs::Act(first.to_string(), Some(aim)));
     }
     if first != "herdr" {
         return None;
@@ -74,7 +75,7 @@ fn runs(words: &[String]) -> Option<Runs> {
     }
     let group = group.filter(|group| HERDR_GROUPS.contains(group))?;
     match rest.find(|word| !word.starts_with('-')) {
-        Some(verb) if !HERDR_LOOKS.contains(&verb) => Some(Runs::Act(format!("herdr {group} {verb}"))),
+        Some(verb) if !HERDR_LOOKS.contains(&verb) => Some(Runs::Act(format!("herdr {group} {verb}"), None)),
         _ => None,
     }
 }
@@ -83,25 +84,42 @@ pub fn hands_on(command: &str) -> Vec<HandsOn> {
     crate::shell_write::commands(command).iter().flat_map(|words| {
         let asked = words.iter().map_while(|word| assignment(word)).find(|(name, _)| *name == ASKED).map(|(_, value)| value.to_string());
         match runs(words) {
-            Some(Runs::Act(act)) => vec![HandsOn { act, asked }],
+            Some(Runs::Act(act, kills)) => vec![HandsOn { act, kills, asked }],
             Some(Runs::Script(script)) => hands_on(&script),
             None => Vec::new(),
         }
     }).collect()
 }
 
-fn refusal(act: &str, watcher: bool) -> String {
+fn refusal(act: &str, hit: Option<&Hit>, watcher: bool) -> String {
+    let ends = match hit {
+        Some(Hit::Own { name, pid }) => format!(" It would end {name}{}, which kebbie runs or which holds what kebbie runs.", pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default()),
+        Some(Hit::Unread) => " kebbie cannot read from this command which running processes it ends, so it counts them as its own; a process kebbie does not run goes through once you name it by its pid or its plain name.".to_string(),
+        None => String::new(),
+    };
     let take = if watcher { "report it now with kebbie fault \"<the user's words, verbatim>\", which starts its fix task," } else { "start the task that fixes it now, or, when kebbie's repo is not among kebbie areas, save it with kebbie issue add," };
-    format!("kebbie refuses `{act}` by hand until you have taken the cause in this turn: a pane, a session or a process kebbie runs is repaired in kebbie's code, and the user hears of that fix first. When something is wrong in kebbie, {take} and open your reply with that line, naming the fix. Only then repair the live case by hand, when that is cheap and safe, and say it is a stopgap, never the fix. When the user asked in this turn's message for exactly this act, prefix the command with {ASKED}='<their words asking for it, verbatim>' instead. Otherwise leave it as it is and tell the user what you would change.")
+    format!("kebbie refuses `{act}` by hand until you have taken the cause in this turn: a pane, a session or a process kebbie runs is repaired in kebbie's code, and the user hears of that fix first.{ends} When something is wrong in kebbie, {take} and open your reply with that line, naming the fix. Only then repair the live case by hand, when that is cheap and safe, and say it is a stopgap, never the fix. When the user asked in this turn's message for exactly this act, prefix the command with {ASKED}='<their words asking for it, verbatim>' instead. Otherwise leave it as it is and tell the user what you would change.")
 }
 
 // The lead's Bash command, refused while it repairs herdr or a process by hand before the cause is taken in this turn, unless the user's own words in this turn ask for that act.
 pub fn answer_in(state: &Path, payload: &Payload, now: u64, watcher: bool) -> Option<String> {
+    answer_among(state, payload, now, watcher, &crate::kill_targets::processes)
+}
+
+fn answer_among(state: &Path, payload: &Payload, now: u64, watcher: bool, processes: &dyn Fn() -> Option<Vec<Process>>) -> Option<String> {
     let acts = hands_on(payload.command()?);
     if acts.is_empty() || crate::word::cause_taken_in(state, now) {
         return None;
     }
-    acts.iter().find(|hands| !hands.asked.as_deref().is_some_and(|asked| crate::word::quoted_in(state, asked, &hands.act, now))).map(|hands| refusal(&hands.act, watcher))
+    let running = acts.iter().any(|hands| hands.kills.is_some()).then(processes).flatten();
+    acts.iter().find_map(|hands| {
+        let hit = match &hands.kills {
+            Some(aim) => Some(crate::kill_targets::hit(aim, running.as_deref())?),
+            None => None,
+        };
+        let asked = hands.asked.as_deref().is_some_and(|asked| crate::word::quoted_in(state, asked, &hands.act, now));
+        (!asked).then(|| refusal(&hands.act, hit.as_ref(), watcher))
+    })
 }
 
 #[cfg(test)]
@@ -208,6 +226,34 @@ mod tests {
         let settings: serde_json::Value = serde_json::from_str(&crate::lead::settings_for("/k", false)).unwrap();
         let routed = settings["hooks"]["PreToolUse"].as_array().unwrap().iter().any(|entry| entry["matcher"].as_str().is_some_and(|matcher| matcher.split('|').any(|tool| tool == "Bash")) && entry["hooks"][0]["command"].as_str().is_some_and(|command| command.ends_with("hook lead-memory")));
         assert!(routed, "{settings}");
+    }
+
+    #[test]
+    fn the_leads_tool_hook_lets_a_killall_of_the_simulator_service_through() {
+        let state = state("lead-hands-simulator");
+        for command in ["killall com.apple.CoreSimulator.CoreSimulatorService", "killall -9 com.apple.CoreSimulator.CoreSimulatorService"] {
+            let input = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": command }, "cwd": "/" }).to_string();
+            assert_eq!(crate::lead::tool_answer_on(Some(&state.join("home")), &crate::permit::Caller::Lead, Some(&state), &input, NOW, true), "", "{command}");
+        }
+    }
+
+    #[test]
+    fn a_kill_is_refused_only_when_it_reaches_what_kebbie_runs() {
+        let state = state("lead-hands-targets");
+        let process = |pid, parent, args: &str| Process { pid, parent, name: args.split(' ').next().unwrap().to_string(), args: args.to_string() };
+        let running = || Some(vec![process(1, 0, "launchd"), process(300, 1, "Simulator"), process(400, 1, "herdr server"), process(410, 400, "zsh")]);
+        let answer = |command: &str, table: &dyn Fn() -> Option<Vec<Process>>| answer_among(&state, &bash(command), NOW, true, table);
+        for command in ["killall Simulator", "sudo pkill -f Simulator", "kill -9 300; sleep 1; kill -0 300", "bash -c 'killall Simulator'"] {
+            assert_eq!(answer(command, &running), None, "{command}");
+        }
+        let held = answer("killall Simulator; kill 410", &running).unwrap();
+        assert!(held.contains("It would end zsh (pid 410)"), "{held}");
+        for command in ["pgrep -f Simulator | xargs kill", "kill $(pgrep Simulator)", "for name in herdr; do killall $name; done"] {
+            let held = answer(command, &running).unwrap_or_else(|| panic!("{command} went through"));
+            assert!(held.contains("name it by its pid or its plain name"), "{command}: {held}");
+        }
+        assert!(answer("killall Simulator", &|| None).is_some(), "with no process table nothing shows it is not kebbie's");
+        assert!(answer("herdr pane close w1:p2; killall Simulator", &running).is_some_and(|held| held.contains("`herdr pane close`")));
     }
 
     #[test]
