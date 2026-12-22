@@ -147,6 +147,11 @@ pub fn parse_binary_version(text: &str) -> Option<(String, Option<String>)> {
     Some((version.to_string(), sha.map(str::to_string)))
 }
 
+// The commit this kebbie was built from; a debug build and a source tree outside git name none.
+pub fn own_commit() -> Option<String> {
+    env!("KEBBIE_BUILT_FROM").split(' ').next().filter(|sha| !sha.is_empty()).map(str::to_string)
+}
+
 pub fn binary_version(binary: &Path) -> Option<(String, Option<String>)> {
     let output = Command::new(binary).args(crate::BUILT_VERSION).stdin(Stdio::null()).stderr(Stdio::null()).output().ok().filter(|output| output.status.success())?;
     parse_binary_version(&String::from_utf8_lossy(&output.stdout))

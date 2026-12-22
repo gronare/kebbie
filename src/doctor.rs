@@ -170,13 +170,16 @@ fn running_brief(channel: crate::config::Channel) -> String {
     }
 }
 
-pub fn keeper(enabled: bool, running: Option<&crate::keeper::Holder>, now: u64) -> Check {
+pub fn keeper(enabled: bool, running: Option<&crate::keeper::Holder>, installed: Option<&str>, now: u64) -> Check {
     match (enabled, running) {
         (false, None) => ok("keeper", "off ([keeper] enabled = false): an open board runs the routines").brief("keeper off"),
         (false, Some(_)) => warn("keeper", "off in config.toml, but one still runs", one("kebbie keeper --stop")),
         (true, Some(running)) => {
             let pid = running.pid.map_or("?".to_string(), |pid| pid.to_string());
             let up = running.started.map_or(String::new(), |started| format!(", up {}", crate::keeper::span(now.saturating_sub(started))));
+            if let Some(installed) = running.other_than(installed) {
+                return warn("keeper", format!("running, pid {pid}{up}, but on {}, not the installed {installed}, so what the update fixed in the keeper does not work yet; it moves over once the routine under way is done", running.runs()), one("when it stays: kebbie keeper --stop, then kebbie keeper --start"));
+            }
             ok("keeper", format!("running, pid {pid}{up}; kebbie keeper --status shows its routines")).brief("keeper running")
         }
         (true, None) => warn("keeper", "not running, so stale sessions, held messages and typed prompts wait for an open board", one("kebbie keeper --start (herdr's startup and the board start it too)")),
@@ -1025,9 +1028,11 @@ pub fn checks(env: &Env) -> Vec<Check> {
         checks.extend(crate::agent_check::doctor(&crate::agent_check::Doctor { found: checked.as_ref(), mode, codex_home: &env.codex_dir, claude_dir: &env.claude_dir, rules: &rules, vault_on, vault_command: vault_command.as_deref() }));
     }
     let places = crate::update_check::Places::new(plugin.as_ref().map(|plugin| plugin.root.clone()), env.claude_dir.clone(), channel);
-    checks.push(updates(&env.kebbie_state, channel, &crate::update_check::installed(&places)));
+    let components = crate::update_check::installed(&places);
+    checks.push(updates(&env.kebbie_state, channel, &components));
+    let built = components.iter().find(|component| component.name == crate::update_check::KEBBIE).and_then(|component| component.built.as_deref());
     let keeper_on = config::check_machine(&env.config).ok().and_then(|(machine, _)| machine.keeper).unwrap_or(true);
-    checks.push(keeper(keeper_on, crate::keeper::holder(&env.kebbie_state).as_ref(), crate::messages::now()));
+    checks.push(keeper(keeper_on, crate::keeper::holder(&env.kebbie_state).as_ref(), built, crate::messages::now()));
     checks.push(crate::hub::doctor(&env.kebbie_state, crate::hub::configured_name(&env.config).as_deref(), crate::messages::now(), crate::hub::reach));
     let hub_url = crate::hub::identity::load(&env.kebbie_state).ok().flatten().map(|identity| identity.url);
     checks.extend(crate::clock::doctor(hub_url.as_deref(), |url| crate::clock::measure(url, crate::messages::now)));
@@ -1772,13 +1777,15 @@ mod tests {
 
     #[test]
     fn doctor_says_whether_the_keeper_runs() {
-        let running = crate::keeper::Holder { pid: Some(4242), exe: None, started: Some(100) };
-        let check = keeper(true, Some(&running), 100 + 3 * 3600);
+        let running = crate::keeper::Holder { pid: Some(4242), exe: None, started: Some(100), built: Some("7ac173b".to_string()) };
+        let check = keeper(true, Some(&running), Some("7ac173b"), 100 + 3 * 3600);
         assert_eq!((check.level, check.fact.as_str()), (Level::Ok, "running, pid 4242, up 3h; kebbie keeper --status shows its routines"));
-        let check = keeper(true, None, 0);
+        let old = keeper(true, Some(&running), Some("da8e94e"), 100);
+        assert!(old.level == Level::Warn && old.fact.contains("on kebbie 7ac173b, not the installed da8e94e") && old.fix.len() == 1, "after an update an old keeper ran on and doctor said ok: {old:?}");
+        let check = keeper(true, None, None, 0);
         assert_eq!((check.level, check.fix.as_slice()), (Level::Warn, ["kebbie keeper --start (herdr's startup and the board start it too)".to_string()].as_slice()));
-        assert_eq!(keeper(false, None, 0).level, Level::Ok);
-        assert_eq!(keeper(false, Some(&running), 0).fix, ["kebbie keeper --stop"]);
+        assert_eq!(keeper(false, None, None, 0).level, Level::Ok);
+        assert_eq!(keeper(false, Some(&running), None, 0).fix, ["kebbie keeper --stop"]);
     }
 
     #[test]
@@ -1810,7 +1817,7 @@ mod tests {
         let git = tools("0.9.0").into_iter().find(|tool| tool.name == "git").unwrap();
         assert_eq!(tool(&git, Some(Path::new("/usr/bin/git")), None).brief, "git");
         assert_eq!(login("claude login", Login::In, "", "").brief, "signed in");
-        assert_eq!(keeper(false, None, 0).brief, "keeper off");
+        assert_eq!(keeper(false, None, None, 0).brief, "keeper off");
         assert_eq!(task_hooks(&[]).brief, "task hooks");
         assert!(task_hooks(&["a@b".to_string()]).brief.is_empty(), "a check that needs you is shown by its text");
     }

@@ -315,7 +315,7 @@ pub fn acquire(dir: &Path, exe: &Path, tries: u32) -> Result<Option<Held>> {
             continue;
         }
         file.set_permissions(fs::Permissions::from_mode(0o600)).map_err(|error| format!("{}: {error}", path.display()))?;
-        let record = json!({ "pid": std::process::id(), "exe": exe.to_string_lossy(), "started": crate::messages::now() });
+        let record = json!({ "pid": std::process::id(), "exe": exe.to_string_lossy(), "started": crate::messages::now(), "built": crate::update_check::own_commit() });
         file.set_len(0).and_then(|_| file.write_all(record.to_string().as_bytes())).map_err(|error| format!("{}: {error}", path.display()))?;
         return Ok(Some(Held { _file: file, path, id }));
     }
@@ -327,6 +327,22 @@ pub struct Holder {
     pub pid: Option<u32>,
     pub exe: Option<String>,
     pub started: Option<u64>,
+    pub built: Option<String>,
+}
+
+impl Holder {
+    // The keeper's path is the current link, which names the new install while an old keeper still runs, so only the commit it recorded tells; one that recorded none is from before keepers did.
+    pub fn other_than<'a>(&self, installed: Option<&'a str>) -> Option<&'a str> {
+        installed.filter(|installed| self.built.as_deref() != Some(*installed))
+    }
+
+    pub fn runs(&self) -> String {
+        self.built.as_deref().map_or("a kebbie that names no commit".to_string(), |built| format!("kebbie {built}"))
+    }
+}
+
+pub fn installed_commit() -> Option<String> {
+    crate::update_check::binary_version(Path::new(&crate::peers::installed_command().ok()?))?.1
 }
 
 pub fn holder(dir: &Path) -> Option<Holder> {
@@ -343,6 +359,7 @@ pub fn holder(dir: &Path) -> Option<Holder> {
         pid: record["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()),
         exe: record["exe"].as_str().map(str::to_string),
         started: record["started"].as_u64(),
+        built: record["built"].as_str().map(str::to_string),
     })
 }
 
@@ -460,7 +477,7 @@ pub fn span(seconds: u64) -> String {
     }
 }
 
-pub fn render_status(enabled: bool, holder: Option<&Holder>, status: Option<&Value>, log: &Path, now: u64) -> String {
+pub fn render_status(enabled: bool, holder: Option<&Holder>, installed: Option<&str>, status: Option<&Value>, log: &Path, now: u64) -> String {
     let Some(holder) = holder else {
         let head = if enabled { "keeper: not running; kebbie keeper --start starts it, and so do herdr's startup and the board".to_string() } else { OFF.to_string() };
         return format!("{head}\nlog: {}", log.display());
@@ -471,7 +488,10 @@ pub fn render_status(enabled: bool, holder: Option<&Holder>, status: Option<&Val
     if !enabled {
         lines.push("  [keeper] enabled = false: it stops at its next round, and the board takes over".to_string());
     }
-    lines.push(format!("binary: {}", holder.exe.as_deref().unwrap_or("?")));
+    lines.push(format!("binary: {}{}", holder.exe.as_deref().unwrap_or("?"), holder.built.as_deref().map_or(String::new(), |built| format!(" ({built})"))));
+    if let Some(installed) = holder.other_than(installed) {
+        lines.push(format!("  it still runs {}, not the installed {installed}: it moves over once the routine under way is done", holder.runs()));
+    }
     lines.push(format!("log: {}", log.display()));
     let status = status.filter(|status| holder.pid.is_some() && status["pid"].as_u64() == holder.pid.map(u64::from));
     let Some(rows) = status.and_then(|status| status["routines"].as_array()) else {
@@ -496,7 +516,7 @@ pub fn render_status(enabled: bool, holder: Option<&Holder>, status: Option<&Val
 
 pub fn status_cli() -> Result<String> {
     let dir = crate::lead::state_dir()?;
-    Ok(render_status(enabled(), holder(&dir).as_ref(), read_status(&dir).as_ref(), &dir.join(LOG), crate::messages::now()))
+    Ok(render_status(enabled(), holder(&dir).as_ref(), installed_commit().as_deref(), read_status(&dir).as_ref(), &dir.join(LOG), crate::messages::now()))
 }
 
 // Its own session, so a closing pane's hangup never reaches it, and its output in the log, so herdr's hook and kebbie update never wait on a pipe it holds.
@@ -619,7 +639,7 @@ pub fn run() -> Result<String> {
     catch_stop();
     crate::login_env::import();
     let log = Log(dir.join(LOG));
-    let me = Holder { pid: Some(std::process::id()), exe: Some(exe.to_string_lossy().to_string()), started: Some(crate::messages::now()) };
+    let me = Holder { pid: Some(std::process::id()), exe: Some(exe.to_string_lossy().to_string()), started: Some(crate::messages::now()), built: crate::update_check::own_commit() };
     log.line(&format!("started: pid {}, kebbie {}, {}", std::process::id(), env!("CARGO_PKG_VERSION"), exe.display()));
     crate::hub::commands::spawn(&dir);
     crate::vault_watch::spawn(&dir);
@@ -823,7 +843,7 @@ mod tests {
     #[test]
     fn the_status_names_the_pid_the_binary_and_each_routines_last_run() {
         let log = Path::new("/state/keeper.log");
-        let me = Holder { pid: Some(4242), exe: Some("/home/u/.local/share/kebbie/current/target/release/kebbie".to_string()), started: Some(10_000) };
+        let me = Holder { pid: Some(4242), exe: Some("/home/u/.local/share/kebbie/current/target/release/kebbie".to_string()), started: Some(10_000), built: Some("7ac173b".to_string()) };
         let routines = [routine("messages", 3), routine("restart", 60), routine("updates", 600)];
         let tracks = [
             Track { last: Some(17_198), ..Track::default() },
@@ -831,9 +851,9 @@ mod tests {
             Track::default(),
         ];
         let status = status_json(&me, &routines, &tracks, &["billing: restarts when idle".to_string()], 17_160);
-        assert_eq!(render_status(true, Some(&me), Some(&status), log, 17_200), [
+        assert_eq!(render_status(true, Some(&me), None, Some(&status), log, 17_200), [
             "keeper: running, pid 4242, up 2h",
-            "binary: /home/u/.local/share/kebbie/current/target/release/kebbie",
+            "binary: /home/u/.local/share/kebbie/current/target/release/kebbie (7ac173b)",
             "log: /state/keeper.log",
             "routines:",
             "  messages  every 3s   last 2s ago",
@@ -841,10 +861,27 @@ mod tests {
             "  updates   every 10m  not run yet",
         ].join("\n"));
         let other = Holder { pid: Some(7), ..me.clone() };
-        assert!(render_status(true, Some(&other), Some(&status), log, 17_200).ends_with("routines: none has run yet"), "another keeper's leftovers are not this one's");
-        assert_eq!(render_status(true, None, Some(&status), log, 17_200), "keeper: not running; kebbie keeper --start starts it, and so do herdr's startup and the board\nlog: /state/keeper.log");
-        assert!(render_status(false, None, None, log, 0).starts_with(OFF));
-        assert!(render_status(false, Some(&me), None, log, 17_200).contains("enabled = false: it stops at its next round"));
+        assert!(render_status(true, Some(&other), None, Some(&status), log, 17_200).ends_with("routines: none has run yet"), "another keeper's leftovers are not this one's");
+        assert_eq!(render_status(true, None, None, Some(&status), log, 17_200), "keeper: not running; kebbie keeper --start starts it, and so do herdr's startup and the board\nlog: /state/keeper.log");
+        assert!(render_status(false, None, None, None, log, 0).starts_with(OFF));
+        assert!(render_status(false, Some(&me), None, None, log, 17_200).contains("enabled = false: it stops at its next round"));
+    }
+
+    #[test]
+    fn a_keeper_still_on_an_older_build_than_the_installed_one_is_named_though_its_path_is_the_link() {
+        let dir = crate::sh::test_dir("keeper-built");
+        let link = "/home/u/.local/share/kebbie/current/target/release/kebbie";
+        let old = Holder { pid: Some(7), exe: Some(link.to_string()), started: Some(0), built: Some("7ac173b".to_string()) };
+        let said = render_status(true, Some(&old), Some("da8e94e"), None, Path::new("/log"), 60);
+        assert!(said.contains(&format!("binary: {link} (7ac173b)")) && said.contains("it still runs kebbie 7ac173b, not the installed da8e94e"), "{said}");
+        assert!(!render_status(true, Some(&old), Some("7ac173b"), None, Path::new("/log"), 60).contains("still runs"));
+        let silent = Holder { built: None, ..old };
+        assert_eq!(silent.other_than(Some("da8e94e")), Some("da8e94e"), "a keeper from before keepers recorded their build is an old one");
+        assert_eq!(silent.other_than(None), None, "an install that names no commit is compared with nothing");
+        let held = acquire(&dir, Path::new(link), 1).unwrap().unwrap();
+        assert_eq!(holder(&dir).unwrap().built, crate::update_check::own_commit(), "the lock says which build holds it");
+        drop(held);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -877,7 +914,7 @@ mod tests {
     #[test]
     fn the_board_shows_the_stale_sessions_only_a_running_keeper_saw() {
         let dir = crate::sh::test_dir("keeper-stale");
-        let me = Holder { pid: Some(std::process::id()), exe: None, started: None };
+        let me = Holder { pid: Some(std::process::id()), exe: None, started: None, built: None };
         fs::write(dir.join(STATUS), status_json(&me, &[], &[], &["api: restarts when idle".to_string()], 500).to_string()).unwrap();
         assert_eq!(stale_in(&dir), (0, Vec::new()), "no keeper holds the lock");
         let held = acquire(&dir, Path::new("/kebbie"), 1).unwrap().unwrap();

@@ -291,6 +291,8 @@ Each of these starts it, only when none runs:
 
 `kebbie keeper --status` shows whether one runs, its pid, binary and uptime, and each routine's last run. `kebbie keeper --stop` stops it after the routine under way.
 
+An update puts the new kebbie in place before the old keeper has stopped, as the keeper finishes the routine under way first. Until then `kebbie keeper --status` and `kebbie doctor` say that it runs another kebbie than the installed one. The keeper moves over by itself once that routine is done.
+
 ## The keeper links kebbie in herdr again
 
 herdr runs kebbie's startup from the folder it linked kebbie from with `herdr plugin link`. When that folder is renamed or removed, herdr's next start runs nothing there, so neither the board nor the keeper starts.

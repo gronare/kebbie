@@ -19,6 +19,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- kebbie doctor and kebbie keeper --status say when the keeper still runs another kebbie than the one installed.
 - The lead gets no notice that a task is blocked when the two just wrote to each other about it.
 - A push held until another task lands names that task and what it waits for, instead of saying "kebbie pushes it now".
 - kebbie update no longer leaves every old install behind, some 730 MB each, until the disk fills: it keeps the one in use and the 2 newest before it, and the keeper removes the rest once nothing runs from them.
