@@ -564,9 +564,9 @@ pub fn again(state: &Path, issue: &Issue, source: Source, from: &str, quote: &st
     queue_fix(state, &reopened, true, pointed, checkout, now)
 }
 
-// The installed kebbie holds a commit, as kebbie's own checkout places it.
+// The installed kebbie and the keeper that runs both hold a commit, as kebbie's own checkout places it.
 fn installed(sha: &str) -> bool {
-    kebbie_checkout().is_some_and(|repo| crate::dev::build::installed_holds(&repo, sha))
+    kebbie_checkout().is_some_and(|repo| crate::dev::build::running_holds(&repo, sha))
 }
 
 fn kebbie_url(url: &str) -> String {

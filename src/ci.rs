@@ -1189,9 +1189,10 @@ pub fn ask_check(state: &Path, watch: &Watch, landed: &str, now: u64) -> Result<
 // On kebbie's development machine a check of a push to kebbie itself waits for kebbie update, which kebbie starts once, so the check runs on the pushed build; an update that cannot start hands it over at once, as elsewhere.
 pub fn ask_check_with(state: &Path, watch: &Watch, landed: &str, builds: &crate::dev::build::Builds, now: u64) -> Result<String> {
     let check = watch.pushed.check.clone().ok_or("the task named no check")?;
-    if (builds.needed)(&watch.repo) && !(builds.holds)(&watch.repo, &watch.sha) && (builds.update)().is_ok() {
+    if (builds.needed)(&watch.repo) && !builds.ready(&watch.repo, &watch.sha) && ((builds.installed)(&watch.repo, &watch.sha) || (builds.update)().is_ok()) {
         save(state, &Watch { pushed: Pushed { check: Some(Check { asked: None, build: Some(Build { landed: landed.to_string(), since: now, again: false }), ..check.clone() }), ..watch.pushed.clone() }, ..watch.clone() })?;
-        let text = format!("{landed}. kebbie updates the installed kebbie to {} first; {} runs the check it named for after the push once it holds it: {}", watch.short(), watch.address, check.what);
+        let first = if (builds.installed)(&watch.repo, &watch.sha) { format!("The installed kebbie holds {} and kebbie's update ends first", watch.short()) } else { format!("kebbie updates the installed kebbie to {} first", watch.short()) };
+        let text = format!("{landed}. {first}; {} runs the check it named for after the push once the keeper runs it: {}", watch.address, check.what);
         if let Err(error) = messages::to_lead_about(&watch.address, messages::ToLead::CiGreen, &text) {
             eprintln!("Could not tell the lead: {error}");
         }
@@ -1204,15 +1205,15 @@ pub fn ask_check_with(state: &Path, watch: &Watch, landed: &str, builds: &crate:
 pub fn hand_after_build(state: &Path, watch: &Watch, builds: &crate::dev::build::Builds, now: u64) -> Option<Event> {
     let check = watch.pushed.check.clone()?;
     let build = check.build.clone()?;
-    let held = (builds.holds)(&watch.repo, &watch.sha);
+    let held = builds.ready(&watch.repo, &watch.sha);
     if !held && now.saturating_sub(build.since) < crate::dev::build::WAIT_AT_MOST {
-        if !build.again && now.saturating_sub(build.since) >= crate::dev::build::RETRY_AFTER && !(builds.running)() {
+        if !build.again && now.saturating_sub(build.since) >= crate::dev::build::RETRY_AFTER && !(builds.running)() && !(builds.installed)(&watch.repo, &watch.sha) {
             let _ = (builds.update)();
             let _ = save(state, &Watch { pushed: Pushed { check: Some(Check { build: Some(Build { again: true, ..build }), ..check }), ..watch.pushed.clone() }, ..watch.clone() });
         }
         return None;
     }
-    let landed = if held { format!("{}; the installed kebbie holds it", build.landed) } else { format!("{}; the installed kebbie still lacks it after {} min, so run kebbie update first when your check needs it", build.landed, crate::dev::build::WAIT_AT_MOST / 60) };
+    let landed = if held { format!("{}; the installed kebbie and its keeper hold it", build.landed) } else { format!("{}; after {} min {}", build.landed, crate::dev::build::WAIT_AT_MOST / 60, builds.why_not(&watch.repo, &watch.sha)) };
     let text = hand_check(state, watch, &Check { build: None, ..check }, &landed, now).unwrap_or_else(|error| format!("kebbie could not ask {} to run its check after the push, and tries again: {error}", watch.address));
     Some(Event { address: watch.address.clone(), kind: Kind::Green, text })
 }
@@ -2541,7 +2542,7 @@ esac
         save(&state, &watch).unwrap();
         let (holds, updates) = (std::cell::Cell::new(false), std::cell::Cell::new(0));
         let update = || { updates.set(updates.get() + 1); Ok(()) };
-        let builds = crate::dev::build::Builds { needed: &|_| true, holds: &|_, sha| { assert_eq!(sha, "abcdef0123"); holds.get() }, update: &update, running: &|| false };
+        let builds = crate::dev::build::Builds { needed: &|_| true, installed: &|_, sha| { assert_eq!(sha, "abcdef0123"); holds.get() }, keeper: &|_, _| true, update: &update, running: &|| false };
         let handed = || messages::load().into_iter().filter(|message| message.to == address && message.text.contains("Run the check you named for after the push now")).count();
         let said = ask_check_with(&state, &watch, "CI is green for abcdef0", &builds, 100).unwrap();
         assert!(said.contains("kebbie updates the installed kebbie to abcdef0 first") && updates.get() == 1 && handed() == 0, "{said}");
@@ -2554,18 +2555,46 @@ esac
         assert!(hand_after_build(&state, &load(&state, &address).unwrap(), &builds, 200 + crate::dev::build::RETRY_AFTER).is_none() && updates.get() == 2, "once");
         holds.set(true);
         let event = hand_after_build(&state, &waiting, &builds, 300).unwrap();
-        assert!(event.text.contains("CI is green for abcdef0; the installed kebbie holds it"), "{event:?}");
+        assert!(event.text.contains("CI is green for abcdef0; the installed kebbie and its keeper hold it"), "{event:?}");
         assert_eq!(handed(), 1);
         let asked = load(&state, &address).unwrap().pushed.check.unwrap();
         assert_eq!((asked.asked, asked.build), (Some(300), None), "the hour to report starts once the check is handed over");
         holds.set(false);
         save(&state, &waiting).unwrap();
         let late = hand_after_build(&state, &waiting, &builds, 100 + crate::dev::build::WAIT_AT_MOST).unwrap();
-        assert!(late.text.contains("still lacks it after 45 min"), "{late:?}");
+        assert!(late.text.contains("after 45 min the installed kebbie still lacks it"), "{late:?}");
         save(&state, &watch).unwrap();
         let failing = crate::dev::build::Builds { update: &|| Err("no kebbie on PATH".to_string()), ..builds };
         ask_check_with(&state, &watch, "CI is green for abcdef0", &failing, 400).unwrap();
         assert_eq!(handed(), 3, "an update that cannot start hands the check over at once");
+        std::fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn a_check_of_a_push_to_kebbie_waits_while_the_old_keeper_runs_or_the_update_goes_on() {
+        let state = crate::sh::test_dir("ci-check-old-keeper");
+        let address = format!("fault-d{}@kebbie", std::process::id());
+        let pushed = Pushed { target: "main".to_string(), check: Some(Check::new("the pushed keeper keeps ticking")), ..Pushed::default() };
+        let watch = Watch { address: address.clone(), repo: state.clone(), slug: "gronare/kebbie".to_string(), sha: "abcdef0123".to_string(), started_at: 0, checked_at: Some(100), close: true, runs: Vec::new(), state: State::Running, error: None, erring_since: None, following: None, pushed };
+        save(&state, &watch).unwrap();
+        let (keeper, running, updates) = (std::cell::Cell::new(false), std::cell::Cell::new(true), std::cell::Cell::new(0));
+        let builds = crate::dev::build::Builds { needed: &|_| true, installed: &|_, _| true, keeper: &|_, _| keeper.get(), update: &|| { updates.set(updates.get() + 1); Ok(()) }, running: &|| running.get() };
+        let said = ask_check_with(&state, &watch, "CI is green for abcdef0", &builds, 100).unwrap();
+        assert!(said.contains("The installed kebbie holds abcdef0 and kebbie's update ends first"), "{said}");
+        let waiting = load(&state, &address).unwrap();
+        assert!(waiting.building().is_some(), "the new binary was in place 4 s when the old keeper handed the check over");
+        assert!(hand_after_build(&state, &waiting, &builds, 200).is_none());
+        running.set(false);
+        assert!(hand_after_build(&state, &waiting, &builds, 100 + crate::dev::build::RETRY_AFTER).is_none(), "an update started elsewhere is not seen running, but the old keeper is");
+        assert_eq!(updates.get(), 0, "no second update is built for a push the install holds");
+        let late = hand_after_build(&state, &waiting, &builds, 100 + crate::dev::build::WAIT_AT_MOST).unwrap();
+        assert!(late.text.contains("after 45 min the installed kebbie holds it, but the keeper does not run it"), "{late:?}");
+        save(&state, &waiting).unwrap();
+        keeper.set(true);
+        running.set(true);
+        assert!(hand_after_build(&state, &waiting, &builds, 300).is_none(), "the update still restarts the sessions");
+        running.set(false);
+        assert!(hand_after_build(&state, &waiting, &builds, 330).unwrap().text.contains("the installed kebbie and its keeper hold it"));
         std::fs::remove_dir_all(state).unwrap();
     }
 
