@@ -95,6 +95,7 @@ The folder is `0700` and its files `0600`. Each file is replaced whole on write.
 | `word/` | Your word in the lead's chat: `word.json` the live word (text, time, source) while the lead's turn runs, `used.jsonl` each action taken on it with the word's text, `typed.jsonl` the texts kebbie typed into a pane in the last 15 minutes, which never count as your word. See [Your word in the lead's chat](../explanation/trust-boundary.md#your-word-in-the-leads-chat). |
 | `push-intents/` | One file per push that waits for its task's Claude to test the files the default branch changed under it: who asked (you or the lead), the commits it holds for, and which commits to push. |
 | `push-line/` | Per repo, the lock of its push line. |
+| `push-refused/` | Per task, the reasons kebbie already gave the log, the lead and the task for the push line refusing kebbie's own push, so each is said once; gone once the task joins the line. |
 | `push-left/` | Per task, why a push left its line unpushed, for its Needs you row. |
 | `push-stopped/` | Per task, why a push under your push permission failed, left its line or was refused a place in it, since when, and what kebbie did about it; gone once the push goes out. |
 | `push-left-count/` | Per task, how many times its push left the line since you last pushed it; past 3 the lead's permission no longer covers it. |

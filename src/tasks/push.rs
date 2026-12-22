@@ -449,16 +449,32 @@ pub(super) fn authorize_as(caller: &Caller, repo: &Path, slot: &Slot, upstream: 
     if *caller == Caller::Lead && state_dir().is_ok_and(|state| !intent::lead_may_repush(&state, &address)) {
         return Notice::new(Tone::NotNow, format!("{refused}: it left the push line more than {} times, so it waits for the user", intent::REPUSHES)).detail("task", task).err();
     }
-    let check = Pusher { caller: caller.clone(), permit: crate::permit::of(&address, &name_of(repo)), approved: approved(&slot.path, upstream, &address) || checked_in_code(&slot.path, upstream, &address) };
+    let check = Pusher { caller: caller.clone(), permit: crate::permit::of(&address, &name_of(repo)), unchecked: if approved(&slot.path, upstream, &address) { None } else { unchecked(&slot.path, upstream, &address) } };
     check.allowed().map_err(|why| Notice::new(Tone::Failed, format!("{refused}: {} may not push it", crate::permit::describe(&check.caller))).detail("task", task).detail("why", why).to_string())
 }
 
 // What a push by the lead or kebbie itself needs in place of a rules approval: every commit in the commit form, no test or lint run owed on HEAD, and a latest test run that is not red.
 pub(super) fn checked_in_code(worktree: &Path, upstream: &str, address: &str) -> bool {
-    let formed = crate::rules_check::form_breaks(worktree, upstream).is_ok_and(|breaks| breaks.is_empty());
-    let owes = crate::required_runs::owed(worktree, address, None).map_or(true, |owing| owing.gap.is_some());
-    let red = state_dir().map_or(true, |state| crate::evidence::latest(&crate::evidence::settled_runs_in(&state, address, worktree)).is_some_and(|run| run.result == crate::evidence::Outcome::Failed));
-    formed && !owes && !red
+    unchecked(worktree, upstream, address).is_none()
+}
+
+// What of that is missing, named so whoever reads the refusal can settle it; what kebbie cannot read counts as missing.
+fn unchecked(worktree: &Path, upstream: &str, address: &str) -> Option<String> {
+    let unformed = match crate::rules_check::form_breaks(worktree, upstream) {
+        Ok(breaks) if breaks.is_empty() => None,
+        Ok(breaks) => Some(format!("a commit breaks the commit form ({})", breaks.join("; "))),
+        Err(error) => Some(format!("kebbie cannot read its commits ({error})")),
+    };
+    let owes = match crate::required_runs::owed(worktree, address, None) {
+        Ok(owing) => owing.gap.map(|gap| format!("a green run of {} is owed on HEAD, {}", gap.names(), gap.commands())),
+        Err(error) => Some(error),
+    };
+    let red = match state_dir() {
+        Ok(state) => crate::evidence::latest(&crate::evidence::settled_runs_in(&state, address, worktree)).filter(|run| run.result == crate::evidence::Outcome::Failed).map(|run| format!("its latest test run is red, `{}`", run.runner)),
+        Err(error) => Some(error),
+    };
+    let missing: Vec<String> = [unformed, owes, red].into_iter().flatten().collect();
+    (!missing.is_empty()).then(|| missing.join("; "))
 }
 
 fn nothing_to_push<T>(task: &str) -> Result<T> {
@@ -672,6 +688,7 @@ pub(super) fn join_on(state: &Path, caller: &Caller, repo: &Path, slot: &Slot, t
     let queued = waiting.and_then(|waiting| waiting.queued).unwrap_or(now);
     intent::save(state, &Intent { by: by.clone(), work: Work::Turn, address: address.clone(), repo: repo.to_path_buf(), task, fingerprint: pushed_fingerprint(&slot.path, &upstream, through)?, through, at: now, seen: seen.clone(), hand: None, queued: Some(queued), waited: None, to: to.map(str::to_string) })?;
     intent::forget_left(state, &address);
+    super::permitted::forget_said(state, &address);
     if by.is_user() {
         intent::forget_left_count(state, &address);
         super::stopped::forget(state, &address);
@@ -1144,7 +1161,7 @@ fn capitalized(text: &str) -> String {
 struct Pusher {
     caller: crate::permit::Caller,
     permit: Option<crate::permit::Permit>,
-    approved: bool,
+    unchecked: Option<String>,
 }
 
 impl Pusher {
@@ -1155,15 +1172,15 @@ impl Pusher {
             Caller::Hub { name, .. } => Ok(format!("{HUB_PUSHER}{name}")),
             Caller::Lead => {
                 crate::permit::lead_may_push(self.permit)?;
-                if !self.approved {
-                    return Err("its commits are not checked: a commit breaks the commit form, a test or lint run is owed on HEAD, or the latest test run is red; or check them and run kebbie approve".to_string());
+                if let Some(missing) = &self.unchecked {
+                    return Err(format!("its commits are not checked: {missing}; or check them and run kebbie approve"));
                 }
                 Ok("the lead".to_string())
             }
             Caller::Keeper => {
                 crate::permit::keeper_may_push(self.permit)?;
-                if !self.approved {
-                    return Err("its commits are not checked: a commit breaks the commit form, a test or lint run is owed on HEAD, or the latest test run is red".to_string());
+                if let Some(missing) = &self.unchecked {
+                    return Err(format!("its commits are not checked: {missing}"));
                 }
                 Ok(KEEPER_PUSHER.to_string())
             }
@@ -1427,7 +1444,7 @@ mod tests {
     #[test]
     fn only_the_user_pushes_freely_the_lead_with_permission_and_its_approval_and_no_agent_at_all() {
         use crate::permit::{Caller, Permit};
-        let check = |caller: Caller, permit: Option<Permit>, approved: bool| Pusher { caller, permit, approved }.allowed();
+        let check = |caller: Caller, permit: Option<Permit>, approved: bool| Pusher { caller, permit, unchecked: (!approved).then(|| "a green run of its lint is owed on HEAD".to_string()) }.allowed();
         assert_eq!(check(Caller::User, None, false), Ok("the user".to_string()));
         assert_eq!(check(Caller::hub("acc_01"), None, false), Ok("the user from your kebbie hub account".to_string()), "the hub pushes as the user, named");
         assert_eq!(check(Caller::Lead, Some(Permit::Task), true), Ok("the lead".to_string()));

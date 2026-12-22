@@ -753,12 +753,18 @@ impl Item {
         self.question.as_ref()?.question.as_ref()?.mock.as_deref()
     }
 
+    // Why the push line refuses the latest ready report; one of an earlier report says nothing of this one.
+    fn push_refusal(&self) -> Option<&tasks::StoppedPush> {
+        let report = self.report.as_ref()?;
+        self.push_stopped.as_ref().filter(|stop| stop.refused.as_deref() == Some(report.id.as_str()))
+    }
+
     // A push under the user's permission that kebbie has not got out in time, so the user hears of it; a refused ready report stalls only while it is the latest.
     fn push_stall(&self) -> Option<&tasks::StoppedPush> {
         let stop = self.push_stopped.as_ref().filter(|stop| stop.stalled)?;
         let of_now = match self.phase()? {
             Phase::NeedsYou(Why::Failed | Why::LeftLine) => stop.refused.is_none(),
-            Phase::Ready { .. } => stop.refused.is_some() && stop.refused.as_deref() == self.report.as_ref().map(|report| report.id.as_str()),
+            Phase::Ready { .. } => self.push_refusal().is_some(),
             _ => false,
         };
         (of_now && self.lead_pushes()).then_some(stop)
@@ -856,7 +862,10 @@ impl Item {
 
     fn work(&self, git: &Git, surface: Surface) -> String {
         if self.group() == Group::GoingOut {
-            let note = self.push_note().unwrap_or_else(|| self.phase_note().map_or_else(|| PERMIT_PUSHES.to_string(), |why| format!("{why} · {PERMIT_PUSHES}")));
+            let note = self.push_note().unwrap_or_else(|| {
+                let pushes = self.push_refusal().map_or_else(|| PERMIT_PUSHES.to_string(), |stop| format!("not pushed under your permission yet: {}", stop.why));
+                self.phase_note().map_or_else(|| pushes.clone(), |why| format!("{why} · {pushes}"))
+            });
             return if git.ahead == 0 { note } else { format!("{} · {note}", plural(git.ahead, "commit")) };
         }
         if self.group() == Group::ReadyToPush && self.staged {
@@ -2250,6 +2259,7 @@ pub(crate) mod tests {
             item.report.as_mut().unwrap().id = "r1".to_string();
             item.push_stopped = Some(tasks::StoppedPush::of("git refused the push", refused, false));
             assert_eq!(item.group(), Group::GoingOut, "{phase:?}: kebbie is on it");
+            assert_eq!(item.summary_on(Surface::User).ends_with("not pushed under your permission yet: git refused the push"), refused.is_some(), "{phase:?}: a push the line refused never reads as on its way: {}", item.summary_on(Surface::User));
             item.push_stopped = Some(tasks::StoppedPush::of("git refused the push", refused, true));
             assert_eq!(item.group(), Group::NeedsYou, "{phase:?}: it never went out, so the user hears of it");
             assert_eq!(item.next_for_you(), Some("git refused the push"), "{phase:?}: on the phone too");

@@ -1,7 +1,8 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::messages::{self, Message};
+use crate::notice::{Notice, Tone};
 use crate::peers;
 use crate::permit::Caller;
 use crate::phase::{self, Phase, Why};
@@ -62,10 +63,64 @@ fn consider(state: &Path, repo: &Path, slot: &Slot, reports: &HashMap<String, Me
             stopped::forget(state, &address);
             None
         }
-        Err(why) => {
-            let mut stop = stopped::refused(state, &address, &fresh.id, &why, now);
-            stalls(state, &address, &mut stop, now, hands)
+        Err(error) => {
+            let reason = Reason::read(&error);
+            let mut stop = stopped::refused(state, &address, &fresh.id, &reason.why, now);
+            say_refusal(state, &address, &reason, hands).or_else(|| stalls(state, &address, &mut stop, now, hands))
         }
+    }
+}
+
+// Each reason the line refuses a ready task for is logged and told once until the task joins the line, so one it cannot settle never sends it round again; mid-turn the task may be settling it, so kebbie says nothing until the turn ends.
+fn say_refusal(state: &Path, address: &str, reason: &Reason, hands: &mut Hands) -> Option<String> {
+    let mut said = said(state, address);
+    if said.contains(&reason.why) || (hands.working)(address) {
+        return None;
+    }
+    said.push(reason.why.clone());
+    let note = format!("push: {address}: not in the push line, though the user's push permission covers it: {}", reason.why);
+    // Unsaved, the reason would be told again every round.
+    if let Err(unsaved) = crate::state::write(&said_file(state, address), serde_json::json!(said).to_string()) {
+        return Some(format!("{note} (kebbie could not save this, so it told no one: {unsaved})"));
+    }
+    if !reason.stuck {
+        return Some(note);
+    }
+    let (why, step) = (&reason.why, &reason.step);
+    (hands.tell)(address, &format!("{address} is ready under the user's push permission, but kebbie cannot push it: {why}.{step} kebbie told the task too, and puts it in the push line itself once this is settled."));
+    match (hands.ask)(address, &format!("Your ready work is covered by the user's push permission, but kebbie cannot push it: {why}.{step} Settle what of this is yours, then report ready again: kebbie puts your work in the push line itself once it is settled.")) {
+        Ok(()) => Some(note),
+        Err(error) => Some(format!("{note} (could not tell its Claude: {error})")),
+    }
+}
+
+fn said_file(state: &Path, address: &str) -> PathBuf {
+    state.join("push-refused").join(address)
+}
+
+fn said(state: &Path, address: &str) -> Vec<String> {
+    std::fs::read_to_string(said_file(state, address)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+pub(super) fn forget_said(state: &Path, address: &str) {
+    let _ = std::fs::remove_file(said_file(state, address));
+}
+
+// Why the line refused a push, as the row says it, and whether it is stuck on it: a refusal that only waits (a rebase under way, a stage held until the one before it is met) ends by itself; an error that is no notice of kebbie's is stuck.
+struct Reason {
+    why: String,
+    step: String,
+    stuck: bool,
+}
+
+impl Reason {
+    fn read(error: &str) -> Reason {
+        let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches('.').to_string();
+        let Some(notice) = Notice::parse(error) else { return Reason { why: one_line(error), step: String::new(), stuck: true } };
+        let detail = notice.details.iter().find(|(label, _)| label == "why").map(|(_, why)| why.as_str());
+        let why = one_line(detail.unwrap_or_else(|| notice.headline.strip_prefix("Not pushed: ").unwrap_or(&notice.headline)));
+        let step = notice.you.or(notice.next).map(|step| format!(" {step}")).unwrap_or_default();
+        Reason { why, step, stuck: matches!(notice.tone, Tone::You | Tone::Failed) }
     }
 }
 
@@ -168,6 +223,7 @@ pub(super) fn used_up(state: &Path, address: &str, report: &str) {
 
 pub(super) fn forget(state: &Path, address: &str) {
     let _ = std::fs::remove_file(file(state, address));
+    forget_said(state, address);
 }
 
 fn file(state: &Path, address: &str) -> std::path::PathBuf {
@@ -435,6 +491,59 @@ cleanup(dir, origin, &slot);
         assert!(stopped::load(&state, &address).is_some_and(|stop| stop.stalled && stop.refused.as_deref() == Some("r1")));
         rounds.at(&state, &dir, &slot, &ready_of(&address, "r2", "ready"), 1000 + 32 * MINUTE);
         assert!(stopped::load(&state, &address).is_some_and(|stop| !stop.stalled));
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_permitted_push_the_line_refuses_is_logged_shown_and_told_once_and_joins_once_the_owed_run_is_green() {
+        let (dir, origin, slot, _) = task_with_a_commit("billing");
+        let state = crate::lead::state_dir().unwrap();
+        let address = peers::address("billing", &name_of(&dir));
+        crate::repo::git(&slot.path, &["-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "--quiet", "--amend", "-m", "Add refunds\n\nThe page needs them to show refunds."]).unwrap();
+        let config = crate::config::repo_file(&dir);
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(&config, "[tests]\nlint_command = \"ruff check\"\n").unwrap();
+        crate::permit::set_task_in(&state, &address, true).unwrap();
+        phase::update(&state, &address, "test", |_| Some(Phase::Ready { head: None }));
+        let (asked, told) = (std::cell::RefCell::new(Vec::new()), std::cell::RefCell::new(Vec::new()));
+        let round = |report: &str, in_turn: bool| consider(&state, &dir, &slot, &ready_of(&address, report, "ready"), 1000, &mut Hands {
+            join: &mut |repo, slot, seen, through, to| crate::tasks::push::join_on(&state, &Caller::Keeper, repo, slot, through, Some(seen.to_string()), to),
+            ask: &mut |_, text| { asked.borrow_mut().push(text.to_string()); Ok(()) },
+            tell: &mut |_, text| told.borrow_mut().push(text.to_string()),
+            working: &|_| in_turn,
+        });
+        let shown = |report: &str| stopped::load(&state, &address).filter(|stop| stop.refused.as_deref() == Some(report)).map(|stop| stop.why);
+        let why = "its commits are not checked: a green run of its lint is owed on HEAD, `ruff check`";
+        assert_eq!(round("r1", true), None, "mid-turn its Claude may be running it now");
+        assert!(told.borrow().is_empty() && shown("r1").as_deref() == Some(why), "its row has the reason all the same");
+        assert!(round("r1", false).is_some_and(|note| note.contains(&address) && note.contains(why)), "the keeper's log says why");
+        assert!(told.borrow()[0].contains(why) && told.borrow()[0].contains(&address) && asked.borrow()[0].contains(why) && asked.borrow()[0].contains("then report ready again"), "the lead and the task hear it");
+        assert_eq!((round("r1", false), round("r2", false)), (None, None), "said once, also over its next ready report, so a reason it cannot settle never sends it round");
+        assert_eq!((told.borrow().len(), asked.borrow().len(), shown("r2").as_deref()), (1, 1, Some(why)));
+        let head = crate::repo::git(&slot.path, &["rev-parse", "HEAD"]).unwrap();
+        crate::evidence::save(&state, &address, &crate::evidence::Run { command: "ruff check".to_string(), runner: "ruff check".to_string(), result: crate::evidence::Outcome::Passed, sha: head.clone(), code: head, lint: true, ..Default::default() }).unwrap();
+        assert!(round("r2", false).is_some_and(|note| note.contains("joined the push line")), "it joins by itself, with no new report");
+        assert!(said(&state, &address).is_empty(), "a later refusal is news again");
+        crate::permit::set_task_in(&state, &address, false).unwrap();
+        crate::tasks::finish::forget_address(&state, &address);
+        let _ = std::fs::remove_file(config);
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_refusal_that_only_waits_is_logged_and_shown_but_told_to_no_one() {
+        let (dir, origin, slot, _) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let address = peers::address("billing", &name_of(&dir));
+        crate::permit::set_task_in(&state, &address, true).unwrap();
+        phase::update(&state, &address, "test", |_| Some(Phase::Ready { head: None }));
+        let mut rounds = Rounds::new();
+        for (tone, times) in [(Tone::NotNow, 0), (Tone::You, 1), (Tone::Failed, 2)] {
+            rounds.refuse = Some(Notice::new(tone, format!("Not pushed: reason {times}")).next("Do this.").detail("task", "billing").to_string());
+            assert!(rounds.at(&state, &dir, &slot, &ready_of(&address, "r1", "ready"), 1000).is_some_and(|note| note.ends_with(&format!(": reason {times}"))), "{tone:?}");
+            assert_eq!((rounds.told.len(), rounds.asked.len()), (times, times), "{tone:?}");
+            assert!(rounds.told.iter().chain(&rounds.asked).all(|text| text.contains(". Do this.")), "{:?}", rounds.told);
+        }
         cleanup(dir, origin, &slot);
     }
 }

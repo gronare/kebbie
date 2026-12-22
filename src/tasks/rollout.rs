@@ -376,8 +376,9 @@ pub(super) fn refuse_past_stage(caller: &Caller, state: &Path, address: &str, ta
     let take = take.unwrap_or(subtasks.order.len()).min(subtasks.order.len());
     let rows = &subtasks.order[..take];
     let notice = |what: String| crate::notice::Notice::new(crate::notice::Tone::NotNow, format!("{refused}: {what}")).detail("task", task);
+    let users = |what: &str| crate::notice::Notice { tone: crate::notice::Tone::You, ..notice(what.to_string()) };
     if let Some(at) = subtasks.out_of_stage.as_ref().and_then(|out| subtasks.order.iter().position(|row| row.sha == *out)).filter(|at| *at < take) {
-        return notice(format!("commit {} sits after a later stage's commits", plan::short(&subtasks.order[at].sha))).next("Its task moves it up with kebbie order move, or push only the commits above it.").err();
+        return users(&format!("commit {} sits after a later stage's commits", plan::short(&subtasks.order[at].sha))).next("Its task moves it up with kebbie order move, or push only the commits above it.").err();
     }
     for row in rows {
         let Some(stage) = row.stage.as_deref() else { continue };
@@ -388,14 +389,14 @@ pub(super) fn refuse_past_stage(caller: &Caller, state: &Path, address: &str, ta
     }
     if matches!(caller, Caller::Lead | Caller::LeadSandboxed | Caller::Keeper) {
         if crate::permit::of(address, address.split_once('@').map_or("", |(_, repo)| repo)) == Some(Permit::Repo) {
-            return notice("a repo's push permission covers no stages".to_string()).next("The user pushes each stage, or gives this task its own permission.").err();
+            return users("a repo's push permission covers no stages").next("The user pushes each stage, or gives this task its own permission.").err();
         }
         let after_verified = rows.iter().filter_map(|row| row.stage.as_deref()).any(|stage| {
             let at = subtasks.stages.iter().position(|one| one.id == stage).unwrap_or(0);
             at > 0 && subtasks.stages[at - 1].requirement.kind == RequirementKind::Verified
         });
         if after_verified {
-            return notice("a stage after the user's verification is the user's to push".to_string()).next("The user pushes it from the board or the phone.").err();
+            return users("a stage after the user's verification is the user's to push").next("The user pushes it from the board or the phone.").err();
         }
     }
     Ok(())
