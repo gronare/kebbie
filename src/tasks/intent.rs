@@ -185,7 +185,7 @@ pub(super) fn load(state: &Path, address: &str) -> Option<Intent> {
     Intent::from_json(&serde_json::from_str(&std::fs::read_to_string(file(state, address)).ok()?).ok()?).filter(|intent| intent.address == address)
 }
 
-// A push under way, as the board shows it: who asked, what it waits for, since when, how many pushes of its repo go first, the task right in front, and the task whose red CI holds it.
+// A push in its line, as the board shows it: who asked, what it waits for, since when, how many pushes go out before it, the task right in front, and what holds it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pending {
     pub by: By,
@@ -193,17 +193,63 @@ pub(crate) struct Pending {
     pub at: u64,
     pub ahead: usize,
     pub after: Option<String>,
-    pub red: Option<String>,
+    pub held: Option<Held>,
 }
 
-// Reads only: the board and kebbie status never claim or drop an intent.
+// What holds a push, as its row names it: the task whose red CI does, or the tasks that go out first.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Held {
+    Red(String),
+    First(Vec<First>),
+}
+
+// A task a push waits for: its address until the board gives it its title, and what it waits for itself.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct First {
+    pub address: String,
+    pub title: Option<String>,
+    pub waits: Option<String>,
+}
+
+impl Held {
+    pub(crate) fn note(&self) -> String {
+        match self {
+            Held::Red(from) => format!("held while CI is red on main from {from}, until main is green again"),
+            Held::First(first) => {
+                let names: Vec<String> = first.iter().map(First::named).collect();
+                format!("held until {} {}", super::and_list(&names), if names.len() == 1 { "lands" } else { "land" })
+            }
+        }
+    }
+}
+
+impl First {
+    pub(crate) fn name(&self) -> &str {
+        self.title.as_deref().unwrap_or(&self.address)
+    }
+
+    fn named(&self) -> String {
+        self.waits.as_ref().map_or_else(|| self.name().to_string(), |waits| format!("{} ({waits})", self.name()))
+    }
+}
+
 pub(crate) fn pending(state: &Path, address: &str) -> Option<Pending> {
+    load(state, address)?;
+    pending_in(state, address, &messages::load())
+}
+
+// Reads only: the board and kebbie status never claim or drop an intent. A held push ahead steps aside, so it counts for no place.
+pub(crate) fn pending_in(state: &Path, address: &str, log: &[Message]) -> Option<Pending> {
     let intent = load(state, address)?;
-    let line = line(state, &intent.repo);
-    let ahead = line.iter().position(|queued| queued.address == address).unwrap_or(0);
-    let after = ahead.checked_sub(1).and_then(|front| line.get(front)).map(|front| front.task.clone());
-    let red = crate::ci::holding(state, &intent.repo, address).map(|watch| watch.task().to_string());
-    Some(Pending { by: intent.by, work: intent.work, at: intent.at, ahead, after, red })
+    let held = super::line::hold(state, &intent, log).map(|hold| match hold {
+        super::line::Hold::Red(watch) => Held::Red(watch.task().to_string()),
+        super::line::Hold::First(first) => Held::First(first.into_iter().map(|address| First { address, title: None, waits: None }).collect()),
+    });
+    let before: Vec<Intent> = match held {
+        None if intent.queued.is_some() => line(state, &intent.repo).into_iter().take_while(|queued| queued.address != address).filter(|queued| super::line::hold(state, queued, log).is_none()).collect(),
+        _ => Vec::new(),
+    };
+    Some(Pending { by: intent.by, work: intent.work, at: intent.at, ahead: before.len(), after: before.last().map(|front| front.task.clone()), held })
 }
 
 // A repo's pushes in the order they go out: the fix of a red default branch first, then first queued first; a red CI's push waiting for its fix is not in it.
@@ -430,7 +476,7 @@ pub(super) mod tests {
         assert_eq!(By::of(&Caller::Task("billing@app".to_string())), None);
         assert_eq!(By::of(&Caller::Lead).map(|by| by.caller()), Some(Caller::Lead));
         save(&state, &written).unwrap();
-        assert_eq!((pending(&state, "billing@app"), pending(&state, "other@app")), (Some(Pending { by: By::Lead, work: Work::Conflict, at: 100, ahead: 0, after: None, red: None }), None));
+        assert_eq!((pending(&state, "billing@app"), pending(&state, "other@app")), (Some(Pending { by: By::Lead, work: Work::Conflict, at: 100, ahead: 0, after: None, held: None }), None));
         assert_eq!(load(&state, "billing@app"), Some(written.clone()), "reading what waits leaves the intent in place");
         let mut older = written.to_json();
         older.as_object_mut().unwrap().remove("queued");

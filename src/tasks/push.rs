@@ -610,9 +610,15 @@ pub(super) fn live_push(state: &Path) -> impl FnMut(&Intent, &Slot) -> Result<Se
 }
 
 pub(super) fn queued_notice(state: &Path, address: &str, task: &str) -> Result<String> {
-    let place = intent::pending(state, address).map(|pending| place_in_line(pending.ahead, pending.after.as_deref())).unwrap_or_else(|| "in line".to_string());
-    let place = match intent::load(state, address).and_then(|mine| intent::line(state, &mine.repo).into_iter().next()).filter(|head| head.address != address).and_then(|head| head_waits(head.work).map(|what| (head, what))) {
-        Some((_, what)) if intent::pending(state, address).is_some_and(|pending| pending.ahead == 1) => format!("{place}, which waits for its Claude to {what}"),
+    let log = messages::load();
+    let pending = intent::pending_in(state, address, &log);
+    if let Some(held) = pending.as_ref().and_then(|pending| pending.held.as_ref()) {
+        return Notice::new(Tone::Moving, format!("In the push line, {}", held.note())).next("kebbie rebases and pushes it then; the pushes behind it go on meanwhile.").detail("task", task).ok();
+    }
+    let ahead = pending.as_ref().map(|pending| pending.ahead);
+    let place = pending.map(|pending| place_in_line(pending.ahead, pending.after.as_deref())).unwrap_or_else(|| "in line".to_string());
+    let place = match intent::load(state, address).and_then(|mine| intent::line(state, &mine.repo).into_iter().find(|queued| super::line::hold(state, queued, &log).is_none())).filter(|head| head.address != address).and_then(|head| head_waits(head.work).map(|what| (head, what))) {
+        Some((_, what)) if ahead == Some(1) => format!("{place}, which waits for its Claude to {what}"),
         Some((head, what)) => format!("{place}; {} at the head waits for its Claude to {what}", head.task),
         None => place,
     };

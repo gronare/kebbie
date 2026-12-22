@@ -131,9 +131,24 @@ fn fixes(state: &Path, log: &[Message], now: u64, read: Read) -> Vec<String> {
     notes
 }
 
-// The push each repo's line works now, the one a free build slot should go to: past a push of the lead's or kebbie's held until a task it names lands, as drive passes it.
+// Why a queued push steps aside in its line: CI is red on main, or a task its ready report names goes out first.
+pub(super) enum Hold {
+    Red(Box<crate::ci::Watch>),
+    First(Vec<String>),
+}
+
+// The one answer to whether a push is held, for the line that passes it by and the board that says so; the user's own push goes before a task it names.
+pub(super) fn hold(state: &Path, queued: &Intent, log: &[Message]) -> Option<Hold> {
+    if let Some(red) = crate::ci::holding(state, &queued.repo, &queued.address) {
+        return Some(Hold::Red(Box::new(red)));
+    }
+    let first = if queued.by.is_user() { Vec::new() } else { open_before(queued, log) };
+    (!first.is_empty()).then_some(Hold::First(first))
+}
+
+// The push each repo's line works now, the one a free build slot should go to: past a held push, as drive passes it.
 pub(crate) fn heads(state: &Path, log: &[Message]) -> Vec<String> {
-    intent::repos(state).iter().filter_map(|repo| intent::line(state, repo).into_iter().find(|queued| crate::ci::holding(state, repo, &queued.address).is_none() && (queued.by.is_user() || open_before(queued, log).is_empty()))).map(|head| head.address).collect()
+    intent::repos(state).iter().filter_map(|repo| intent::line(state, repo).into_iter().find(|queued| hold(state, queued, log).is_none())).map(|head| head.address).collect()
 }
 
 // Works the head of a repo's line until one waits; with `mine`, only while that push is the head, and the outcome of its turn comes back.
@@ -147,23 +162,23 @@ pub(super) fn drive(state: &Path, repo: &Path, mine: Option<&str>, log: &[Messag
         let mut next = None;
         let line: Vec<Intent> = intent::line(state, repo).into_iter().filter(|queued| !held.contains(&queued.address)).collect();
         for queued in line {
-            if let Some(red) = crate::ci::holding(state, repo, &queued.address) {
-                driven.notes.push(format!("push: {}: held in the push line while CI is red on main ({}, {}), until main is green again", queued.address, red.address, red.short()));
-                if mine == Some(queued.address.as_str()) {
-                    driven.mine = Some(Ok(Notice::new(Tone::Moving, "In the push line, held while CI is red on main").next(format!("It goes out once {} fixes it and main is green again; only that fix goes out meanwhile.", red.task())).detail("task", &queued.task).to_string()));
-                }
-                held.push(queued.address);
-                continue;
-            }
-            let first = if queued.by.is_user() { Vec::new() } else { open_before(&queued, log) };
-            if first.is_empty() {
+            let Some(why) = hold(state, &queued, log) else {
                 next = Some(queued);
                 break;
-            }
-            let said = format!("held in the push line until {} lands, which its ready report says goes out first", first.join(", "));
+            };
+            let (said, notice) = match &why {
+                Hold::Red(red) => (
+                    format!("held in the push line while CI is red on main ({}, {}), until main is green again", red.address, red.short()),
+                    Notice::new(Tone::Moving, "In the push line, held while CI is red on main").next(format!("It goes out once {} fixes it and main is green again; only that fix goes out meanwhile.", red.task())),
+                ),
+                Hold::First(first) => (
+                    format!("held in the push line until {} lands, which its ready report says goes out first", first.join(", ")),
+                    Notice::new(Tone::Moving, "In the push line, held").next(format!("It waits until {} lands, as its ready report asked; the pushes behind it go on meanwhile.", first.join(", "))),
+                ),
+            };
             driven.notes.push(format!("push: {}: {said}", queued.address));
             if mine == Some(queued.address.as_str()) {
-                driven.mine = Some(Ok(Notice::new(Tone::Moving, "In the push line, held").next(format!("It waits until {} lands, as its ready report asked; the pushes behind it go on meanwhile.", first.join(", "))).detail("task", &queued.task).to_string()));
+                driven.mine = Some(Ok(notice.detail("task", &queued.task).to_string()));
             }
             held.push(queued.address);
         }
@@ -564,8 +579,18 @@ mod tests {
         forget(&state, &address);
         queue(By::Keeper);
         assert_eq!(heads(&state, &ready), [format!("copy@{}", crate::repo::name_of(&dir))], "kebbie's own push under the user's permission keeps the order of the halves too");
+        let mut item = crate::status::tests::task(Some("idle"), Some("ready"), 1);
+        let copy_address = format!("copy@{}", crate::repo::name_of(&dir));
+        for (by, who) in [(By::Keeper, "under your permission"), (By::Lead, "for the lead")] {
+            queue(by);
+            item.push_waits = intent::pending_in(&state, &address, &ready);
+            assert_eq!(item.push_note().unwrap(), format!("pushing {who} · held until {first} lands"), "the board says what the line holds it for");
+            item.push_waits = intent::pending_in(&state, &copy_address, &ready);
+            assert_eq!(item.push_note().unwrap(), "pushing for the lead · kebbie pushes it now", "the held push steps aside, so the one behind it is no 2nd in line");
+        }
         forget(&state, &address);
         queue(By::User);
+        assert_eq!(intent::pending_in(&state, &address, &ready).unwrap().held, None, "nothing holds the user's own push");
         let mut said = Vec::new();
         complete_in(&state, &ready, 300, &|_, _| None, &|_| false, &mut |intent, _| { said.push((intent.task.clone(), intent.by.clone())); Ok(Sent::Pushed(done.clone())) });
         assert_eq!(said[0], ("billing".to_string(), By::User), "the user's own push goes out");
@@ -576,6 +601,7 @@ mod tests {
         super::super::test_support::unrecord(&api_slot.path);
         git(&api_slot.path, &["switch", "--quiet", "--detach"]).unwrap();
         save(&state, &Intent { work: Work::Turn, ..intent(By::Lead, &dir, &fingerprint(&slot.path, &upstream).unwrap()) }).unwrap();
+        assert_eq!(intent::pending_in(&state, &address, &ready).unwrap().held, None, "the hold ends on the board as the task lands");
         let mut landed = Vec::new();
         complete_in(&state, &ready, 300, &|_, _| None, &|_| false, &mut |intent, _| { landed.push(intent.task.clone()); Ok(Sent::Pushed(done.clone())) });
         assert_eq!(landed, ["billing"], "once the task it follows has landed, the lead's push goes out");
@@ -1197,7 +1223,7 @@ mod tests {
         let notes = complete_in(&state, &[], 300, &|_, _| None, &|_| false, &mut |intent, _| { pushed.push(intent.task.clone()); Ok(Sent::Pushed(String::new())) });
         assert!(pushed.is_empty() && load(&state, &at("copy")).is_some() && notes.iter().any(|note| note.contains("held in the push line while CI is red on main")), "{notes:?}");
         assert!(heads(&state, &[]).is_empty(), "a held push gets no build slot");
-        assert_eq!(intent::pending(&state, &at("copy")).and_then(|pending| pending.red), Some("billing".to_string()), "the board names the red run that holds it");
+        assert_eq!(intent::pending(&state, &at("copy")).and_then(|pending| pending.held), Some(intent::Held::Red("billing".to_string())), "the board names the red run that holds it");
         save(&state, &Intent { work: Work::Turn, queued: Some(150), ..intent(By::User, &dir, &fingerprint(&slot.path, &upstream).unwrap()) }).unwrap();
         complete_in(&state, &[], 300, &|_, _| None, &|_| false, &mut |intent, _| { pushed.push(intent.task.clone()); Ok(Sent::Pushed(String::new())) });
         assert_eq!(pushed, ["billing"], "the task that got the failure pushes its fix past the held push");

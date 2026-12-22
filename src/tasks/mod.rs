@@ -46,7 +46,7 @@ pub(crate) use crate::agent::{Started, wait_for_prompt};
 pub(crate) use finish::{FORCE, done, done_discarding, done_landed, drop, drop_routine_ok, reset};
 pub(crate) use follow::{follow, follows, tick as follow_tick, toggle as toggle_follow};
 pub(crate) use history::{Commit, commits, draft_squash_message, reword, squash};
-pub(crate) use intent::{By as PushBy, Pending as PendingPush, Work as PushWork, after_red_ci, left as push_left, left_count as push_left_count, REPUSHES, pending as pending_push};
+pub(crate) use intent::{By as PushBy, Held as PushHeld, Pending as PendingPush, Work as PushWork, after_red_ci, left as push_left, left_count as push_left_count, REPUSHES, pending as pending_push, pending_in as pending_push_in};
 pub(crate) use left_spaces::{EVERY as LEFT_SPACES_EVERY, tick as left_spaces_tick};
 pub(crate) use leftovers::{EVERY as LEFTOVERS_EVERY, tick as leftovers_tick};
 pub(crate) use line::{complete as complete_pushes, heads as push_heads};
@@ -80,6 +80,8 @@ pub(crate) use promise::{EVERY as PROMISES_EVERY, command as promise, first_prom
 pub(crate) use waiting::save_for_test as waiting_save_for_test;
 pub(crate) use lead_wait::lead_knows;
 pub(crate) use blocked::{EVERY as BLOCKED_EVERY, tick as blocked_tick};
+#[cfg(test)]
+pub(crate) use intent::First as PushFirst;
 #[cfg(test)]
 pub(crate) use blocked::WAIT as BLOCKED_WAIT;
 pub(crate) use waiting::{WaitsOn, command as wait, mark as mark_waits, own as own_wait, kebbie_ends as kebbie_ends_wait, tick as waiting_tick};

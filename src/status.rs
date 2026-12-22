@@ -493,23 +493,36 @@ impl Item {
             tasks::PushBy::Lead => "for the lead",
             tasks::PushBy::Keeper => "under your permission",
         };
-        if let Some(red) = pending.red.as_deref().filter(|_| pending.work == tasks::PushWork::Turn) {
-            return Some(format!("pushing {who} · held while CI is red on main from {red}, until main is green again"));
-        }
-        if pending.work == tasks::PushWork::Turn {
-            let place = if pending.ahead == 0 { "kebbie pushes it now".to_string() } else { tasks::place_in_line(pending.ahead, pending.after.as_deref()) };
+        let agent = self.agent_name();
+        let turn = pending.work == tasks::PushWork::Turn;
+        if turn || (self.reported_since(pending.at, "ready") && self.git.as_ref().is_some_and(|git| git.approved)) {
+            let place = match &pending.held {
+                Some(held) => held.note(),
+                None if pending.ahead > 0 => tasks::place_in_line(pending.ahead, pending.after.as_deref()),
+                None if !turn && stalled => format!("ready for a while, but kebbie has not seen its {agent} take the request; push again"),
+                None => "kebbie pushes it now".to_string(),
+            };
             return Some(format!("pushing {who} · {place}"));
         }
-        let agent = self.agent_name();
         let what = match pending.work {
-            _ if self.reported_since(pending.at, "ready") && self.git.as_ref().is_some_and(|git| git.approved) && stalled => format!("ready for a while, but kebbie has not seen its {agent} take the request; push again"),
-            _ if self.reported_since(pending.at, "ready") && self.git.as_ref().is_some_and(|git| git.approved) => "kebbie pushes it now".to_string(),
             _ if self.reported_since(pending.at, "ready") => "the new commits' rules are checked".to_string(),
             tasks::PushWork::Turn | tasks::PushWork::Tests => format!("its {agent} runs the tests"),
             tasks::PushWork::Conflict => format!("its {agent} resolves the conflict"),
             tasks::PushWork::Ci => format!("its {agent} fixes the red CI"),
         };
         Some(format!("pushing {who} · {what}"))
+    }
+
+    // Where a task another push waits for stands: what it waits for itself, else its group on the board.
+    fn waits_itself(&self) -> String {
+        match (self.group(), &self.waits_on, self.push_waits.as_ref().and_then(|pending| pending.held.as_ref())) {
+            (Group::ToCheck, ..) => "waits for your check".to_string(),
+            (Group::NeedsYou, ..) if self.question.is_some() => "waits for your answer".to_string(),
+            (Group::NeedsYou, ..) => "waits for you".to_string(),
+            (Group::WaitingOn, Some(waits), _) => format!("waits for {}", tasks::and_list(&waits.names)),
+            (Group::GoingOut, _, Some(tasks::PushHeld::First(first))) => format!("waits for {}", tasks::and_list(&first.iter().map(|one| one.name().to_string()).collect::<Vec<_>>())),
+            (group, ..) => group.title().to_lowercase(),
+        }
     }
 
     fn reported_since(&self, at: u64, state: &str) -> bool {
@@ -1238,12 +1251,26 @@ pub(crate) fn held_by_draft(log: &[Message], task: &str, address: &str) -> Optio
 
 const PUSH_STALLS_AFTER: u64 = 600;
 
-// The line names the push in front by its task; the row shows that task's title.
+// The line names the push in front by its task and a task that goes out first by its address; the row shows their titles, and what the one it waits for waits for itself.
 fn name_push_fronts(items: &mut [Item]) {
     let titles: Vec<(Option<PathBuf>, String, String)> = items.iter().map(|item| (item.repo.clone(), item.name.clone(), item.titled())).collect();
+    let open: Vec<(String, Option<PathBuf>, String, String)> = items.iter().filter(|item| item.git.is_some()).map(|item| (peers::address(&item.name, &item.place), item.repo.clone(), item.title.clone().unwrap_or_else(|| item.name.clone()), item.waits_itself())).collect();
     for item in items.iter_mut() {
         let repo = item.repo.clone();
-        for named in item.push_waits.as_mut().into_iter().flat_map(|pending| [pending.after.as_mut(), pending.red.as_mut()]).flatten() {
+        let Some(pending) = item.push_waits.as_mut() else { continue };
+        if let Some(tasks::PushHeld::First(first)) = pending.held.as_mut() {
+            for one in first {
+                if let Some((_, other, title, waits)) = open.iter().find(|(address, ..)| *address == one.address) {
+                    one.title = Some(if *other == repo { title.clone() } else { format!("{title} in {}", other.as_deref().map(name_of).unwrap_or_default()) });
+                    one.waits = Some(waits.clone());
+                }
+            }
+        }
+        let red = match pending.held.as_mut() {
+            Some(tasks::PushHeld::Red(red)) => Some(red),
+            _ => None,
+        };
+        for named in pending.after.as_mut().into_iter().chain(red) {
             if let Some((_, _, title)) = titles.iter().find(|(other, name, _)| *other == repo && name == named) {
                 *named = title.clone();
             }
@@ -1374,7 +1401,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 ci: state.as_deref().and_then(|state| crate::ci::load(state, &address)),
                 recover: state.as_deref().and_then(|state| crate::recover::load(state, &address)),
                 routine: state.as_deref().and_then(|state| crate::routines::run_of(state, &address)).map(|(id, _)| id),
-                push_waits: state.as_deref().and_then(|state| tasks::pending_push(state, &address)),
+                push_waits: state.as_deref().and_then(|state| tasks::pending_push_in(state, &address, &log)),
                 queued: None,
                 held_by_draft: held_by_draft(&log, &task, &address),
                 held_messages: held_messages(&log, &address),
@@ -1421,7 +1448,6 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
     if let Some(state) = state.as_deref() {
         sweep_phases(state, &items, every_pool_read, began);
     }
-    name_push_fronts(&mut items);
     if let Some(state) = state.as_deref() {
         let queued: Vec<Item> = tasks::waits_shown(state, &items).into_iter()
             .map(|shown| {
@@ -1432,6 +1458,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
         items.extend(queued);
         tasks::mark_waits(state, &log, &mut items);
     }
+    name_push_fronts(&mut items);
     for agent in &agents {
         let workspace = agent["workspace_id"].as_str().unwrap_or_default().to_string();
         let label = label_of(&workspace);
@@ -1719,7 +1746,7 @@ pub(crate) mod tests {
         assert_eq!(derived(Some("idle"), None, 1), Phase::Ready { head: None });
         assert_eq!(derived(Some("idle"), None, 0), Phase::Idle);
         let mut pushing = task(Some("idle"), Some("ready"), 1);
-        pushing.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work: tasks::PushWork::Tests, at: 5, ahead: 0, after: None, red: None });
+        pushing.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work: tasks::PushWork::Tests, at: 5, ahead: 0, after: None, held: None });
         rederive(&mut pushing);
         assert_eq!(pushing.phase(), Some(&Phase::Pushing { ahead: 0 }));
         let mut pushed = task(Some("idle"), Some("ready"), 0);
@@ -1940,13 +1967,13 @@ pub(crate) mod tests {
         item.verdict = None;
         item.phase = Some(crate::phase::Record { phase: Phase::Pushing { ahead: 0 }, since: 100, by: "push".to_string(), from: None });
         for (work, why) in [(tasks::PushWork::Conflict, "back in Working: its rebase onto main conflicted"), (tasks::PushWork::Tests, "back in Working: main changed its files, so it runs the tests again")] {
-            item.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work, at: 300, ahead: 0, after: None, red: None });
+            item.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work, at: 300, ahead: 0, after: None, held: None });
             assert_eq!(item.back_to_work_at(310).as_deref(), Some(why), "{work:?}");
         }
         item.question = Some(item.report.clone().unwrap());
         assert_eq!((item.group(), item.back_to_work_at(310)), (Group::NeedsYou, None), "a task that waits on you is not back at work");
         item.question = None;
-        item.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work: tasks::PushWork::Turn, at: 300, ahead: 0, after: None, red: None });
+        item.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work: tasks::PushWork::Turn, at: 300, ahead: 0, after: None, held: None });
         assert_eq!(item.back_to_work_at(310), None, "its turn in the line is no move back");
         assert_eq!(task(Some("working"), Some("working"), 2).back_to_work_at(0), None, "a task at work on its own says nothing");
     }
@@ -1966,10 +1993,10 @@ pub(crate) mod tests {
         item.report.as_mut().unwrap().at = 100;
         item.phase = Some(crate::phase::Record { phase: Phase::Pushing { ahead: 0 }, since: 100, by: "push".to_string(), from: None });
         for (work, group) in [(tasks::PushWork::Tests, Group::Working), (tasks::PushWork::Conflict, Group::Working), (tasks::PushWork::Turn, Group::GoingOut)] {
-            item.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work, at: 200, ahead: 0, after: None, red: None });
+            item.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work, at: 200, ahead: 0, after: None, held: None });
             assert_eq!(item.group(), group, "{work:?}");
         }
-        item.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work: tasks::PushWork::Tests, at: 50, ahead: 0, after: None, red: None });
+        item.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work: tasks::PushWork::Tests, at: 50, ahead: 0, after: None, held: None });
         assert!(item.group() == Group::GoingOut, "it reported ready after the push asked for the tests");
     }
 
@@ -2097,7 +2124,7 @@ pub(crate) mod tests {
         item.git.as_mut().unwrap().approved = true;
         step(&mut item, "approved", None, &[Some("idle")], Group::ReadyToPush);
         step(&mut item, "an update notice it reads", Some(Event::TurnBegan { by_user: false }), &[Some("working"), Some("idle"), Some("done")], Group::ReadyToPush);
-        item.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work: tasks::PushWork::Tests, at: 40, ahead: 0, after: None, red: None });
+        item.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work: tasks::PushWork::Tests, at: 40, ahead: 0, after: None, held: None });
         step(&mut item, "push: main changed its files, so its Claude runs the tests", Some(Event::PushHanded), &[Some("idle")], Group::Working);
         step(&mut item, "the hand-over it takes up", Some(Event::TurnBegan { by_user: false }), &[Some("working")], Group::Working);
         reported(&mut item, "ready", 50);
@@ -2232,7 +2259,7 @@ pub(crate) mod tests {
         item.to_accept = None;
         item.permit = None;
         for (by, who) in [(tasks::PushBy::Lead, "the lead"), (tasks::PushBy::User, "you")] {
-            item.push_waits = Some(tasks::PendingPush { by, work: tasks::PushWork::Turn, at: 5, ahead: 2, after: None, red: None });
+            item.push_waits = Some(tasks::PendingPush { by, work: tasks::PushWork::Turn, at: 5, ahead: 2, after: None, held: None });
             in_phase(&mut item, Phase::Pushing { ahead: 2 });
             let summary = item.summary_on(Surface::User);
             assert_eq!(item.group(), Group::GoingOut, "in the push queue it is on its way out: {summary}");
@@ -2395,7 +2422,7 @@ pub(crate) mod tests {
         assert_eq!(item.phase(), Some(&Phase::NeedsYou(Why::NothingToPush)), "a report after the failure decides again");
         let mut red = task(Some("working"), Some("ready"), 0);
         red.ci = Some(watched(crate::ci::State::Failed { at: 20, what: "CI · test".to_string(), url: String::new() }, true));
-        red.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work: tasks::PushWork::Ci, at: 20, ahead: 0, after: None, red: None });
+        red.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work: tasks::PushWork::Ci, at: 20, ahead: 0, after: None, held: None });
         moved(&mut red, &Event::CiRed { sha: "abcdef0", pushing: true });
         assert_eq!((red.group(), red.summary(), red.next_for_you(), red.wanted("enter")), (Group::GoingOut, "pushing for you · its Claude fixes the red CI".to_string(), None, None), "the fix is the push still under way, not the user's to do");
         red.report.as_mut().unwrap().at = 30;
@@ -2502,7 +2529,7 @@ pub(crate) mod tests {
         let mut item = task(Some("idle"), Some("ready"), 1);
         item.git.as_mut().unwrap().head = Some("abc".to_string());
         moved(&mut item, &Event::PushQueued { ahead: 0 });
-        item.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work: tasks::PushWork::Turn, at: 1, ahead: 0, after: None, red: None });
+        item.push_waits = Some(tasks::PendingPush { by: tasks::PushBy::User, work: tasks::PushWork::Turn, at: 1, ahead: 0, after: None, held: None });
         item.settle_orphaned_push();
         assert_eq!(item.phase(), Some(&Phase::Pushing { ahead: 0 }), "a push in the line stays pushing");
         item.push_waits = None;
@@ -2517,14 +2544,14 @@ pub(crate) mod tests {
         front.title = Some("Refunds on invoices".to_string());
         let mut item = task(Some("idle"), Some("ready"), 2);
         item.name = "search".to_string();
-        item.push_waits = Some(PendingPush { by: PushBy::User, work: PushWork::Turn, at: 10, ahead: 1, after: Some("billing".to_string()), red: None });
+        item.push_waits = Some(PendingPush { by: PushBy::User, work: PushWork::Turn, at: 10, ahead: 1, after: Some("billing".to_string()), held: None });
         moved(&mut item, &Event::PushQueued { ahead: 1 });
         let mut items = [front, item];
         name_push_fronts(&mut items);
         let item = &mut items[1];
         assert_eq!((item.group(), item.summary()), (Group::GoingOut, "2 commits · pushing for you · 2nd in line after Refunds on invoices".to_string()));
         assert_eq!((item.next_for_you(), item.to_json()["push_ahead"].clone()), (None, json!(1)), "nothing for the user while it waits its turn");
-        item.push_waits = Some(PendingPush { by: PushBy::Lead, work: PushWork::Turn, at: 10, ahead: 0, after: None, red: None });
+        item.push_waits = Some(PendingPush { by: PushBy::Lead, work: PushWork::Turn, at: 10, ahead: 0, after: None, held: None });
         assert_eq!(item.push_note().unwrap(), "pushing for the lead · kebbie pushes it now");
         item.push_waits = None;
         item.push_left = Some("its Claude did not report ready within 30 minutes, so the pushes behind it went on".to_string());
@@ -2539,8 +2566,40 @@ pub(crate) mod tests {
         use tasks::{PendingPush, PushBy, PushWork};
         let mut item = task(Some("working"), Some("ready"), 1);
         for (by, who) in [(PushBy::User, "for you"), (PushBy::Lead, "for the lead"), (PushBy::Keeper, "under your permission")] {
-            item.push_waits = Some(PendingPush { by, work: PushWork::Turn, at: 10, ahead: 0, after: None, red: Some("billing".to_string()) });
+            item.push_waits = Some(PendingPush { by, work: PushWork::Turn, at: 10, ahead: 0, after: None, held: Some(tasks::PushHeld::Red("billing".to_string())) });
             assert_eq!(item.push_note().unwrap(), format!("pushing {who} · held while CI is red on main from billing, until main is green again"));
+        }
+    }
+
+    #[test]
+    fn a_push_held_until_another_task_lands_names_it_by_title_and_says_what_that_one_waits_for() {
+        use tasks::{PendingPush, PushBy, PushFirst, PushHeld, PushWork};
+        let first = |address: &str| PushFirst { address: address.to_string(), title: None, waits: None };
+        let mut api = task(Some("idle"), Some("ready"), 0);
+        (api.name, api.place, api.title, api.repo) = ("payload".to_string(), "api".to_string(), Some("New payload".to_string()), Some(PathBuf::from("/repos/api")));
+        in_phase(&mut api, Phase::NeedsYou(Why::Verify));
+        let mut item = task(Some("idle"), Some("ready"), 1);
+        item.place = "web".to_string();
+        item.repo = Some(PathBuf::from("/repos/web"));
+        let held = |work: PushWork, first: Vec<PushFirst>| Some(PendingPush { by: PushBy::Keeper, work, at: 0, ahead: 0, after: None, held: Some(PushHeld::First(first)) });
+        item.push_waits = held(PushWork::Turn, vec![first("payload@api")]);
+        let mut behind = item.clone();
+        (behind.name, behind.title) = ("search".to_string(), Some("Search".to_string()));
+        behind.push_waits = held(PushWork::Turn, vec![first("billing@web"), first("gone@web")]);
+        in_phase(&mut item, Phase::Pushing { ahead: 0 });
+        let mut items = [api, item, behind];
+        name_push_fronts(&mut items);
+        assert_eq!(items[1].push_note().unwrap(), "pushing under your permission · held until New payload in api (waits for your check) lands");
+        assert_eq!(items[2].push_note().unwrap().split(" · ").last().unwrap(), "held until billing (waits for payload@api) and gone@web land");
+        let item = &mut items[1];
+        item.report.as_mut().unwrap().at = 20;
+        for work in [PushWork::Tests, PushWork::Conflict] {
+            item.push_waits = held(work, vec![first("payload@api")]);
+            for now in [20, 21 + PUSH_STALLS_AFTER] {
+                assert_eq!(item.push_note_at(now).unwrap(), "pushing under your permission · held until payload@api lands", "ready again after its Claude had it, it is held all the same");
+            }
+            item.push_waits = Some(PendingPush { by: PushBy::User, work, at: 0, ahead: 1, after: Some("Refunds".to_string()), held: None });
+            assert_eq!(item.push_note_at(20).unwrap(), "pushing for you · 2nd in line after Refunds", "behind another push, nothing pushes it now");
         }
     }
 
@@ -2550,12 +2609,12 @@ pub(crate) mod tests {
         let mut item = task(Some("working"), Some("ready"), 1);
         item.git.as_mut().unwrap().approved = false;
         assert_eq!((item.to_json()["push_waits"].clone(), item.push_note(), item.group()), (Value::Null, None, Group::ReadyToPush));
-        item.push_waits = Some(PendingPush { by: PushBy::Lead, work: PushWork::Tests, at: 10, ahead: 0, after: None, red: None });
+        item.push_waits = Some(PendingPush { by: PushBy::Lead, work: PushWork::Tests, at: 10, ahead: 0, after: None, held: None });
         moved(&mut item, &Event::PushHanded);
         assert_eq!((item.to_json()["push_waits"].clone(), item.group()), (json!("lead"), Group::Working), "its Claude runs the tests the push needs");
         assert_eq!(item.summary(), "pushing for the lead · its Claude runs the tests · 1 commit");
         assert_eq!(item.next_for_you(), None, "nothing for the user to do while it runs");
-        item.push_waits = Some(PendingPush { by: PushBy::User, work: PushWork::Conflict, at: 10, ahead: 0, after: None, red: None });
+        item.push_waits = Some(PendingPush { by: PushBy::User, work: PushWork::Conflict, at: 10, ahead: 0, after: None, held: None });
         assert_eq!((item.to_json()["push_waits"].clone(), item.push_note().unwrap()), (json!("user"), "pushing for you · its Claude resolves the conflict".to_string()));
         let report = |item: &mut Item, state: &str| {
             let message = item.report.as_mut().unwrap();

@@ -20,6 +20,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### Fixed
 
 - The lead gets no notice that a task is blocked when the two just wrote to each other about it.
+- A push held until another task lands names that task and what it waits for, instead of saying "kebbie pushes it now".
 - kebbie update no longer leaves every old install behind, some 730 MB each, until the disk fills: it keeps the one in use and the 2 newest before it, and the keeper removes the rest once nothing runs from them.
 - A wrong value in config.toml no longer stops every kebbie command and the board: kebbie uses that key's default, says so on stderr and on the board, and kebbie doctor names the key. A key that holds back a push or a review still stops kebbie until it is fixed.
 - An update checks that the new kebbie reads config.toml before it restarts any session or the board, and tells the lead which key to fix; a board waits to restart on a rebuilt kebbie until that kebbie reads the file.
