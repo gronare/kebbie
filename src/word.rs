@@ -82,9 +82,18 @@ pub fn quoted_in(state: &Path, quote: &str, action: &str, now: u64) -> bool {
 
 // Whether the user's words hold the quote, whitespace and case aside, and it is long enough to carry a request.
 pub fn holds(word: &str, quote: &str) -> bool {
-    let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     let quote = plain(quote);
     quote.split(' ').count() >= QUOTED_WORDS && plain(word).contains(&quote)
+}
+
+// Whether the quote decides a question that is the user's alone: a short one only as their whole message, since a word lifted from a longer one says nothing about the rest, and a short question decides nothing.
+pub fn decides(word: &str, quote: &str) -> bool {
+    let bare = |text: &str| plain(text).trim_matches(|mark: char| mark.is_ascii_punctuation() || mark.is_whitespace()).to_string();
+    holds(word, quote) || (!word.contains('?') && !bare(quote).is_empty() && bare(word) == bare(quote))
+}
+
+fn plain(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
 // A quote shorter than this could stand in any prompt, so it carries no request of the user's.
@@ -301,6 +310,17 @@ mod tests {
 
     const NOW_MS: u64 = 1_000_000_000;
     const NOW: u64 = NOW_MS / 1000;
+
+    #[test]
+    fn a_short_quote_decides_only_as_the_users_whole_message_and_never_lets_the_lead_act() {
+        for (word, quote) in [("Approved.", "approved"), ("  kör   på ", "Kör på"), ("👍", "👍"), ("ok, approve the mock now", "approve the mock")] {
+            assert!(decides(word, quote), "{word:?} quoted as {quote:?}");
+        }
+        for (word, quote) in [("approved, but move the button", "approved"), ("why?", "why?"), ("ok", ""), ("", ""), ("...", "."), ("ok", "approved")] {
+            assert!(!decides(word, quote), "{word:?} quoted as {quote:?}");
+        }
+        assert!(!holds("approved", "approved"), "an act of the lead's own hands still takes a quote that names it");
+    }
 
     #[test]
     fn the_users_prompt_in_the_leads_chat_becomes_the_word_and_lifts_the_lead() {

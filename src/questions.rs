@@ -313,18 +313,18 @@ fn options_line(question: &Question) -> String {
 // The lead's copy of a new question: it settles a method question itself, and while the user is away keeps one of intent for them.
 pub fn question_copy(message: &Message, away: bool) -> String {
     let Some(question) = &message.question else { return message.text.clone() };
-    if question.mock.is_some() {
-        return format!("{} shows the user a mock to comment in: {} It waits as Mock to review under the task until the user calls it done; it is theirs alone, so neither decide nor defer it.", message.from, message.text);
-    }
     let plan = question.plan.as_ref().map(|plan| format!(" The plan: {plan}.")).unwrap_or_default();
     let then = if let Some(what) = users_alone(message) {
-        let keep = if away { format!(" The user is away: keep it for them with kebbie defer {}.", message.from) } else { String::new() };
+        let keep = if away && question.mock.is_none() { format!(" The user is away: keep it for them with kebbie defer {}.", message.from) } else { String::new() };
         format!(" It is {what}, the user's alone, never yours to decide: in a discussion about it, answer what they ask and leave it open; when their message decides it, pass their words on with kebbie answered {from} --asked \"<their words deciding it, verbatim>\" \"<your reading>\".{keep}", from = message.from)
     } else if away {
         format!(" The user is away: settle a question of method with kebbie decide {from} \"<answer>\", and keep one of intent for them with kebbie defer {from}.", from = message.from)
     } else {
         format!(" A question of method you settle with kebbie decide {from} \"<answer>\"; one of intent the user answers on the board.", from = message.from)
     };
+    if question.mock.is_some() {
+        return format!("{from} shows the user a mock to comment in: {} It waits as {} under the task until the user calls it done, on the board or in your chat; feedback they give you on it goes to the task with kebbie tell {from} and leaves it open.{then}", message.text, crate::mock::TITLE, from = message.from);
+    }
     format!("{} asks the user: {} Options: {}.{plan}{then}", message.from, message.text, options_line(question))
 }
 
@@ -769,9 +769,9 @@ fn answered_in(dir: &Path, caller: &crate::permit::Caller, to: &str, (answer, as
         return Err(format!("{} each have a question open; name one as task@repo, so the user's answer reaches the question it answers", heard.iter().map(|question| question.from.as_str()).collect::<Vec<_>>().join(" and ")));
     }
     let said_now = word.map(|word| word.text.as_str()).unwrap_or_default();
-    if let Some(question) = heard.iter().find(|question| users_alone(question).is_some() && !asked.is_some_and(|quote| crate::word::holds(said_now, quote))) {
+    if let Some(question) = heard.iter().find(|question| users_alone(question).is_some() && !asked.is_some_and(|quote| crate::word::decides(said_now, quote))) {
         let what = users_alone(question).unwrap_or_default();
-        return Err(format!("{from}'s question is {what}, which is the user's alone: kebbie passes your reading on as their answer only beside their own words in this turn's message that decide it. Add --asked \"<their words deciding it, verbatim, three words or more>\"; when they only asked about it or discuss it, answer them and leave the question open.", from = question.from));
+        return Err(format!("{from}'s question is {what}, which is the user's alone: kebbie passes your reading on as their answer only beside their own words in this turn's message that decide it. Add --asked \"<their words deciding it, verbatim: three words or more, or their whole message when it is shorter>\"; when they only asked about it or discuss it, answer them and leave the question open.", from = question.from));
     }
     let mut told = Vec::new();
     for question in &heard {
@@ -920,13 +920,45 @@ mod tests {
         assert_eq!(push_waits_on(&log(&[review, state("k1", "answered")]), task), None);
     }
 
+    fn mock_asked() -> Value {
+        serde_json::from_str(r#"{"id":"qm","at":1,"from":"refunds@web","to":"you","text":"The refunds page https://claude.ai/artifact/abc","state":"asked","question":{"options":[{"label":"Done","meaning":"done"}],"recommend":0,"mock":"https://claude.ai/artifact/abc"}}"#).unwrap()
+    }
+
     #[test]
-    fn the_lead_hears_of_a_mock_as_the_users_alone() {
-        let asked = fold(r#"{"id":"qm","at":1,"from":"refunds@web","to":"you","text":"The refunds page https://claude.ai/artifact/abc","state":"asked","question":{"options":[{"label":"Done","meaning":"done"}],"recommend":0,"mock":"https://claude.ai/artifact/abc"}}"#).remove(0);
+    fn the_leads_copy_of_a_mock_names_how_the_users_approval_in_its_chat_closes_it() {
+        let asked = log(&[mock_asked()]).remove(0);
         for away in [false, true] {
             let copy = question_copy(&asked, away);
-            assert!(copy.contains("Mock to review") && copy.contains("neither decide nor defer") && !copy.contains("kebbie decide refunds"), "{copy}");
+            assert!(copy.contains("Mock to review") && copy.contains("the user's alone") && !copy.contains("kebbie decide") && !copy.contains("kebbie defer"), "{copy}");
+            assert!(copy.contains("kebbie answered refunds@web --asked"), "the lead learns the command that closes it: {copy}");
+            assert!(copy.contains("kebbie tell refunds@web"), "feedback reaches the task and leaves the mock open: {copy}");
         }
+    }
+
+    #[test]
+    fn a_short_approval_in_the_leads_chat_closes_a_mock_or_a_plan_when_it_is_the_users_whole_message() {
+        let dir = crate::sh::test_dir("answered-short-approval");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let plan = record("p1", 10, "cards@kebbie", &parse(&[], None, true, "Approve the card plan.").unwrap(), Some("vault:Projects/cards.md"), None);
+        for line in [mock_asked(), plan] {
+            messages::append_in(&dir, &line, messages::ROTATE_BYTES).unwrap();
+        }
+        let lead = crate::permit::Caller::Lead;
+        let said = |text: &str| crate::word::Word { text: text.to_string(), at: 1, source: crate::word::Source::Chat };
+        for (word, quote) in [("approved, but where is the refund button", "approved"), ("why?", "why"), ("", ""), ("approved", "")] {
+            assert!(answered_in(&dir, &lead, "refunds@web", ("Done", Some(quote)), Some(&said(word)), &mut no_send).is_err(), "{word:?} quoted as {quote:?} decides nothing");
+        }
+        for (to, id, word, quote) in [("refunds@web", "qm", "Godkänd!", "godkänd"), ("cards@kebbie", "p1", "kör på", "kör på")] {
+            let mut sent = Vec::new();
+            answered_in(&dir, &lead, to, ("Done", Some(quote)), Some(&said(word)), &mut |question, text| {
+                sent.push((question.id.clone(), text.to_string()));
+                Ok("delivered".to_string())
+            }).unwrap();
+            assert_eq!(sent.len(), 1);
+            assert!(sent[0].0 == id && sent[0].1.contains(word) && sent[0].1.ends_with("The lead reads it as: Done"), "{sent:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

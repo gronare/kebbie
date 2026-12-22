@@ -39,6 +39,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A check after a push reaches you as the task's own plain step, with its reason under it: kebbie sends back a check or reason naming commits, file names or paths.
 - A drag on the board hands the mouse to the terminal, so the next drag selects and copies any text on a card, a question or a link; any key gives the board the mouse back.
 - The keeper's log says when the board took a second or more to draw and write a frame, so a board that looks frozen because its pane drains slowly names that as its cause.
+- A mock or a plan you approve in the lead's chat leaves the board, even when all you write is "Approved".
 - What you type into a task's pane while its question or mock waits counts as your answer, so no push waits on a question the board no longer shows.
 - A mock stays under Needs you while its task revises it, until you call it done.
 - On a loaded machine the board's panel shows a task's screen and its worktree details as fresh as the machine allows: a read slower than the board draws is asked once until it answers, instead of piling up reads whose answers came minutes late.

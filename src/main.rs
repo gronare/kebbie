@@ -323,7 +323,8 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
                                   found dismiss <id> drops it; yours or the lead's, as on the board's backlog; an item a
                                   second task finds is raised once as its own obstacle, for its root cause
   kebbie answered <task>          a task's question is settled elsewhere (in its Space, dropped, or sent back to be asked again): it
-                                  leaves the board, so a kebbie tell to that task is no longer held
+                                  leaves the board, so a kebbie tell to that task is no longer held; with --asked \"<your words>\" \"<answer>\"
+                                  the lead passes on what you decided in its chat, a mock or a plan you approved there too
   kebbie notify <text>            run notify.command with this text (KEBBIE_EVENT=summary): the lead's word to the user
                                   when they are away; tasks that need you or are ready, and questions, notify by themselves
   kebbie decide <task> <answer>   the lead's own answer to a task's question about how, not what, whether or not you
