@@ -369,11 +369,11 @@ pub fn forget_check_in(state: &Path, address: &str) {
     let _ = fs::remove_file(check_file(state, address));
 }
 
-// The phone hears a task is ready once per head, and only once nothing holds its push (no review waiting or running, no open obstacle) and the user, not kebbie, pushes it.
+// The phone hears a task is ready once per head, and only once nothing holds its push (no assessment, no review waiting or running, no open obstacle) and the user, not kebbie, pushes it.
 pub fn notice_ready(cwd: &Path, state: &Path, me: &str, summary: &str) {
     let Ok(head) = git(cwd, &["rev-parse", "HEAD"]) else { return };
     let review = main_checkout(cwd).and_then(|repo| default_branch(&repo)).ok().and_then(|upstream| crate::review::shown(me, cwd, &upstream));
-    if !pushable(review.as_ref(), crate::obstacle::shown_in(state, me).is_some()) {
+    if !pushable(crate::assessment::holds_push(state, me), review.as_ref(), crate::obstacle::shown_in(state, me).is_some()) {
         return;
     }
     let Some(notice) = ready_notice(cwd, state, me, summary, review.as_ref()) else { return };
@@ -397,8 +397,8 @@ fn unaccepted(cwd: &Path, state: &Path, me: &str, repo: &Path) -> Option<tasks::
     tasks::unaccepted_at(state, me, cwd, &tasks::SubtaskTips { upstream: upstream.to_string(), head: head.to_string() })
 }
 
-// A review that passed lets the task's last ready report reach the phone, when that report is of the code it passed.
-pub fn notice_ready_after_pass(cwd: &Path, state: &Path, me: &str) {
+// A review that passed, or an assessment that ended, lets the task's last ready report reach the phone, when that report is of the code as it stands.
+pub fn notice_ready_once_free(cwd: &Path, state: &Path, me: &str) {
     let Some(report) = messages::latest_reports(&messages::load()).remove(me) else { return };
     let Some(said) = report.report.as_ref().filter(|said| said.state == "ready") else { return };
     if said.head.is_some() && said.head.as_deref() != git(cwd, &["rev-parse", "HEAD"]).ok().as_deref() {
@@ -407,9 +407,8 @@ pub fn notice_ready_after_pass(cwd: &Path, state: &Path, me: &str) {
     notice_ready(cwd, state, me, &report.text);
 }
 
-pub fn pushable(review: Option<&crate::review::Shown>, obstacle_open: bool) -> bool {
-    let review_holds = review.is_some_and(|shown| shown.held && !shown.stopped() && shown.pending());
-    !review_holds && !obstacle_open
+pub fn pushable(assessing: bool, review: Option<&crate::review::Shown>, obstacle_open: bool) -> bool {
+    crate::review::hold(assessing, review, |_| review.is_some_and(|shown| !shown.stale)).is_none() && !obstacle_open
 }
 
 fn ready_notice_file(state: &Path, me: &str) -> PathBuf {
@@ -801,20 +800,51 @@ mod tests {
     #[test]
     fn the_phone_hears_a_task_is_ready_only_once_nothing_holds_its_push_and_once_per_head() {
         let shown = |ok: bool, stale: bool, running: bool, held: bool, looped: bool| crate::review::Shown { verdict: Some(crate::review::Verdict { ok, sha: "abc".to_string(), findings: usize::from(!ok), ..Default::default() }), stale, running, held, file: PathBuf::new(), looped: looped.then(crate::review::Looped::default), at: 0 };
-        assert!(pushable(None, false), "never sent to review");
-        assert!(pushable(Some(&shown(true, false, false, true, false)), false), "passed");
-        assert!(!pushable(Some(&shown(true, false, true, true, false)), false), "the reviewer reads it again");
-        assert!(!pushable(Some(&shown(false, true, false, true, false)), false), "its verdict read older code, so a review waits");
-        assert!(!pushable(Some(&shown(false, false, false, true, false)), false), "the review asks for changes");
-        assert!(pushable(Some(&shown(false, false, false, false, false)), false), "an advised review holds no push");
-        assert!(pushable(Some(&shown(false, true, false, true, true)), false), "kebbie stopped sending it back; the user may push");
-        assert!(!pushable(None, true), "an open obstacle holds it");
+        assert!(pushable(false, None, false), "never sent to review");
+        assert!(pushable(false, Some(&shown(true, false, false, true, false)), false), "passed");
+        assert!(!pushable(false, Some(&shown(true, false, true, true, false)), false), "the reviewer reads it again");
+        assert!(!pushable(false, Some(&shown(false, true, false, true, false)), false), "its verdict read older code, so a review waits");
+        assert!(!pushable(false, Some(&shown(false, false, false, true, false)), false), "the review asks for changes");
+        assert!(pushable(false, Some(&shown(false, false, false, false, false)), false), "an advised review holds no push");
+        assert!(pushable(false, Some(&shown(false, true, false, true, true)), false), "kebbie stopped sending it back; the user may push");
+        assert!(!pushable(true, None, false), "its need for a review is still being assessed");
+        assert!(!pushable(false, None, true), "an open obstacle holds it");
         let state = crate::sh::test_dir("report-ready-notice");
         assert!(first_for_head(&state, "billing@app", "abc") && !first_for_head(&state, "billing@app", "abc"), "the same head is announced once");
         assert!(first_for_head(&state, "billing@app", "def") && first_for_head(&state, "search@app", "def"), "a new head or another task is new");
         forget_card_in(&state, "billing@app", crate::project_landed::Leaving::Dropped);
         assert!(first_for_head(&state, "billing@app", "def"), "a task that ends forgets what it announced");
         std::fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn the_phone_hears_ready_to_push_once_the_assessment_that_held_the_push_ends_without_a_review() {
+        use crate::assessment::{Assessment, ask, forget_in, settle};
+        use crate::config::ReviewAuto;
+        use crate::tasks::test_support::{cleanup, task_with_a_commit};
+        let (dir, origin, slot, _) = task_with_a_commit("billing");
+        let state = crate::lead::state_dir().unwrap();
+        let address = peers::address("billing", &name_of(&dir));
+        let head = git(&slot.path, &["rev-parse", "HEAD"]).unwrap();
+        messages::log_report(&address, &Report { state: "ready".to_string(), next: "push".to_string(), head: Some(head), after: Vec::new() }, "VAT is rounded per line").unwrap();
+        let heard = || crate::hub::notices::SENT.with(|sent| sent.borrow_mut().drain(..).filter(|(about, _)| matches!(about, crate::hub::notices::About::Ready { .. })).count());
+        let verdict = |needed: bool| Assessment { needed, reason: "touches money".to_string() };
+        heard();
+        for (assessment, notices) in [(Some(verdict(true)), 0), (Some(verdict(false)), 1), (None, 1)] {
+            forget_in(&state, &address);
+            crate::review::forget_in(&state, &address);
+            let _ = fs::remove_file(ready_notice_file(&state, &address));
+            assert!(ask(&state, &address, &slot.path, ReviewAuto::Require).unwrap());
+            notice_ready(&slot.path, &state, &address, "VAT is rounded per line");
+            assert_eq!(heard(), 0, "the push waits for the assessment, so nothing is ready to push");
+            crate::assessment::started_in(&state, &address);
+            settle(&state, &address, &slot.path, ReviewAuto::Require, assessment.as_ref());
+            assert_eq!(heard(), notices, "{assessment:?}");
+        }
+        forget_in(&state, &address);
+        crate::review::forget_in(&state, &address);
+        forget_card_in(&state, &address, crate::project_landed::Leaving::Dropped);
+        cleanup(dir, origin, &slot);
     }
 
     #[test]

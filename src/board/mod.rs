@@ -1207,6 +1207,10 @@ impl App {
                             self.mode = Mode::ConfirmUnreviewed { item: Box::new(item), path, nudged: false };
                         }
                     }
+                    Act::Push if item.push_hold() == Some(crate::review::Hold::Assessing) => {
+                        self.about("push", &item.name);
+                        self.show(Notice::new(Tone::NotNow, "Not yet: its need for a review is being assessed").next("Push opens once the assessor says it needs none, or its reviewer passes it.").ok());
+                    }
                     Act::Push if item.awaiting_review() => {
                         self.about("push", &item.name);
                         self.show(Notice::new(Tone::NotNow, "Not yet: it is in review").next("Push opens once its reviewer passes its commits.").ok());

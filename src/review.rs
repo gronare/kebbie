@@ -306,17 +306,42 @@ fn shown_by(state: &Path, address: &str, current: impl Fn(&Verdict) -> bool, cha
     Some(Shown { verdict, stale, running, held: !marked(state, address, "advised").exists(), file, looped, at })
 }
 
-// A task never sent to review pushes freely; one sent pushes only code its reviewer passed, which `covered` says of the reviewed sha.
-pub fn gate(shown: Option<&Shown>, covered: impl Fn(&str) -> bool) -> std::result::Result<(), String> {
-    let Some(shown) = shown.filter(|shown| shown.held && !shown.stopped()) else { return Ok(()) };
+// What of the review keeps a push back. The push gate, the board's groups and the phone's ready notice all read it, so no task is offered for a push the gate refuses.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Hold {
+    Assessing,
+    Running,
+    Changes(String),
+    Stale,
+    NoVerdict,
+}
+
+impl Hold {
+    pub fn why(&self) -> String {
+        match self {
+            Hold::Assessing => "its need for a review is being assessed".to_string(),
+            Hold::Running => "its review is still running".to_string(),
+            Hold::Changes(summary) => format!("its review asks for changes ({summary})"),
+            Hold::Stale => "its review read older code; send it to review again".to_string(),
+            Hold::NoVerdict => "its review gave no verdict; send it to review again".to_string(),
+        }
+    }
+}
+
+// A task never sent to review pushes freely once no assessment holds it; one sent pushes only code its reviewer passed, which `covered` says of the reviewed sha.
+pub fn hold(assessing: bool, shown: Option<&Shown>, covered: impl Fn(&str) -> bool) -> Option<Hold> {
+    if assessing {
+        return Some(Hold::Assessing);
+    }
+    let shown = shown.filter(|shown| shown.held && !shown.stopped())?;
     if shown.running {
-        return Err("its review is still running".to_string());
+        return Some(Hold::Running);
     }
     match &shown.verdict {
-        Some(verdict) if verdict.ok && covered(&verdict.sha) => Ok(()),
-        Some(verdict) if !verdict.ok && !shown.stale => Err(format!("its review asks for changes ({})", verdict.summary())),
-        Some(_) => Err("its review read older code; send it to review again".to_string()),
-        None => Err("its review gave no verdict; send it to review again".to_string()),
+        Some(verdict) if verdict.ok && covered(&verdict.sha) => None,
+        Some(verdict) if !verdict.ok && !shown.stale => Some(Hold::Changes(verdict.summary())),
+        Some(_) => Some(Hold::Stale),
+        None => Some(Hold::NoVerdict),
     }
 }
 
@@ -790,7 +815,7 @@ fn run_as(cwd: &Path, which: Which) -> Result<String> {
         eprintln!("Could not tell the lead: {error}");
     }
     if which == Which::Default && matches!(result, Ok((_, true))) {
-        crate::report::notice_ready_after_pass(&slot.path, &state, &address);
+        crate::report::notice_ready_once_free(&slot.path, &state, &address);
     }
     result.map(|(text, _)| text)
 }
@@ -1557,6 +1582,10 @@ fn scope(also_noticed: config::AlsoNoticed) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gate(shown: Option<&Shown>, covered: impl Fn(&str) -> bool) -> std::result::Result<(), String> {
+        hold(false, shown, covered).map_or(Ok(()), |hold| Err(hold.why()))
+    }
     use crate::agent::claude::{reviewer_args as claude_args, reviewer_settings as guard_settings, user_messages};
 
     #[test]

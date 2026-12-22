@@ -439,10 +439,11 @@ pub(super) fn authorize_as(caller: &Caller, repo: &Path, slot: &Slot, upstream: 
     let sha = through_sha(&slot.path, upstream, through)?;
     let shown = crate::review::shown(&address, &slot.path, upstream);
     let covered = |reviewed: &str| same_code(&slot.path, upstream, reviewed, &head) || same_code(&slot.path, upstream, reviewed, &sha);
-    if let Some(why) = state_dir().ok().and_then(|state| crate::assessment::holds_push(&state, &address)) {
-        return Notice::new(Tone::NotNow, format!("{refused}: {why}")).next("It stays under Ready to push while the assessor reads it; push it again once the board shows its word.").detail("task", task).err();
+    let assessing = state_dir().is_ok_and(|state| crate::assessment::holds_push(&state, &address));
+    if let Some(hold) = crate::review::hold(assessing, shown.as_ref(), covered) {
+        let notice = Notice::new(Tone::NotNow, format!("{refused}: {}", hold.why())).detail("task", task);
+        return if hold == crate::review::Hold::Assessing { notice.next("It waits under In review while the assessor reads it, and moves to Ready to push when no review is needed.") } else { notice }.err();
     }
-    crate::review::gate(shown.as_ref(), covered).map_err(|why| Notice::new(Tone::NotNow, format!("{refused}: {why}")).detail("task", task).to_string())?;
     if !By::of(caller).is_some_and(|by| by.is_user()) && let Some(question) = crate::questions::push_waits_on(&messages::load(), &address) {
         return Notice::new(Tone::NotNow, format!("{refused}: it still waits for your answer to \"{}\"", crate::plan_brief::title(&question.text))).next("Only you push it until the question is settled: answer it where the board shows it, or push it yourself.").detail("task", task).err();
     }
@@ -2622,15 +2623,41 @@ mod tests {
     }
 
     #[test]
-    fn a_push_held_for_the_assessment_says_where_the_task_waits() {
+    fn the_board_offers_a_ready_task_for_push_only_when_the_push_gate_lets_it_through() {
+        use crate::assessment::{Assessment, settle};
+        use crate::config::ReviewAuto;
         use crate::permit::Caller;
+        use crate::status::Group;
         let (dir, origin, slot, upstream) = task_with_a_commit("billing");
         let state = state_dir().unwrap();
         let address = crate::peers::address("billing", &name_of(&dir));
-        assert!(crate::assessment::ask(&state, &address, &slot.path, crate::config::ReviewAuto::Require).unwrap());
-        let refused = authorize(&Caller::User, &dir, &slot, &upstream, Through::All).unwrap_err();
-        assert!(refused.contains("is being assessed") && refused.contains("stays under Ready to push while the assessor reads it") && !refused.contains("In review"), "{refused}");
+        let head = git(&slot.path, &["rev-parse", "HEAD"]).unwrap();
+        crate::phase::record(&state, &address, "report", &crate::phase::Event::Reported { state: "ready", head: Some(&head), committed: true, pushing: false });
+        let board = || crate::status::tests::gathered(&dir, &state).into_iter().find(|item| item.name == "billing").unwrap();
+        let gate = || authorize(&Caller::User, &dir, &slot, &upstream, Through::All);
+        assert!(crate::assessment::ask(&state, &address, &slot.path, ReviewAuto::Require).unwrap());
+        let refused = gate().unwrap_err();
+        assert_eq!(board().group(), Group::InReview, "the assessment holds the push");
+        assert!(refused.contains("is being assessed") && refused.contains("waits under In review"), "{refused}");
+        assert!(board().summary().ends_with("review being assessed · waits on the assessor"), "{}", board().summary());
+        let mut permitted = board();
+        permitted.permit = Some(crate::permit::Permit::Task);
+        assert_eq!(permitted.group(), Group::InReview, "kebbie does not push it either while it is assessed");
+        crate::assessment::started_in(&state, &address);
+        assert_eq!((gate().is_err(), board().group()), (true, Group::InReview), "the running assessor holds it too");
+        settle(&state, &address, &slot.path, ReviewAuto::Require, Some(&Assessment { needed: false, reason: "docs only".to_string() }));
+        assert!(gate().is_ok());
+        assert_eq!(board().group(), Group::ReadyToPush, "assessed as needing no review");
+        settle(&state, &address, &slot.path, ReviewAuto::Require, Some(&Assessment { needed: true, reason: "touches money".to_string() }));
+        assert!(gate().is_err());
+        assert_eq!(board().group(), Group::InReview, "the reviewer reads it");
+        crate::review::forget_in(&state, &address);
         crate::assessment::forget_in(&state, &address);
+        assert!(crate::assessment::ask(&state, &address, &slot.path, ReviewAuto::Run).unwrap());
+        assert!(gate().is_ok());
+        assert_eq!(board().group(), Group::ReadyToPush, "under run the assessment holds nothing");
+        crate::assessment::forget_in(&state, &address);
+        crate::phase::forget(&state, &address);
         cleanup(dir, origin, &slot);
     }
 

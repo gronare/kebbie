@@ -2,7 +2,7 @@
 
 Hold a task's push until an independent, read-only reviewer has passed its code, and ask a second reviewer for its opinion when you want one.
 
-On a ready report, an assessor judges whether the work needs a review, and the lead hears `review suggested: <why>` when it does; the task's row stays as it is. See [An assessor judges whether the work needs a review](../explanation/review-gate.md#an-assessor-judges-whether-the-work-needs-a-review).
+Under `review.auto` `"run"` or `"require"`, an assessor judges on a ready report whether the work needs a review, and the lead hears `review suggested: <why>` when it does; under `"require"` the task waits under In review until the assessor has answered. See [An assessor judges whether the work needs a review](../explanation/review-gate.md#an-assessor-judges-whether-the-work-needs-a-review).
 
 1. Select the task on the board and press `v`. A menu opens:
 

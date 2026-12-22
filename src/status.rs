@@ -224,6 +224,7 @@ pub struct Item {
     pub to_accept: Option<tasks::Unaccepted>,
     pub parked: Option<tasks::Parked>,
     pub assessment: Option<crate::assessment::Word>,
+    pub assessing: bool,
     pub recipe: Option<crate::recipe::Recipe>,
     pub project: Option<String>,
     pub obstacle: Option<crate::obstacle::Shown>,
@@ -275,7 +276,7 @@ impl Item {
             name: wait.task.clone(), title, place: name_of(&wait.repo), repo: Some(wait.repo.clone()), path: None, workspace: None, agent: None, git: None,
             report: None, question: None, unanswered: false, asked: String::new(), ci: None, recover: None, routine: None, push_waits: None,
             queued: Some(Queued { after, blocked: wait.blocked.clone(), waiting, names, base, at, backlog: wait.backlog.is_some(), notes: wait.notes.clone() }),
-            held_by_draft: None, held_messages: 0, queued_from_you: Vec::new(), side_answers: Vec::new(), unsent_start: false, phase: None, landed: None, ci_outside: None, check: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, push_stopped: None, push_spent: false, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(), mock: None,
+            held_by_draft: None, held_messages: 0, queued_from_you: Vec::new(), side_answers: Vec::new(), unsent_start: false, phase: None, landed: None, ci_outside: None, check: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, push_stopped: None, push_spent: false, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, assessing: false, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(), mock: None,
         }
     }
 
@@ -349,7 +350,23 @@ impl Item {
         self.verdict.as_ref().filter(|_| self.review_stopped())?.looped.as_ref().map(|looped| looped.line.as_str())
     }
 
-    // In review means a reviewer reads it now; otherwise review is optional and a ready task waits under Ready to push.
+    // What of its review the push gate would refuse a push for now, by the gate's own rule.
+    pub(crate) fn push_hold(&self) -> Option<crate::review::Hold> {
+        let shown = self.verdict.as_ref();
+        self.git.as_ref().filter(|git| git.ahead > 0).and_then(|_| crate::review::hold(self.assessing, shown, |_| shown.is_some_and(|shown| !shown.stale)))
+    }
+
+    // Where a ready task waits while its review holds the push: every hold names its group, so none is left under Ready to push.
+    fn held_group(&self) -> Option<Group> {
+        use crate::review::Hold;
+        Some(match self.push_hold()? {
+            Hold::Assessing | Hold::Running | Hold::Stale => Group::InReview,
+            Hold::Changes(_) if self.fixing_findings() => Group::Working,
+            Hold::Changes(_) => Group::InReview,
+            Hold::NoVerdict => Group::NeedsYou,
+        })
+    }
+
     fn reviewer_reading(&self) -> bool {
         self.git.as_ref().is_some_and(|git| git.ahead > 0) && self.verdict.as_ref().is_some_and(|shown| shown.running)
     }
@@ -399,13 +416,19 @@ impl Item {
         if matches!(self.phase(), Some(Phase::CiRunning { .. } | Phase::OnBranch { .. })) {
             return None;
         }
+        let hold = self.push_hold();
+        if hold == Some(crate::review::Hold::Assessing) {
+            return Some("review being assessed · waits on the assessor".to_string());
+        }
         let shown = self.verdict.as_ref()?;
         Some(match shown.verdict.as_ref() {
             _ if shown.running && !shown.held => "review running · push not held".to_string(),
             _ if shown.running => "review running · waits on the reviewer".to_string(),
+            Some(_) if hold == Some(crate::review::Hold::Stale) => "review stale · read again at its next ready report".to_string(),
             Some(_) if shown.stale => "review stale".to_string(),
             Some(verdict) if verdict.ok => "reviewed".to_string(),
             Some(_) if self.fixing_findings() && self.back_to_work().is_none() => FIXING_FINDINGS.to_string(),
+            Some(verdict) if hold.is_some() && verdict.asks_only_confirmation() && self.question.is_none() => "review findings being settled".to_string(),
             _ => return None,
         })
     }
@@ -589,6 +612,9 @@ impl Item {
         if waits {
             return Group::WaitingOn;
         }
+        if matches!(phase, Phase::Ready { .. } | Phase::Staged { .. }) && let Some(group) = self.held_group() {
+            return group;
+        }
         match phase {
             Phase::Starting | Phase::Working | Phase::Closing => Group::Working,
             Phase::Idle if self.obstacle.as_ref().is_some_and(|obstacle| obstacle.state != crate::obstacle::State::Asked) => Group::Working,
@@ -602,7 +628,6 @@ impl Item {
             Phase::Ready { .. } if self.review_stopped() => Group::NeedsYou,
             Phase::Ready { .. } | Phase::Staged { .. } if self.reviewer_reading() => Group::InReview,
             Phase::Ready { .. } | Phase::Staged { .. } if self.fixing_findings() => Group::Working,
-            Phase::Ready { .. } | Phase::Staged { .. } if self.review_gave_none() => Group::NeedsYou,
             Phase::Ready { .. } | Phase::Staged { .. } if self.to_accept.is_some() => Group::NeedsYou,
             Phase::Pushing { .. } if self.push_fixing() => Group::Working,
             Phase::Pushing { .. } => Group::GoingOut,
@@ -1422,6 +1447,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 to_accept: state.as_deref().filter(|_| accept_required && ahead > 0).zip(shas.as_ref()).and_then(|(state, shas)| tasks::unaccepted_at(state, &address, &slot.path, &shas.tips)),
                 parked: state.as_deref().and_then(|state| tasks::park_of(state, &address, began)),
                 assessment: state.as_deref().and_then(|state| crate::assessment::word_in(state, &address)),
+                assessing: state.as_deref().is_some_and(|state| crate::assessment::holds_push(state, &address)),
                 recipe: state.as_deref().and_then(|state| crate::recipe::load(state, &address)),
                 project: state.as_deref().and_then(|state| crate::projects::member_of(state, &address)),
                 obstacle: state.as_deref().and_then(|state| crate::obstacle::shown_in(state, &address)),
@@ -1515,7 +1541,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
             subtasks: tasks::Subtasks::default(),
             to_accept: None,
             parked: None,
-            assessment: None,
+            assessment: None, assessing: false,
             recipe: None,
             project: None,
             obstacle: None,
@@ -1602,6 +1628,10 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) fn gathered(repo: &Path, state: &Path) -> Vec<Item> {
+        gather_in(&[], Vec::new(), BTreeSet::from([repo.to_path_buf()]), Some(state.to_path_buf()), false).0
+    }
+
     pub(crate) fn task(status: Option<&str>, report: Option<&str>, ahead: usize) -> Item {
         let mut item = Item {
             review: None, verdict: None, second: None, rules: None, permit: None, follows: false, bypass: false, profile: Some(crate::profiles::TASK.to_string()), server: false, worker: false, url: None, test_url: None, name: "billing".to_string(), title: None, place: "web".to_string(), repo: None, path: None, workspace: None,
@@ -1638,7 +1668,7 @@ pub(crate) mod tests {
             subtasks: tasks::Subtasks::default(),
             to_accept: None,
             parked: None,
-            assessment: None,
+            assessment: None, assessing: false,
             recipe: None,
             project: None,
             obstacle: None,
@@ -1919,7 +1949,14 @@ pub(crate) mod tests {
         assert!(passed.group() == Group::ReadyToPush);
         assert_eq!(passed.summary(), "2 commits · ready to push · reviewed");
         let stale = reviewed(in_review(true, 0, true, false));
-        assert!(stale.group() == Group::ReadyToPush && stale.summary().ends_with("review stale"), "no reviewer reads it now");
+        assert!(stale.group() == Group::InReview && stale.summary().ends_with("review stale · read again at its next ready report"), "the gate refuses a pass on older code: {}", stale.summary());
+        let mut advised_stale = stale.clone();
+        advised_stale.verdict.as_mut().unwrap().held = false;
+        assert!(advised_stale.group() == Group::ReadyToPush && advised_stale.summary().ends_with("review stale"), "a review that holds no push leaves it ready");
+        let mut confirm = in_review(false, 1, false, false);
+        confirm.verdict.as_mut().unwrap().confirm = 1;
+        let confirm = reviewed(confirm);
+        assert!(confirm.group() == Group::InReview && confirm.summary_on(Surface::User).ends_with("review findings being settled"), "no question reached you yet, and the gate refuses the push: {}", confirm.summary_on(Surface::User));
     }
 
     #[test]
@@ -1929,7 +1966,7 @@ pub(crate) mod tests {
             item.permit = Some(permit);
             assert!(item.group() == Group::GoingOut && item.summary().ends_with(PERMIT_PUSHES), "{permit:?}: no review needed");
             item.verdict = Some(in_review(true, 0, true, false));
-            assert!(item.group() == Group::ReadyToPush, "{permit:?}: the gate refuses a held review on older code, so the lead does not push it");
+            assert!(item.group() == Group::InReview, "{permit:?}: the gate refuses a held review on older code, so the lead does not push it");
             item.verdict = Some(in_review(true, 0, false, false));
             assert!(item.group() == Group::GoingOut, "{permit:?}: passed");
             item.unanswered = true;
@@ -1954,7 +1991,7 @@ pub(crate) mod tests {
         assert!(item.group() == Group::Working, "an advised review's findings are work too");
         item.report.as_mut().unwrap().at = 100;
         item.verdict = Some(crate::review::Shown { at: 200, ..in_review(false, 2, true, false) });
-        assert!(item.group() == Group::ReadyToPush, "findings on older commits ask nothing of this code");
+        assert!(item.group() == Group::InReview, "findings on older commits ask nothing of this code, but the push waits for its next review");
     }
 
     #[test]

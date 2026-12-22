@@ -266,8 +266,8 @@ fn mode_of(payload: &str) -> ReviewAuto {
 }
 
 // Under require, a push waits for the assessment too, as it would for the review it may ask for.
-pub fn holds_push(state: &Path, address: &str) -> Option<&'static str> {
-    matches!(mode_of(&QUEUE.asked(state, address)?.payload), ReviewAuto::Require | ReviewAuto::Always).then_some("its need for a review is being assessed")
+pub fn holds_push(state: &Path, address: &str) -> bool {
+    QUEUE.asked(state, address).is_some_and(|ask| matches!(mode_of(&ask.payload), ReviewAuto::Require | ReviewAuto::Always))
 }
 
 // Only review.auto run or require has a ready report assessed: under suggest nothing would act on the assessor's word, so a review waits for someone to ask for one; under always the review starts with no assessor.
@@ -387,7 +387,14 @@ pub(crate) fn settle(state: &Path, address: &str, worktree: &Path, auto: ReviewA
     if (permitted || !matches!(word, Word::NoReview { .. })) && let Err(error) = crate::messages::to_lead_about(address, crate::messages::ToLead::Notice, &said) {
         eprintln!("Could not tell the lead: {error}");
     }
+    crate::report::notice_ready_once_free(worktree, state, address);
     said
+}
+
+// The keeper's start of the assessor, as the queue holds it from then on.
+#[cfg(test)]
+pub(crate) fn started_in(state: &Path, address: &str) {
+    fs::rename(marked(state, address, "wanted"), marked(state, address, "running")).unwrap();
 }
 
 #[cfg(test)]
@@ -469,19 +476,19 @@ mod tests {
         let address = peers::address("billing", &name_of(&dir));
         assert!(ask(&state, &address, &slot.path, ReviewAuto::Require).unwrap());
         assert_eq!(word_in(&state, &address), Some(Word::Assessing));
-        assert!(holds_push(&state, &address).is_some(), "under require the push waits for the assessment");
-        assert!(holds_push(&state, "other@app").is_none());
+        assert!(holds_push(&state, &address), "under require the push waits for the assessment");
+        assert!(!holds_push(&state, "other@app"));
         SPAWNED.with(|all| all.borrow_mut().clear());
         let env = [("KEBBIE_CLAUDE_BIN".to_string(), "/opt/claude/bin/claude".to_string())];
         assert_eq!(tick_with(&state, &env).len(), 1);
         let spawned = SPAWNED.with(|all| all.borrow_mut().drain(..).collect::<Vec<_>>());
         assert!(spawned.len() == 1 && spawned[0].args.ends_with(&["review".to_string(), "--assess".to_string()]), "{:?}", spawned.iter().map(|one| &one.args).collect::<Vec<_>>());
         assert!(std::fs::read_to_string(marked(&state, &address, "run")).unwrap().starts_with(&digest(&spawned[0].nonce)));
-        assert!(holds_push(&state, &address).is_some(), "the running assessment keeps its mode");
+        assert!(holds_push(&state, &address), "the running assessment keeps its mode");
         assert_eq!(tick_with(&state, &env), [format!("review: {address}: the assessor stopped without an answer")], "the test's own pid is no assessor");
-        assert!(holds_push(&state, &address).is_none() && word_in(&state, &address) == Some(Word::NotAssessed), "an assessor that died holds no push and reads as not assessed");
+        assert!(!holds_push(&state, &address) && word_in(&state, &address) == Some(Word::NotAssessed), "an assessor that died holds no push and reads as not assessed");
         forget_in(&state, &address);
-        assert!(ask(&state, &address, &slot.path, ReviewAuto::Suggest).unwrap() && holds_push(&state, &address).is_none(), "suggest never holds the push");
+        assert!(ask(&state, &address, &slot.path, ReviewAuto::Suggest).unwrap() && !holds_push(&state, &address), "suggest never holds the push");
         crate::review::want(&state, &address, &slot.path).unwrap();
         forget_in(&state, &address);
         assert!(!ask(&state, &address, &slot.path, ReviewAuto::Suggest).unwrap(), "a task already in review is not assessed");
@@ -518,7 +525,7 @@ mod tests {
         assert_eq!(held(), None, "under require a no-review word leaves the push free");
         assert!(ready_in(&state, &address, &slot.path, ReviewAuto::Always).unwrap(), "the same code, already assessed, is sent all the same");
         assert_eq!(held(), Some((true, true)), "the reviewer is wanted and the push waits for its pass");
-        assert!(QUEUE.asked(&state, &address).is_none() && holds_push(&state, &address).is_none(), "no assessor is asked");
+        assert!(QUEUE.asked(&state, &address).is_none() && !holds_push(&state, &address), "no assessor is asked");
         assert!(!ready_in(&state, &address, &slot.path, ReviewAuto::Always).unwrap(), "a task in review is not sent twice");
         assert!(crate::review::withdraw_in(&state, &address));
         assert!(!ready_in(&state, &address, &slot.path, ReviewAuto::Always).unwrap(), "a task you withdrew stays out until you send it");

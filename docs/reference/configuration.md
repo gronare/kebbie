@@ -224,7 +224,7 @@ task = "Pin hub to {sha} and deploy it: bump the rev, then move the image tag in
 
 - `"suggest"`: the lead hears `review suggested: <why>`, and nothing starts until you send it, or the lead on your word. Review is optional: the task stays under Ready to push either way.
 - `"run"`: the reviewer starts by itself; the push is not held.
-- `"require"`: the push is held from the ready report on, until the reviewer passes.
+- `"require"`: the push is held from the ready report on, and the task waits under In review, until the assessor says it needs no review or the reviewer passes.
 - `"always"`: no assessor runs. Every ready report whose work is not in review already starts the reviewer, and the push is held until it passes, as under `"require"`, whatever an earlier assessment of the same code said. Use it when every task under Ready to push must have passed review. It acts on a ready report, so a task already under Ready to push when you set it, or one in a `"run"` review, is held only once it reports ready again.
 
 An assessment with no answer reads as `review not assessed`, a suggestion in every mode. A task you withdraw from review is not assessed or sent again until you send it, under `"always"` too. See [An assessor judges whether the work needs a review](../explanation/review-gate.md#an-assessor-judges-whether-the-work-needs-a-review).

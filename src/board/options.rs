@@ -63,7 +63,7 @@ pub(super) fn task_choices(item: Option<&Item>, dev_server: Option<&str>, dev_wo
             choices.push(choice(Act::Push, "Take out of the push line", "nothing of it is pushed; it waits under Ready to push until you push it again, at the end of the line"));
         } else if item.is_some_and(Item::review_stopped) && !out {
             choices.push(choice(Act::Push, "Push without a reviewer's pass", "kebbie stopped sending its review back: asks first, then opens the push window as for any push"));
-        } else if !item.is_some_and(Item::awaiting_review) && !out {
+        } else if item.and_then(Item::push_hold).is_none() && !out {
             choices.push(choice(Act::Push, "Push", "its card and commits: push them all and close, or the first few and keep it open; it joins its repo's push line and is rebased when its turn comes"));
         }
         choices.push(match item.and_then(|item| item.git.as_ref()) {
@@ -117,7 +117,7 @@ pub(super) fn stage_choice(item: &Item, stages: bool) -> Option<Choice> {
     if item.staged {
         return Some(choice(Act::Stage, "Take off local main", "its commits leave the main checkout's main, the other staged tasks stay; nothing is pushed and its branch keeps them"));
     }
-    let ready = item.git.as_ref().is_some_and(|git| git.ahead > 0) && !busy(item) && !item.awaiting_review() && item.ci.is_none();
+    let ready = item.git.as_ref().is_some_and(|git| git.ahead > 0) && !busy(item) && item.push_hold().is_none() && !item.awaiting_review() && item.ci.is_none();
     (stages && ready).then(|| choice(Act::Stage, "Put on local main to try it", "its commits go on the main checkout's main, unpushed, after any staged before it; it closes once you push main"))
 }
 

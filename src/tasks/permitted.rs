@@ -130,7 +130,7 @@ fn going_out(state: &Path, slot: &Slot, repo: &Path, address: &str) -> bool {
         return false;
     }
     let review = default_branch(repo).ok().and_then(|upstream| crate::review::shown(address, &slot.path, &upstream));
-    crate::report::kebbie_pushes_it(&slot.path, state, address, review.as_ref()) && crate::assessment::holds_push(state, address).is_none() && crate::questions::push_waits_on(&messages::load(), address).is_none()
+    crate::report::kebbie_pushes_it(&slot.path, state, address, review.as_ref()) && !crate::assessment::holds_push(state, address) && crate::questions::push_waits_on(&messages::load(), address).is_none()
 }
 
 // A push that failed goes in the line again while its commits stand as they were checked; any other stop needs its Claude's fresh ready report, asked for once.

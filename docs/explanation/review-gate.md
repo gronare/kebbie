@@ -12,7 +12,7 @@ The lead and kebbie itself push a task under your push permission once its commi
 
 ## The reviewer gate holds the push until the code is right
 
-A task in review, sent by you (`v` on the board, or `kebbie review`), by the lead, or by kebbie under [`review.auto`](#an-assessor-judges-whether-the-work-needs-a-review), waits under In review until a separate Claude has read it and given `verdict: ok` on the code its HEAD makes. Until then the board offers no push for it.
+A task in review, sent by you (`v` on the board, or `kebbie review`), by the lead, or by kebbie under [`review.auto`](#an-assessor-judges-whether-the-work-needs-a-review), waits under In review until a separate Claude has read it and given `verdict: ok` on the code its HEAD makes. Until then the board offers no push for it. The board, the phone's ready notice and the push itself ask one rule what holds a task, so a task under Ready to push is never refused for its review.
 
 A full review reads the rules too. A task in review shows under Ready to push once the reviewer has passed its current code.
 
@@ -95,7 +95,7 @@ A full review costs a Claude run and some waiting, so not every task gets one. W
 
 It reads the task's whole work since it started, the subtasks already pushed included, with what kebbie measured: the files and lines changed, the test files, migration and schema files, and the number of commits. Its instructions, `roles/review-assess.md`, name what makes work worth a second reading: its size, its complexity, many tests changed, the database, business logic such as money or permissions, security, and agent instructions.
 
-Its answer is one line in your terms, such as `review suggested: changes how VAT is rounded and its tests` or `no review: wording in two templates`. A suggestion reaches the lead as a message, never the task's row on the board. An assessor that gives no answer leaves `review not assessed`, which counts as a suggestion, never as no review.
+Its answer is one line in your terms, such as `review suggested: changes how VAT is rounded and its tests` or `no review: wording in two templates`. A suggestion reaches the lead as a message, never the task's row on the board; only an assessment that holds the push shows there, as `review being assessed`, while it runs. An assessor that gives no answer leaves `review not assessed`, which counts as a suggestion, never as no review.
 
 ## A reader weighs every check a task asks of you
 
@@ -107,7 +107,7 @@ A task asks you to check something with `kebbie ask --verify`, `kebbie report --
 
 - `"suggest"`, the default, assesses nothing and starts nothing: you or the lead send a task to review with `v`.
 - `"run"` starts the reviewer by itself and lets the push go meanwhile.
-- `"require"` holds the push from the ready report on, through the assessment and the review, until the reviewer passes.
+- `"require"` holds the push from the ready report on, through the assessment and the review, until the assessor says it needs none or the reviewer passes. The task waits under In review meanwhile.
 - `"always"` asks no assessor: every ready report sends the task to review and holds the push until the reviewer passes, so nothing reaches Ready to push without the green check. Withdrawing it with `v`, or a review kebbie stopped sending back, lets the push go as under `"require"`.
 
 ## A finding only you can settle
