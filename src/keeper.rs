@@ -387,6 +387,11 @@ impl Binary {
         Self { started: now, last: now }
     }
 
+    // Ends a round early, so a long one never keeps the old binary at work; the next rounds see whether the new one holds still.
+    pub fn changed(&self, now: Option<Identity>) -> bool {
+        now.is_some() && now != self.started
+    }
+
     pub fn replaced(&mut self, now: Option<Identity>) -> bool {
         let replaced = now.is_some() && now != self.started && now == self.last;
         self.last = now;
@@ -570,7 +575,12 @@ pub fn start_in(dir: &Path, exe: &Path, enabled: bool) -> Result<String> {
 
 pub fn start() -> Result<String> {
     let dir = crate::lead::state_dir()?;
-    start_in(&dir, Path::new(&crate::peers::kebbie_command()?), enabled())
+    start_in(&dir, &keeper_exe(&crate::peers::own_exe()?, crate::peers::kebbie_command, crate::peers::installed_command)?, enabled())
+}
+
+// A keeper of one of herdr's installs follows the current link, as an old install's own path never changes and would keep it there for good; a checkout's keeper follows its own binary.
+fn keeper_exe(own: &Path, command: impl FnOnce() -> Result<String>, installed: impl FnOnce() -> Result<String>) -> Result<PathBuf> {
+    if crate::installs::holds_binary(own) { installed() } else { command() }.map(PathBuf::from)
 }
 
 pub fn stop_in(dir: &Path, timeout: Duration) -> Result<String> {
@@ -593,14 +603,25 @@ pub fn stop_for_update(dir: &Path) -> bool {
     holder(dir).is_some() && stop_in(dir, Duration::from_secs(90)).is_ok()
 }
 
+// A routine can outlast the stop before the sessions restarted, so an old keeper still up is waited out here, or nothing would start the new one without a board.
 pub fn start_after_update(dir: &Path, was_running: bool) -> String {
     let exe = match crate::peers::installed_command() {
         Ok(exe) => PathBuf::from(exe),
         Err(error) => return format!("keeper: {error}"),
     };
+    if let Err(line) = stop_other(dir, installed_commit().as_deref(), Duration::from_secs(300)) {
+        return line;
+    }
     match start_in(dir, &exe, enabled()) {
         Ok(line) if was_running && line.starts_with("keeper: started") => line.replacen("keeper: started", "keeper: restarted on the new kebbie", 1),
         Ok(line) | Err(line) => line,
+    }
+}
+
+fn stop_other(dir: &Path, installed: Option<&str>, timeout: Duration) -> Result<()> {
+    match holder(dir) {
+        Some(running) if running.other_than(installed).is_some() => stop_in(dir, timeout).map(|_| ()),
+        _ => Ok(()),
     }
 }
 
@@ -631,7 +652,8 @@ pub fn run() -> Result<String> {
         return Err(FROM_A_TASK.to_string());
     }
     let dir = crate::lead::state_dir()?;
-    let exe = PathBuf::from(crate::peers::kebbie_command()?);
+    let own = crate::peers::own_exe()?;
+    let exe = keeper_exe(&own, crate::peers::kebbie_command, crate::peers::installed_command)?;
     let Some(held) = acquire(&dir, &exe, 30)? else {
         let pid = holder(&dir).and_then(|running| running.pid).map_or("?".to_string(), |pid| pid.to_string());
         return Ok(format!("keeper: already running (pid {pid})"));
@@ -652,7 +674,7 @@ pub fn run() -> Result<String> {
     let routines = routines();
     let mut tracks = vec![Track::default(); routines.len()];
     let mut ctx = Ctx::default();
-    let mut binary = Binary::new(identity(&exe));
+    let mut binary = Binary::new(identity(&own));
     let reason = loop {
         if STOP.load(Ordering::SeqCst) {
             break "stopped".to_string();
@@ -669,7 +691,7 @@ pub fn run() -> Result<String> {
         let now = crate::messages::now();
         let ran = due(&routines, &tracks, now);
         for &index in &ran {
-            if STOP.load(Ordering::SeqCst) {
+            if STOP.load(Ordering::SeqCst) || binary.changed(identity(&exe)) {
                 break;
             }
             let routine = &routines[index];
@@ -823,12 +845,15 @@ mod tests {
         let mut binary = Binary::new(identity(&exe));
         assert!(!binary.replaced(identity(&exe)));
         fs::remove_file(&exe).unwrap();
-        assert!(!binary.replaced(identity(&exe)), "a binary mid-build is not started");
+        assert!(!binary.changed(identity(&exe)) && !binary.replaced(identity(&exe)), "a binary mid-build is not started");
         fs::write(&exe, "").unwrap();
         assert!(!binary.replaced(identity(&exe)), "nor an empty one");
         fs::write(&exe, "the new one").unwrap();
+        assert!(binary.changed(identity(&exe)), "the round under way ends");
         assert!(!binary.replaced(identity(&exe)), "changed, but not yet seen twice");
         assert!(binary.replaced(identity(&exe)));
+        let run = include_str!("keeper.rs").split("for &index in &ran {").nth(1).unwrap().split("let routine =").next().unwrap();
+        assert!(run.contains("binary.changed(identity(&exe))"), "a keeper with a round of 52 s ran its old code to the end of it after an update");
         let link = dir.join("current");
         let other = dir.join("other");
         fs::write(&other, "the new one").unwrap();
@@ -880,8 +905,56 @@ mod tests {
         assert_eq!(silent.other_than(None), None, "an install that names no commit is compared with nothing");
         let held = acquire(&dir, Path::new(link), 1).unwrap().unwrap();
         assert_eq!(holder(&dir).unwrap().built, crate::update_check::own_commit(), "the lock says which build holds it");
+        assert_eq!(stop_other(&dir, holder(&dir).unwrap().built.as_deref(), Duration::ZERO), Ok(()), "a keeper on the installed build is left alone");
         drop(held);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_update_waits_out_an_old_keeper_that_outlasted_the_first_stop() {
+        let dir = crate::sh::test_dir("keeper-outlasts");
+        let mut old = Command::new("sleep").arg("60").spawn().unwrap();
+        let held = acquire(&dir, Path::new("/kebbie"), 1).unwrap().unwrap();
+        fs::write(dir.join(LOCK), json!({ "pid": old.id(), "built": "7ac173b" }).to_string()).unwrap();
+        let outlasts = std::thread::spawn(move || {
+            let _ = old.wait();
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        assert_eq!(stop_other(&dir, Some("7ac173b"), Duration::ZERO), Ok(()));
+        assert!(holder(&dir).is_some(), "the installed build's keeper runs on");
+        let stopped = stop_other(&dir, Some("da8e94e"), Duration::from_secs(20));
+        let gone = holder(&dir).is_none();
+        outlasts.join().unwrap();
+        assert_eq!((stopped, gone), (Ok(()), true));
+        let after = &include_str!("keeper.rs")[include_str!("keeper.rs").find("pub fn start_after_update(").unwrap()..];
+        let after = &after[..after.find("\n}\n").unwrap()];
+        assert!(after.find("stop_other(dir").unwrap() < after.find("start_in(dir").unwrap(), "start_in leaves a running keeper alone, so an old one goes first");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_keeper_started_from_an_old_install_follows_the_current_link_and_leaves_that_install() {
+        let root = crate::sh::test_dir("keeper-old-install");
+        let binary = |id: &str| root.join("github-installations/kebbie-560bf17b269b").join(id).join("checkout/target/release/kebbie");
+        for id in ["100-0", "200-0"] {
+            fs::create_dir_all(binary(id).parent().unwrap()).unwrap();
+            fs::write(binary(id), id).unwrap();
+        }
+        let link = root.join("current");
+        std::os::unix::fs::symlink(root.join("github-installations/kebbie-560bf17b269b/200-0/checkout"), &link).unwrap();
+        let installed = link.join("target/release/kebbie");
+        let exe = |own: &Path| keeper_exe(own, || Ok(own.to_string_lossy().to_string()), || Ok(installed.to_string_lossy().to_string())).unwrap();
+        assert_eq!(exe(&binary("100-0")), installed);
+        let mut old = Binary::new(identity(&binary("100-0")));
+        assert!(!old.replaced(identity(&installed)) && old.replaced(identity(&installed)), "it hands over to the installed kebbie at once");
+        let mut current = Binary::new(identity(&binary("200-0")));
+        assert!(!current.replaced(identity(&installed)) && !current.replaced(identity(&installed)), "the installed kebbie's keeper stays");
+        let checkout = root.join("code/target/release/kebbie");
+        fs::create_dir_all(checkout.parent().unwrap()).unwrap();
+        fs::write(&checkout, "mine").unwrap();
+        assert_eq!(exe(&checkout), checkout, "a checkout's keeper follows its own build");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

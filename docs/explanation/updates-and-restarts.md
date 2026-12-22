@@ -291,7 +291,7 @@ Each of these starts it, only when none runs:
 
 `kebbie keeper --status` shows whether one runs, its pid, binary and uptime, and each routine's last run. `kebbie keeper --stop` stops it after the routine under way.
 
-An update puts the new kebbie in place before the old keeper has stopped, as the keeper finishes the routine under way first. Until then `kebbie keeper --status` and `kebbie doctor` say that it runs another kebbie than the installed one. The keeper moves over by itself once that routine is done.
+An update puts the new kebbie in place before the old keeper has stopped, as the keeper finishes the routine under way first. Until then `kebbie keeper --status` and `kebbie doctor` say that it runs another kebbie than the installed one. The keeper moves over by itself once that routine is done, also when it was started from an older install's folder, and `kebbie update` waits up to 5 minutes for it at its end.
 
 ## The keeper links kebbie in herdr again
 

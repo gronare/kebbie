@@ -11,6 +11,11 @@ fn installations_of(root: &Path) -> Option<PathBuf> {
     (dir.file_name()? == INSTALLATIONS).then(|| dir.to_path_buf())
 }
 
+// Whether a binary is one of herdr's installs of kebbie, target/release/kebbie in its checkout.
+pub fn holds_binary(binary: &Path) -> bool {
+    binary.ancestors().nth(3).is_some_and(|root| installations_of(root).is_some())
+}
+
 fn install_of(root: &Path) -> Option<PathBuf> {
     installations_of(root)?;
     root.canonicalize().ok()?.parent().map(Path::to_path_buf)
