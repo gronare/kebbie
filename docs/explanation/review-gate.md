@@ -54,7 +54,7 @@ The assessor, the rules check and the comment reader keep running the built-in `
 
 ## A pass belongs to the code
 
-A pass belongs to the code, not to the commits. A clean rebase, a reworded message or a squash keep the pass, because the code is the same. A changed line does not: the row shows `review stale`, and the reviewer runs again when the task next reports ready.
+A pass belongs to the code, not to the commits. A clean rebase, a reworded message or a squash keep the pass, because the code is the same. That holds also when the rebase changes the diff, as when main made one of the same edits, took in one of the commits or renamed a file: kebbie asks git whether the branch is exactly what a clean merge of the reviewed commits gives. A changed line does not keep the pass, nor does a resolved conflict: the row shows `review stale`, and the reviewer runs again when the task next reports ready.
 
 So you can tidy history in the push window without paying for a second review.
 

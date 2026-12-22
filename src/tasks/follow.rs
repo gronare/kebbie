@@ -13,7 +13,7 @@ use crate::permit::Caller;
 use crate::repo::{ahead_behind, default_branch, git, main_checkout, name_of, rebase_in_progress, uncommitted};
 use crate::sh::Result;
 use super::pool::{Slot, find_task, slots, task_of};
-use super::push::{HandOver, Touched, Updated, conflict_prompt, hand_over, update};
+use super::push::{HandOver, Touched, Updated, conflict_prompt, hand_over, update_task};
 
 const WHY: &str = "This task follows main, so kebbie tried to rebase it when main moved";
 
@@ -153,7 +153,7 @@ pub(super) fn step(state: &Path, slot: &Slot, address: &str, waiting: Option<boo
     if fs::read_to_string(handed_file(state, address)).is_ok_and(|seen| seen.trim() == pair) {
         return Ok(Step::Waits("its conflict with this upstream is handed over"));
     }
-    let outcome = update(&slot.path, &upstream);
+    let outcome = update_task(state, address, &slot.path, &upstream);
     if !matches!(outcome, Ok(Updated::Clean | Updated::Overlap(_))) {
         crate::state::write(&handed_file(state, address), &pair)?;
     }

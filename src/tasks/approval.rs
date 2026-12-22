@@ -17,6 +17,7 @@ fn code(path: &Path, upstream: &str, rev: &str) -> Result<String> {
 }
 
 static CODES: super::accept::Cached<String> = std::sync::Mutex::new(None);
+static REBASED: super::accept::Cached<bool> = std::sync::Mutex::new(None);
 static FINGERPRINTS: super::accept::Cached<String> = std::sync::Mutex::new(None);
 
 // What two full shas make never changes, so the board reads it once however often it refreshes.
@@ -39,7 +40,18 @@ pub(super) fn hashed(bytes: &[u8]) -> String {
 }
 
 pub fn same_code(path: &Path, upstream: &str, one: &str, other: &str) -> bool {
-    one == other || matches!((code(path, upstream, one), code(path, upstream, other)), (Ok(one), Ok(other)) if one == other)
+    one == other || matches!((code(path, upstream, one), code(path, upstream, other)), (Ok(one), Ok(other)) if one == other) || rebased(path, upstream, one, other)
+}
+
+// A clean rebase can change the diff and not the code: main made one of the same edits, took in a commit, or renamed the file. So where the diffs differ, git says whether other is one rebased.
+fn rebased(path: &Path, upstream: &str, one: &str, other: &str) -> bool {
+    let named = if is_sha(upstream) { Ok(upstream.to_string()) } else { git(path, &["rev-parse", &crate::repo::tracking(upstream)]) };
+    let Ok(upstream) = named else { return false };
+    let read = || super::push::is_clean_rebase(path, &upstream, one, other);
+    if !(is_sha(one) && is_sha(other)) {
+        return read().unwrap_or(false);
+    }
+    super::accept::cached(&REBASED, (&format!("{}\t{upstream}", path.display()), &format!("{one} {other}")), read).unwrap_or(false)
 }
 
 // The same commits, each its message and its change, so a clean rebase keeps them and a split, squash or reword does not.
@@ -58,14 +70,53 @@ pub(crate) fn fingerprint_at(path: &Path, upstream: &str, rev: &str) -> Result<S
 
 fn fingerprint_now(path: &Path, upstream: &str, rev: &str) -> Result<String> {
     let range = format!("{}..{rev}", crate::repo::tracking(upstream));
-    let commits: Vec<String> = super::accept::patches(path, &["--reverse", &range])?.into_iter().map(|commit| {
-        let mut hasher = Fnv::default();
-        hasher.write(commit.message.as_bytes());
-        hasher.write(&[0xff]);
-        hasher.write(changed_lines(&commit.changes).trim().as_bytes());
-        format!("{:016x}", hasher.0)
-    }).collect();
-    Ok(commits.join("\n"))
+    Ok(super::accept::patches(path, &["--reverse", &range])?.iter().map(commit_line).collect::<Vec<_>>().join("\n"))
+}
+
+fn commit_line(commit: &super::accept::Patch) -> String {
+    let mut hasher = Fnv::default();
+    hasher.write(commit.message.as_bytes());
+    hasher.write(&[0xff]);
+    hasher.write(changed_lines(&commit.changes).trim().as_bytes());
+    format!("{:016x}", hasher.0)
+}
+
+// After a clean rebase from before to HEAD, a commit whose diff it changed keeps the approval and the acceptance it had; the old lines stay beside the new.
+pub(super) fn carry(state: &Path, address: &str, path: &Path, upstream: &str, before: &str) -> Result<()> {
+    let head = git(path, &["rev-parse", "HEAD"])?;
+    if head == before || !same_code(path, upstream, before, &head) {
+        return Ok(());
+    }
+    let commits = |rev: &str| super::accept::patches(path, &["--reverse", &format!("{}..{rev}", crate::repo::tracking(upstream))]);
+    let (old, new) = (commits(before)?, commits(&head)?);
+    let pairs: Vec<(usize, usize)> = kept_commits(&old, &new).into_iter().filter(|(was, now)| commit_line(&old[*was]) != commit_line(&new[*now])).collect();
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    if let Ok(stored) = std::fs::read_to_string(approval_file(state, address)) {
+        let (by, approved) = read_approval(&stored);
+        let crossed: Vec<String> = pairs.iter().filter(|(was, _)| approved.lines().any(|line| line.trim() == commit_line(&old[*was]))).map(|(_, now)| commit_line(&new[*now])).collect();
+        if !crossed.is_empty() {
+            record_approval(state, address, &format!("{}\n{}", approved.trim_end(), crossed.join("\n")), by)?;
+        }
+    }
+    let accepted = super::accept::codes_in(state, address);
+    let (was_keys, now_keys) = (super::accept::keys_of(&old), super::accept::keys_of(&new));
+    for (was, now) in pairs {
+        if accepted.contains(&was_keys[was]) {
+            super::accept::set_in(state, address, &now_keys[now], true)?;
+        }
+    }
+    Ok(())
+}
+
+// Each new commit beside the old one it came from: a rebase keeps messages and order and only drops commits, so a message is matched in turn, and one it dropped a commit of is left unmatched.
+fn kept_commits(old: &[super::accept::Patch], new: &[super::accept::Patch]) -> Vec<(usize, usize)> {
+    let named = |commits: &[super::accept::Patch], message: &str| commits.iter().enumerate().filter(|(_, commit)| commit.message == message).map(|(at, _)| at).collect::<Vec<_>>();
+    new.iter().enumerate().filter_map(|(now, commit)| {
+        let (was, held) = (named(old, &commit.message), named(new, &commit.message));
+        (was.len() == held.len()).then(|| held.iter().position(|at| *at == now).map(|turn| (was[turn], now)))?
+    }).collect()
 }
 
 // An approval covers what goes out while each of its commits, its message and its change, is one the lead checked, in any order, so a move in the push order or a push of the first commits keeps it and a changed line does not.

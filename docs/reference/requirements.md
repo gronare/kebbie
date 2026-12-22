@@ -139,6 +139,8 @@ With `--plain`, without a terminal or with `NO_COLOR` set, each line is `ok`, `s
 
 ## Repos
 
+With git older than 2.38, a push whose clean rebase changed the task's diff waits for a new review, because kebbie asks `git merge-tree --write-tree` whether the [review's pass](../explanation/review-gate.md#a-pass-belongs-to-the-code) still holds.
+
 A repo needs a remote named `origin` with a default branch: `origin/HEAD`, else `origin/main` or `origin/master`. Without one, kebbie says to run `git remote set-head origin -a`.
 
 The push block uses git's per-worktree config. A repo whose shared git config sets `core.worktree` or `core.bare = true` gets no push block until those are moved; `kebbie start` and `kebbie doctor` say so.

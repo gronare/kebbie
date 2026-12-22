@@ -40,7 +40,16 @@ pub(crate) fn set_in(state: &Path, address: &str, code: &str, on: bool) -> Resul
 
 // Each commit's own change against its parent, without its message, line numbers or context, so a clean rebase or a reword keeps it and a changed line does not.
 pub(crate) fn commit_codes(path: &Path, args: &[&str]) -> Result<Vec<(String, String)>> {
-    Ok(patches(path, args)?.into_iter().map(|commit| (commit.sha, hashed(changed_lines(&commit.changes).trim().as_bytes()))).collect())
+    Ok(patches(path, args)?.iter().map(sha_and_code).collect())
+}
+
+fn sha_and_code(commit: &Patch) -> (String, String) {
+    (commit.sha.clone(), hashed(changed_lines(&commit.changes).trim().as_bytes()))
+}
+
+// The acceptance keys of commits read as patches, oldest first.
+pub(super) fn keys_of(commits: &[Patch]) -> Vec<String> {
+    keys(&commits.iter().map(sha_and_code).collect::<Vec<_>>())
 }
 
 pub(super) struct Patch {

@@ -87,6 +87,16 @@ pub(super) fn update(path: &Path, upstream: &str) -> Result<Updated> {
     update_in(path, upstream, &[], None)
 }
 
+// The same for a task's worktree, whose approval and accepted commits cross a clean rebase with the code they were given for.
+pub(super) fn update_task(state: &Path, address: &str, path: &Path, upstream: &str) -> Result<Updated> {
+    let before = git(path, &["rev-parse", "HEAD"])?;
+    let updated = update(path, upstream)?;
+    if !matches!(updated, Updated::Conflict(_)) && let Err(error) = super::approval::carry(state, address, path, upstream, &before) {
+        eprintln!("kebbie could not carry what {address}'s commits were approved for across its rebase: {error}");
+    }
+    Ok(updated)
+}
+
 // A rebase that stops on a git error rather than a conflict, as when a hook stages files while it replays commits, is aborted and run again with hooks off.
 const REBASE_TRIES: usize = 3;
 
@@ -141,24 +151,30 @@ fn union_release_notes(path: &Path, options: &[&str]) -> bool {
     if git(path, &["diff", "--name-only", "--diff-filter=U"]).ok().as_deref() != Some(RELEASE_NOTES) {
         return false;
     }
-    let Ok(dir) = git(path, &["rev-parse", "--path-format=absolute", "--git-path", "kebbie-union"]) else { return false };
-    let dir = Path::new(&dir);
-    let merged = union_stages(path, dir);
-    let _ = std::fs::remove_dir_all(dir);
-    let Some(merged) = merged.filter(|text| !heading_twice(text)) else { return false };
+    let stage = |number: u8| format!(":{number}:{RELEASE_NOTES}");
+    let Some(merged) = union_of(path, [&stage(1), &stage(2), &stage(3)]) else { return false };
     std::fs::write(path.join(RELEASE_NOTES), merged).is_ok() && git_writing(path, &[options, &["add", "--", RELEASE_NOTES]].concat()).is_ok()
 }
 
+// The release notes with both sides' lines, from the blobs of the base, ours and theirs; None when the union would lose or repeat something, which leaves the conflict to the task's Claude.
+fn union_of(path: &Path, blobs: [&str; 3]) -> Option<String> {
+    static UNIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!("kebbie-union-{}-{}", std::process::id(), UNIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let merged = union_stages(path, &dir, blobs);
+    let _ = std::fs::remove_dir_all(&dir);
+    merged.filter(|text| !heading_twice(text))
+}
+
 // The union of the conflicted file's three stages, a missing base read as empty; ours is the upstream side, so its lines come first.
-fn union_stages(path: &Path, dir: &Path) -> Option<String> {
+fn union_stages(path: &Path, dir: &Path, [base, ours, theirs]: [&str; 3]) -> Option<String> {
     std::fs::create_dir_all(dir).ok()?;
-    let stage = |number: u8| -> Option<std::path::PathBuf> {
-        let shown = crate::sh::run_untrimmed("git", &["show", &format!(":{number}:{RELEASE_NOTES}")], Some(path));
-        let text = if number == 1 { shown.unwrap_or_default() } else { shown.ok()? };
-        let file = dir.join(number.to_string());
+    let stage = |name: &str, blob: &str| -> Option<std::path::PathBuf> {
+        let shown = crate::sh::run_untrimmed("git", &["show", blob], Some(path));
+        let text = if name == "base" { shown.unwrap_or_default() } else { shown.ok()? };
+        let file = dir.join(name);
         std::fs::write(&file, text).ok().map(|_| file)
     };
-    let (base, ours, theirs) = (stage(1)?, stage(2)?, stage(3)?);
+    let (base, ours, theirs) = (stage("base", base)?, stage("ours", ours)?, stage("theirs", theirs)?);
     let read = |file: &std::path::PathBuf| std::fs::read_to_string(file).ok();
     let base_text = read(&base)?;
     if !only_adds(&base_text, &read(&ours)?) || !only_adds(&base_text, &read(&theirs)?) {
@@ -167,6 +183,41 @@ fn union_stages(path: &Path, dir: &Path) -> Option<String> {
     let [ours_path, base_path, theirs_path] = [&ours, &base, &theirs].map(|file| file.to_string_lossy().to_string());
     git(path, &["merge-file", "--union", &ours_path, &base_path, &theirs_path]).ok()?;
     std::fs::read_to_string(&ours).ok()
+}
+
+// Whether other holds exactly what git makes of one's open commits merged onto the default branch other stands on, release notes joined as a rebase joins them. Asked of git and never recorded, as a record in the worktree would be the task's to write.
+pub(super) fn is_clean_rebase(path: &Path, upstream: &str, one: &str, other: &str) -> Result<bool> {
+    let onto = git(path, &["merge-base", other, &crate::repo::tracking(upstream)])?;
+    // Without a rebase between them a clean merge gives one itself, which the diffs already told apart.
+    if crate::sh::succeeds("git", &["merge-base", "--is-ancestor", &onto, one], Some(path)) {
+        return Ok(false);
+    }
+    let open = super::accept::open_commits_at(path, &super::SubtaskTips { upstream: onto.clone(), head: one.to_string() })?;
+    let Some(first) = open.first() else { return Ok(false) };
+    // The new base's files as one commit on the first open commit's parent, so the merge starts there also when main took in the commits before it; git has --merge-base for this only from 2.40.
+    let from = format!("{}^", first.sha);
+    let onto_files = git(path, &["-c", "user.name=kebbie", "-c", "user.email=kebbie@localhost", "-c", "commit.gpgsign=false", "commit-tree", "-p", &from, "-m", "kebbie", &format!("{onto}^{{tree}}")])?;
+    let (code, merged) = crate::sh::code_and_output("git", &["merge-tree", "--write-tree", "--no-messages", &onto_files, one], Some(path))?;
+    let mut lines = merged.lines();
+    let tree = lines.next().unwrap_or_default();
+    let differing = || git(path, &["diff-tree", "-r", "--name-only", tree, &format!("{other}^{{tree}}")]);
+    match code {
+        Some(0) => Ok(differing()?.is_empty()),
+        Some(1) => {
+            let mut blobs = [String::new(), String::new(), String::new()];
+            for line in lines.take_while(|line| !line.is_empty()) {
+                let Some((RELEASE_NOTES, [_, blob, stage])) = line.split_once('\t').and_then(|(entry, file)| Some((file, <[&str; 3]>::try_from(entry.split(' ').collect::<Vec<_>>()).ok()?))) else { return Ok(false) };
+                let Some(held) = stage.parse::<usize>().ok().and_then(|stage| blobs.get_mut(stage.checked_sub(1)?)) else { return Ok(false) };
+                *held = blob.to_string();
+            }
+            if differing()?.lines().any(|file| file != RELEASE_NOTES) {
+                return Ok(false);
+            }
+            let held = crate::sh::run_untrimmed("git", &["show", &format!("{other}:{RELEASE_NOTES}")], Some(path))?;
+            Ok(union_of(path, [&blobs[0], &blobs[1], &blobs[2]]).is_some_and(|joined| joined == held))
+        }
+        _ => Err(format!("git merge-tree could not merge {one} onto {onto}")),
+    }
 }
 
 // Whether side keeps every line of base in order, so it only added lines: a union with a side that reworded or dropped a line would keep the old wording beside the new.
@@ -291,10 +342,11 @@ fn text_only(file: &str) -> bool {
 
 // Ok(false) when the rebase conflicted and the task's Claude took it over.
 fn rebase_or_hand_over(slot: &Slot, upstream: &str, why: &str) -> Result<bool> {
-    if !matches!(update(&slot.path, upstream)?, Updated::Conflict(_)) {
+    let task = task_of(slot);
+    let address = peers::address(task, &name_of(&main_checkout(&slot.path)?));
+    if !matches!(update_task(&state_dir()?, &address, &slot.path, upstream)?, Updated::Conflict(_)) {
         return Ok(true);
     }
-    let task = task_of(slot);
     if let Err(cannot) = hand_over(slot, &conflict_prompt(why, upstream)) {
         return Notice::new(Tone::Failed, format!("It conflicts with {}, and kebbie could not pass the rebase to its Claude", main_of(upstream)))
             .you("Rebase it yourself in its worktree.").detail("task", task).detail("folder", slot.path.display().to_string()).detail("error", cannot).err();
@@ -826,7 +878,7 @@ fn prepare(state: &Path, caller: &Caller, repo: &Path, slot: &Slot, through: Thr
             shared = Some(target);
             (Updated::Clean, None)
         }
-        (None, Through::All) => (update(&slot.path, &upstream)?, None),
+        (None, Through::All) => (update_task(state, &address, &slot.path, &upstream)?, None),
         (None, Through::First { .. }) => {
             let sha = through_sha(&slot.path, &upstream, through)?;
             if crate::sh::succeeds("git", &["merge-base", "--is-ancestor", &crate::repo::tracking(&upstream), &sha], Some(&slot.path)) {
@@ -2355,6 +2407,129 @@ mod tests {
         assert_eq!(prepared, Prepared::Push("the lead".to_string(), Out { sha: git(&slot.path, &["rev-parse", "HEAD"]).unwrap(), rebased: false, to: None }), "main changed m too, and the clean rebase goes out at once");
         assert!(texts.borrow().is_empty() && intent::load(&pushing.state, &pushing.address).is_none(), "nothing went to its Claude: {:?}", texts.borrow());
         assert!(approved(&slot.path, &upstream, &pushing.address), "the clean rebase kept the approval");
+        cleanup(dir, origin, &slot);
+    }
+
+    // Main as another task left it, with the reviewer's pass and the lead's approval on the task's HEAD as it stood before.
+    fn passed(pushing: &Pushing, slot: &crate::tasks::Slot, upstream: &str) -> String {
+        let head = git(&slot.path, &["rev-parse", "HEAD"]).unwrap();
+        crate::state::write(&crate::review::verdict_file(&pushing.state, &pushing.address), crate::review::record("verdict: ok", &head).unwrap()).unwrap();
+        record_approval(&pushing.state, &pushing.address, &fingerprint(&slot.path, upstream).unwrap(), crate::tasks::ApprovedBy::Reviewer).unwrap();
+        head
+    }
+
+    fn pushes_with_its_pass(pushing: &Pushing, dir: &std::path::Path, slot: &crate::tasks::Slot, upstream: &str, case: &str) {
+        let (texts, hand) = handed();
+        for turn in ["the push", "the push tried again over a main that moved"] {
+            upstream_commit(dir, "elsewhere", turn, turn);
+            let prepared = prepare(&pushing.state, &crate::permit::Caller::User, dir, slot, Through::All, None, &hand, None);
+            assert!(matches!(prepared, Ok(Prepared::Push(..))), "{case}, {turn}: {prepared:?}");
+        }
+        assert!(texts.borrow().is_empty() && ahead_behind(&slot.path, upstream).unwrap().1 == 0, "{case}: rebased with nothing for its Claude");
+        assert!(crate::review::shown(&pushing.address, &slot.path, upstream).is_some_and(|shown| !shown.stale), "{case}: the board reads the pass as the push gate does");
+        commit(&slot.path, "later", "a commit after the pass");
+        let refused = prepare(&pushing.state, &crate::permit::Caller::User, dir, slot, Through::All, None, &hand, None).unwrap_err();
+        assert!(refused.contains("its review read older code"), "{case}: code the reviewer never read still waits for it: {refused}");
+        crate::review::forget_in(&pushing.state, &pushing.address);
+    }
+
+    #[test]
+    fn a_push_goes_out_when_its_own_clean_rebase_left_a_change_main_holds_already_out_of_the_diff() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let pushing = Pushing::new(&dir);
+        shared_file(&dir, &slot, &upstream);
+        std::fs::write(slot.path.join("m"), "one\n2\n3\n4\n5\n6\n7\n8\n9\nten\n").unwrap();
+        git(&slot.path, &["commit", "--quiet", "-am", "last line of m"]).unwrap();
+        std::fs::write(slot.path.join("m"), "one\n2\n3\n4\nfive\n6\n7\n8\n9\nten\n").unwrap();
+        std::fs::write(slot.path.join("d"), "d, with five").unwrap();
+        git(&slot.path, &["commit", "--quiet", "-am", "middle line of m"]).unwrap();
+        passed(&pushing, &slot, &upstream);
+        upstream_commit(&dir, "m", "1\n2\n3\n4\nfive\n6\n7\n8\n9\n10\n", "the same middle line of m");
+        pushes_with_its_pass(&pushing, &dir, &slot, &upstream, "main made the same edit");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_push_goes_out_when_its_own_clean_rebase_dropped_a_commit_main_took_in() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let pushing = Pushing::new(&dir);
+        shared_file(&dir, &slot, &upstream);
+        let first = git(&slot.path, &["rev-parse", "HEAD"]).unwrap();
+        std::fs::write(slot.path.join("m"), "one, again\n2\n3\n4\n5\n6\n7\n8\n9\n10\n").unwrap();
+        git(&slot.path, &["commit", "--quiet", "-am", "first line of m again"]).unwrap();
+        passed(&pushing, &slot, &upstream);
+        for sha in [git(&slot.path, &["rev-parse", &format!("{first}^")]).unwrap(), first] {
+            pick(&dir, &sha);
+        }
+        git(&dir, &["push", "--quiet", "origin", "HEAD"]).unwrap();
+        pushes_with_its_pass(&pushing, &dir, &slot, &upstream, "its first commits landed under other shas");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_push_goes_out_when_its_own_rebase_joined_the_release_notes_and_the_diff_reads_otherwise() {
+        let (dir, origin, slot, upstream) = notes_on_both_sides("- the task's fix\n", "- main's fix\n");
+        let pushing = Pushing::new(&dir);
+        std::fs::write(slot.path.join("a"), "a, by both").unwrap();
+        std::fs::write(slot.path.join("d"), "d, with a").unwrap();
+        git(&slot.path, &["commit", "--quiet", "-am", "a and d"]).unwrap();
+        passed(&pushing, &slot, &upstream);
+        upstream_commit(&dir, "a", "a, by both", "the same a");
+        pushes_with_its_pass(&pushing, &dir, &slot, &upstream, "notes on both sides, and main made the same edit");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_push_goes_out_when_its_own_clean_rebase_followed_a_file_main_renamed() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let pushing = Pushing::new(&dir);
+        shared_file(&dir, &slot, &upstream);
+        passed(&pushing, &slot, &upstream);
+        git(&dir, &["mv", "m", "n"]).unwrap();
+        upstream_commit(&dir, "elsewhere", "x", "m is n now");
+        pushes_with_its_pass(&pushing, &dir, &slot, &upstream, "main renamed the file");
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_resolved_conflict_is_code_the_reviewer_never_read() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let pushing = Pushing::new(&dir);
+        shared_file(&dir, &slot, &upstream);
+        let reviewed = passed(&pushing, &slot, &upstream);
+        upstream_commit(&dir, "m", "uno\n2\n3\n4\n5\n6\n7\n8\n9\n10\n", "first line of m on main");
+        assert!(matches!(update(&slot.path, &upstream).unwrap(), Updated::Conflict(_)));
+        git(&slot.path, &["rebase", "--quiet", "-X", "theirs", &upstream]).unwrap();
+        std::fs::write(slot.path.join("m"), "one, uno\n2\n3\n4\n5\n6\n7\n8\n9\n10\n").unwrap();
+        git(&slot.path, &["commit", "--quiet", "--amend", "-a", "--no-edit"]).unwrap();
+        assert!(!same_code(&slot.path, &upstream, &reviewed, &git(&slot.path, &["rev-parse", "HEAD"]).unwrap()));
+        crate::review::forget_in(&pushing.state, &pushing.address);
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn an_approval_and_an_accepted_commit_stand_after_a_clean_rebase_that_changed_a_commits_diff() {
+        use crate::permit::Caller;
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let pushing = Pushing::new(&dir);
+        shared_file(&dir, &slot, &upstream);
+        crate::permit::set_task_in(&pushing.state, &pushing.address, true).unwrap();
+        passed(&pushing, &slot, &upstream);
+        for open in crate::tasks::accept::open_commits(&slot.path, &upstream).unwrap() {
+            crate::tasks::accept::set_in(&pushing.state, &pushing.address, &open.key, true).unwrap();
+        }
+        git(&dir, &["mv", "m", "n"]).unwrap();
+        upstream_commit(&dir, "elsewhere", "x", "m is n now");
+        let (_, hand) = handed();
+        let prepared = prepare(&pushing.state, &Caller::Lead, &dir, &slot, Through::All, None, &hand, None);
+        assert!(matches!(prepared, Ok(Prepared::Push(..))), "{prepared:?}");
+        assert!(approved(&slot.path, &upstream, &pushing.address), "the approval crossed the rebase");
+        let accepted = crate::tasks::accept::accepted_at(&pushing.state, &pushing.address, &slot.path, &upstream).unwrap();
+        assert!(accepted.len() == 2 && accepted.iter().all(|(_, accepted)| *accepted), "{accepted:?}");
+        commit(&slot.path, "later", "a commit after both");
+        assert!(!approved(&slot.path, &upstream, &pushing.address));
+        crate::tasks::accept::forget("billing", &dir);
+        crate::review::forget_in(&pushing.state, &pushing.address);
         cleanup(dir, origin, &slot);
     }
 

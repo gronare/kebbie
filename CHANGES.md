@@ -19,6 +19,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- A push you asked for goes out on its passed review when main changed the same files and the rebase had no conflict.
 - kebbie doctor and kebbie keeper --status say when the keeper still runs another kebbie than the one installed.
 - After an update the keeper moves to the new kebbie as soon as the routine under way is done.
 - The lead gets no notice that a task is blocked when the two just wrote to each other about it.

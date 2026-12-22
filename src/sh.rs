@@ -103,6 +103,11 @@ pub fn attempt(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<std::
     Ok(if done.code == Some(0) { Ok(done.stdout.trim().to_string()) } else { Err(done.stderr.trim().to_string()) })
 }
 
+// For a program whose exit code is an answer, as git merge-tree's 1 is a conflict.
+pub fn code_and_output(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<(Option<i32>, String)> {
+    output(program, args, cwd).map(|done| (done.code, done.stdout))
+}
+
 // Output as the program wrote it, for formats where a leading space is part of the first line.
 pub fn run_untrimmed(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<String> {
     let done = output(program, args, cwd)?;
