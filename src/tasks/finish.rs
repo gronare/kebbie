@@ -479,6 +479,7 @@ pub(super) fn forget_address(state: &Path, address: &str) {
     super::intent::forget_left_count(state, address);
     super::permitted::forget(state, address);
     super::stopped::forget(state, address);
+    super::lead_wait::forget(state, address);
     crate::phase::forget(state, address);
     crate::typing::forget_unsent(state, address);
     crate::recipe::forget_in(state, address);

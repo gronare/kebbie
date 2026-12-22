@@ -568,7 +568,12 @@ impl Item {
         if self.wants_you_now() {
             return Group::NeedsYou;
         }
-        if self.waits_on.is_some() && matches!(phase, Phase::Idle | Phase::Ready { .. } | Phase::Staged { .. } | Phase::NeedsYou(Why::Report | Why::Unreported | Why::NothingToPush | Why::Blocked)) {
+        let waits = match &self.waits_on {
+            Some(waits) if waits.after.is_empty() => matches!(phase, Phase::Idle | Phase::NeedsYou(Why::Blocked)),
+            Some(_) => matches!(phase, Phase::Idle | Phase::Ready { .. } | Phase::Staged { .. } | Phase::NeedsYou(Why::Report | Why::Unreported | Why::NothingToPush | Why::Blocked)),
+            None => false,
+        };
+        if waits {
             return Group::WaitingOn;
         }
         match phase {

@@ -471,11 +471,16 @@ fn opening(path: &Path, busy: bool, turn: bool, held: bool, waits: Option<String
     Opening::Window(Box::new(Opened { selected, card: report::card_for(path), tests: evidence::for_path(path), marks, commits, scroll: Scroll::default() }))
 }
 
+// A push goes out ahead of the tasks its task waits for; a wait for the lead orders no push.
+fn waited_past(item: &crate::status::Item) -> Option<String> {
+    item.waits_on.as_ref().filter(|waits| !waits.after.is_empty()).map(|waits| waits.line.clone())
+}
+
 impl App {
     // p reads the task's commits on a thread while a small window says so; esc closes it and what the thread finds is dropped.
     pub(super) fn open_push(&mut self, item: &crate::status::Item, path: PathBuf) {
         let (busy, turn, held) = (super::options::busy(item), item.turn_under_way(), item.held_by_uncommitted().is_some());
-        let waits = item.waits_on.as_ref().map(|waits| waits.line.clone());
+        let waits = waited_past(item);
         let (sender, read) = mpsc::channel();
         let reading = path.clone();
         thread::spawn(move || {
@@ -629,6 +634,16 @@ mod tests {
     use crate::evidence;
     use crate::report;
     use crate::tasks;
+
+    #[test]
+    fn the_window_warns_of_the_tasks_a_push_goes_out_before_and_not_of_a_wait_for_the_lead() {
+        let mut item = crate::status::tests::task(Some("idle"), Some("blocked"), 1);
+        let waits = |after: &[(&str, &str)]| crate::tasks::WaitsOn { after: after.iter().map(|(address, state)| (address.to_string(), state.to_string())).collect(), names: Vec::new(), line: "Waits.".to_string() };
+        item.waits_on = Some(waits(&[("rounding@api", "working")]));
+        assert_eq!(waited_past(&item).as_deref(), Some("Waits."));
+        item.waits_on = Some(waits(&[]));
+        assert_eq!(waited_past(&item), None);
+    }
 
     #[test]
     fn p_reads_the_commits_behind_a_small_window_that_esc_closes() {

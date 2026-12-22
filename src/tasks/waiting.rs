@@ -13,6 +13,7 @@ use crate::sh::Result;
 use super::after::{self, Dep, DepState, Facts, Known, Lock, and_list};
 use super::follow::Step;
 use super::intent::{self, Work};
+use super::lead_wait;
 use super::line::Turnstile;
 use super::pool::{find_task, slots, task_of};
 
@@ -99,9 +100,9 @@ pub(crate) fn recorded(state: &Path, address: &str) -> bool {
     load(state, address).is_some()
 }
 
-// Every check of whether a blocked task waits on something kebbie will end goes through here, so a new kind of wait kebbie ends is known to all of them.
+// Every check of whether a blocked task's wait is recorded, for kebbie or its lead to end, goes through here, so a new kind of wait is known to all of them.
 pub(crate) fn kebbie_ends(state: &Path, address: &str, now: u64, builds: &crate::builds::Queue) -> bool {
-    recorded(state, address) || crate::obstacle::shown_in(state, address).is_some() || super::park::load(state, address, now).is_some() || builds.runs(address, now)
+    recorded(state, address) || lead_wait::recorded(state, address) || crate::obstacle::shown_in(state, address).is_some() || super::park::load(state, address, now).is_some() || builds.runs(address, now)
 }
 
 #[cfg(test)]
@@ -113,7 +114,7 @@ pub(super) fn waited_on(state: &Path, address: &str) -> bool {
     all(state).iter().any(|wait| wait.on.iter().any(|dep| dep.address == address))
 }
 
-fn waiter(caller: &Caller) -> Result<&'static str> {
+pub(super) fn waiter(caller: &Caller) -> Result<&'static str> {
     match caller {
         Caller::User => Ok("user"),
         Caller::Lead => Ok("lead"),
@@ -121,7 +122,7 @@ fn waiter(caller: &Caller) -> Result<&'static str> {
     }
 }
 
-fn who(by: &str) -> &'static str {
+pub(super) fn who(by: &str) -> &'static str {
     match by {
         "lead" => "The lead",
         TASK => "This task's blocked report",
@@ -133,7 +134,8 @@ const TASK: &str = "task";
 
 // done: the task has nothing left to push, so a ready report's --after names what it waits for rather than what goes out before it.
 pub(crate) fn own(state: &Path, me: &str, repo: &Path, report: &messages::Report, done: bool) -> Result<String> {
-    own_in(state, me, repo, report, done, &|| after::known(state, &[repo.to_path_buf()]), messages::now())
+    let said = own_in(state, me, repo, report, done, &|| after::known(state, &[repo.to_path_buf()]), messages::now())?;
+    Ok(said + &lead_wait::reported(state, me, report))
 }
 
 // A task's blocked report that names tasks with --after records its wait, and a ready one with nothing left to push waits as a blocked one does, so kebbie rebases it and tells it and the lead once they are done; a wait the user or the lead set stands, and a later report that is not blocked ends the task's own.
@@ -265,8 +267,9 @@ fn cancel_push(state: &Path, wait: &Waiting) -> Option<String> {
 pub(crate) fn off_in(state: &Path, caller: &Caller, address: &str, tell: &mut dyn FnMut(&str, &str)) -> Result<String> {
     let by = waiter(&crate::permit::for_tasks(state, caller, &[address.to_string()]))?;
     let _lock = Lock::in_dir(&dir(state), true);
+    let ended = lead_wait::load(state, address).map(|wait| lead_wait::off_in(state, by, &wait, tell));
     let Some(wait) = load(state, address) else {
-        return Notice::new(Tone::NotNow, "It waits for nothing").detail("task", address).err();
+        return ended.unwrap_or_else(|| Notice::new(Tone::NotNow, "It waits for nothing").detail("task", address).err());
     };
     forget(state, &wait);
     tell(address, &format!("{} took this task off its wait for {}: go on without waiting for {}.", who(by), wait.names(), if wait.on.len() == 1 { "it" } else { "them" }));
@@ -474,37 +477,45 @@ pub(crate) fn shown_line(wait: &Waiting, facts: &Facts) -> String {
 }
 
 fn listing(state: &Path, log: &[Message]) -> String {
-    let waits = all(state);
-    if waits.is_empty() {
-        return "No task waits for another.".to_string();
+    let (waits, on_lead) = (all(state), lead_wait::all(state));
+    if waits.is_empty() && on_lead.is_empty() {
+        return "No task waits for another or for the lead.".to_string();
     }
     let facts = Facts::with_repos(state, log, &repos_of(&waits));
-    waits.iter().map(|wait| shown_line(wait, &facts)).collect::<Vec<_>>().join("\n")
+    waits.iter().map(|wait| shown_line(wait, &facts)).chain(on_lead.iter().map(lead_wait::shown_line)).collect::<Vec<_>>().join("\n")
 }
 
-pub fn command(cwd: &Path, name: Option<&str>, on: &[&str], off: bool, then: &[String]) -> Result<String> {
+pub fn command(cwd: &Path, name: Option<&str>, on: &[&str], on_lead: Option<&str>, off: bool, then: &[String]) -> Result<String> {
     let state = crate::lead::state_dir()?;
     let Some(name) = name else { return Ok(listing(&state, &messages::load())) };
     let (repo, address) = address_at(cwd, name)?;
     let caller = crate::permit::caller();
     if off {
-        if !on.is_empty() || !then.is_empty() {
+        if !on.is_empty() || on_lead.is_some() || !then.is_empty() {
             return Err("kebbie wait --off takes the task's name only".to_string());
         }
         return off_in(&state, &caller, &address, &mut |to, text| tell_task(to, text));
     }
+    if let Some(what) = on_lead {
+        if !on.is_empty() || !then.is_empty() {
+            return Err("kebbie wait --on-lead takes the task's name and what it waits for only".to_string());
+        }
+        return lead_wait::set_in(&state, &caller, &address, what, &mut |to, text| tell_task(to, text));
+    }
     if on.is_empty() {
-        return match load(&state, &address) {
-            Some(wait) => Ok(shown_line(&wait, &Facts::with_repos(&state, &messages::load(), &repos_of(std::slice::from_ref(&wait))))),
-            None => Ok(format!("{address} waits for nothing: kebbie wait {} --on <task[@repo]> makes it wait.", task_part(&address))),
-        };
+        let waits = load(&state, &address).map(|wait| shown_line(&wait, &Facts::with_repos(&state, &messages::load(), &repos_of(std::slice::from_ref(&wait)))));
+        let shown: Vec<String> = waits.into_iter().chain(lead_wait::load(&state, &address).as_ref().map(lead_wait::shown_line)).collect();
+        return Ok(match shown.is_empty() {
+            true => format!("{address} waits for nothing: kebbie wait {task} --on <task[@repo]>, or --on-lead \"<what>\", makes it wait.", task = task_part(&address)),
+            false => shown.join("\n"),
+        });
     }
     let known = after::known(&state, std::slice::from_ref(&repo));
     let then = then.join(" ");
     wait_in(&state, &caller, &Asked { address: &address, repo: &repo, on, then: Some(then.as_str()).filter(|then| !then.trim().is_empty()) }, &known, messages::now(), &mut |to, text| tell_task(to, text))
 }
 
-// What a waiting task's row shows: each task it waits for with that task's state, and what ends the wait.
+// What a waiting task's row shows: each task it waits for with that task's state, none when it waits for the lead, and what ends the wait.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WaitsOn {
     pub after: Vec<(String, String)>,
@@ -543,6 +554,10 @@ pub(crate) fn mark(state: &Path, log: &[Message], items: &mut [crate::status::It
         for item in items.iter_mut().filter(|item| item.git.is_some()) {
             item.waits_on = shown.iter().find(|(waiter, _)| *waiter == address(item)).map(|(_, waits)| waits.clone());
         }
+    }
+    let on_lead = lead_wait::all(state);
+    for item in items.iter_mut().filter(|item| item.git.is_some() && item.waits_on.is_none()) {
+        item.waits_on = on_lead.iter().find(|wait| wait.address == address(item)).map(lead_wait::waits_on);
     }
     let waiting: Vec<(String, String, Vec<String>)> = items.iter().filter_map(|item| {
         let on: Vec<String> = match (&item.waits_on, &item.queued) {

@@ -27,6 +27,7 @@ mod stage;
 mod started;
 mod stopped;
 pub(crate) mod unblocked;
+mod lead_wait;
 mod waiting;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -77,6 +78,7 @@ pub(crate) use started::{link, started_items, started_links};
 pub(crate) use promise::{EVERY as PROMISES_EVERY, command as promise, first_prompt_line as promises_first_line, FIRST_LINE_KEEPS as PROMISES_KEEP, list as promises, overdue_line as promises_overdue_line, overdue_now as promises_overdue, tick as promises_tick};
 #[cfg(test)]
 pub(crate) use waiting::save_for_test as waiting_save_for_test;
+pub(crate) use lead_wait::lead_knows;
 pub(crate) use blocked::{EVERY as BLOCKED_EVERY, tick as blocked_tick};
 #[cfg(test)]
 pub(crate) use blocked::WAIT as BLOCKED_WAIT;

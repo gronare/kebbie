@@ -211,7 +211,7 @@ pub(super) fn verdict(state: &Path, slot: &Slot, address: &str, upstream: &str, 
     if kept_open(state, address) || rebase_in_progress(&slot.path) || !(landed(&slot.path, upstream)? || (seen.done.is_some() && missing_from(&slot.path, upstream)?.is_empty())) {
         return Ok(Verdict::Open);
     }
-    if super::waiting::recorded(state, address) {
+    if super::waiting::recorded(state, address) || super::lead_wait::recorded(state, address) {
         return Ok(Verdict::Open);
     }
     if crate::ci::pushing(state, address, messages::now()) {

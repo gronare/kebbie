@@ -377,6 +377,10 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
                                   green, the keeper rebases it and tells its Claude what landed and what to do, and a
                                   dropped one is told to it; --off ends the wait; without --on, what it waits for, and
                                   without a name, every wait; yours, or the lead's on your word
+  kebbie wait <name> --on-lead \"<what>\"
+                                  record that a running task waits for the lead, such as its turn on a shared machine: it
+                                  shows under Waiting on until --off, which tells it to go on, or its next report that is
+                                  not blocked
   kebbie promise \"<what you will do>\" [--after <task[@repo]>] [--at <time>] [--answered <task>]
                                   the lead's promise, kept by kebbie: every condition given must hold (a task landed,
                                   CI green where kebbie watches it; a time; the user's answer to the task's open
@@ -646,7 +650,7 @@ impl Arguments {
                 arguments.positionals.extend(input.by_ref());
                 break;
             }
-            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--mock", "--open-question", "--image", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--test-url", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note", "--project", "--host", "--port"].contains(&argument.as_str()) {
+            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--mock", "--open-question", "--image", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--test-url", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--on-lead", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note", "--project", "--host", "--port"].contains(&argument.as_str()) {
                 arguments.values.push((argument, input.next().unwrap_or_default()));
             } else if argument.starts_with('-') {
                 arguments.flags.push(argument);
@@ -951,7 +955,7 @@ fn run(arguments: &Arguments) -> Result<String> {
         Some("unpark") => tasks::unpark(&cwd, name),
         Some("promise") => arguments.only("promise", &["--after", "--at", "--answered"]).and_then(|_| tasks::promise(arguments.rest(1), &arguments.values_of("--after"), arguments.value("--at"), arguments.value("--answered"))),
         Some("promises") => arguments.only("promises", &[]).and_then(|_| tasks::promises()),
-        Some("wait") => tasks::wait(&cwd, name, &arguments.values_of("--on"), arguments.flag("--off"), arguments.rest(2)),
+        Some("wait") => tasks::wait(&cwd, name, &arguments.values_of("--on"), arguments.value("--on-lead"), arguments.flag("--off"), arguments.rest(2)),
         Some("push") if arguments.flag("--cancel") => tasks::cancel_push(&cwd, name),
         Some("push") => tasks::push(&cwd, name, arguments.value("--through"), arguments.value("--through").is_some(), arguments.flag("--anyway"), arguments.value("--to")),
         Some("try") if arguments.flag("--off") => tasks::unstage(&cwd, name),

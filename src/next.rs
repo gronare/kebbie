@@ -305,7 +305,7 @@ fn open(items: &[Item], item: &Item) -> Open {
             let waits = queued.and_then(|queued| waits_for(&queued.after)).or_else(|| queued.and_then(|queued| queued.at.clone()).map(|at| format!("starts {at}"))).unwrap_or_else(|| before_dot(item.waiting().unwrap_or("waits to start")));
             ("queued".to_string(), waits)
         }
-        Group::WaitingOn => ("waiting on another task".to_string(), item.waits_on.as_ref().and_then(|waits| waits_for(&waits.after)).unwrap_or_else(|| item.summary_on(crate::status::Surface::User))),
+        Group::WaitingOn => (if item.waits_on.as_ref().is_some_and(|waits| waits.after.is_empty()) { "waiting on the lead" } else { "waiting on another task" }.to_string(), item.waits_on.as_ref().and_then(|waits| waits_for(&waits.after)).unwrap_or_else(|| item.summary_on(crate::status::Surface::User))),
         Group::Parked => ("parked".to_string(), reported(item).unwrap_or_else(|| "nothing until it comes back".to_string())),
         Group::NeedsYou => ("fixing red CI".to_string(), format!("its {} has the failing log", item.agent.as_ref().map_or("agent", |agent| agent.kind.name()))),
         Group::Working | Group::Idle if item.agent.as_ref().is_some_and(|agent| agent.status == "blocked") => ("blocked".to_string(), reported(item).unwrap_or_else(|| item.summary_on(crate::status::Surface::User))),

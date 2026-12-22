@@ -7,7 +7,7 @@ use crate::messages::{self, Message};
 pub const EVERY: u64 = 60;
 pub const WAIT: u64 = 30 * 60;
 
-// A blocked task kebbie cannot end the wait of (no recorded wait, obstacle, park or build slot) goes under Needs you after WAIT, and its lead hears why.
+// A blocked task kebbie cannot end the wait of (no recorded wait for a task or the lead, obstacle, park or build slot) goes under Needs you after WAIT, and its lead hears why.
 pub fn tick(state: &Path) -> Vec<String> {
     let now = messages::now();
     let idle = idle_since(state, now);
@@ -29,7 +29,7 @@ fn tick_in(state: &Path, now: u64, idle: &[String], reports: &HashMap<String, Me
         if super::kebbie_ends_wait(state, address, now, builds) || !crate::phase::blocked_too_long(state, address, report.at, now, WAIT) {
             continue;
         }
-        let text = format!("{address} has been blocked for {} on a wait kebbie cannot end: {}. kebbie now shows it under Needs you. Answer it, or when it waits on a task record that with `kebbie wait {} --on <task[@repo]>`.", crate::keeper::span(now.saturating_sub(report.at)), report.text, crate::peers::task_part(address));
+        let text = format!("{address} has been blocked for {} on a wait kebbie cannot end: {}. kebbie now shows it under Needs you. Answer it, or record what it waits on: a task with `kebbie wait {task} --on <task[@repo]>`, its turn or your go with `kebbie wait {task} --on-lead \"<what>\"`.", crate::keeper::span(now.saturating_sub(report.at)), report.text, task = crate::peers::task_part(address));
         tell(address, &text);
         notes.push(format!("{address} blocked past {}", crate::keeper::span(WAIT)));
     }
@@ -85,7 +85,7 @@ mod tests {
         drop(tell);
         assert_eq!(told.len(), 1);
         assert_eq!(told[0].0, address);
-        assert!(told[0].1.contains("blocked for 30m") && told[0].1.contains("review asks for changes only the lead can make") && told[0].1.contains("kebbie wait billing --on"), "{}", told[0].1);
+        assert!(told[0].1.contains("blocked for 30m") && told[0].1.contains("review asks for changes only the lead can make") && told[0].1.contains("kebbie wait billing --on <task[@repo]>") && told[0].1.contains("kebbie wait billing --on-lead"), "{}", told[0].1);
         crate::phase::record(&state, address, "lead", &Event::Resumed);
         assert_eq!(phase(&state, address), Phase::Working, "a decision delivered takes it up again");
         std::fs::remove_dir_all(state).unwrap();
