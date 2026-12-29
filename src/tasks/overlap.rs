@@ -35,7 +35,7 @@ fn mentions(prompt: &str) -> Vec<Mention> {
         let word = word.split_once(':').filter(|(_, line)| !line.starts_with(':') && line.chars().all(|character| character.is_ascii_digit() || character == ':')).map_or(word, |(file, _)| file);
         let mention = if word.contains("::") {
             module_of(word).map(Mention::Module)
-        } else if word.contains("://") || word.starts_with('-') {
+        } else if word.contains("://") || word.starts_with("vault:") || word.starts_with('-') {
             None
         } else if word.contains('/') {
             let path = word.trim_start_matches("./").trim_end_matches('/');
@@ -50,15 +50,14 @@ fn mentions(prompt: &str) -> Vec<Mention> {
     found
 }
 
-// A git ref such as origin/main or prose such as and/or names no file: a slash word counts when it has an extension or starts in one of the repo's directories, a module when src/ has it.
-fn real(mention: &Mention, tracked: &[String]) -> bool {
+// Only what the repo has names a file: a vault note, a git ref or prose such as and/or matches nothing in it; a new file counts by the repo folder it goes in.
+fn real(mention: &Mention, files: &[&str]) -> bool {
     match mention {
-        Mention::Path(path) if path.contains('/') => {
-            let (top, last) = (path.split('/').next().unwrap_or_default(), path.rsplit('/').next().unwrap_or_default());
-            has_extension(last) || tracked.iter().any(|file| file.starts_with(&format!("{top}/")))
+        Mention::Path(path) => {
+            let folder = path.split_once('/').map(|(top, _)| format!("{top}/"));
+            files.iter().any(|file| path_meets(file, path) || folder.as_deref().is_some_and(|folder| file.starts_with(folder)))
         }
-        Mention::Path(_) => true,
-        Mention::Module(module) => tracked.iter().any(|file| file == &format!("src/{module}.rs") || file.starts_with(&format!("src/{module}/"))),
+        Mention::Module(module) => files.iter().any(|file| *file == format!("src/{module}.rs") || file.starts_with(&format!("src/{module}/"))),
     }
 }
 
@@ -66,8 +65,8 @@ fn has_extension(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(stem, ext)| stem.len() > 1 && !ext.is_empty() && ext.len() <= 5 && ext.chars().all(|character| character.is_ascii_alphabetic()))
 }
 
-fn real_mentions(prompt: &str, tracked: &[String]) -> Vec<Mention> {
-    mentions(prompt).into_iter().filter(|mention| real(mention, tracked)).collect()
+fn real_mentions(prompt: &str, repo_files: &[&str]) -> Vec<Mention> {
+    mentions(prompt).into_iter().filter(|mention| real(mention, repo_files)).collect()
 }
 
 fn module_of(path: &str) -> Option<String> {
@@ -103,8 +102,8 @@ fn shared_name(mine: &Mention, theirs: &Mention) -> Option<String> {
     }
 }
 
-fn shared(mine: &[Mention], files: &[String], prompt: &str, tracked: &[String]) -> Vec<String> {
-    let theirs = real_mentions(prompt, tracked);
+fn shared(mine: &[Mention], files: &[String], prompt: &str, repo_files: &[&str]) -> Vec<String> {
+    let theirs = real_mentions(prompt, repo_files);
     let mut shared: Vec<String> = files.iter().filter(|file| mine.iter().any(|mention| touches(mention, file))).cloned().collect();
     for name in mine.iter().flat_map(|mention| theirs.iter().filter_map(move |other| shared_name(mention, other))) {
         if !shared.iter().any(|known| path_meets(known, &name) || name.strip_suffix("::").is_some_and(|module| file_module(known).as_deref() == Some(module))) {
@@ -125,14 +124,16 @@ pub(crate) fn behind(me: &str, prompt: &str, repo: &Path, known: &Known) -> Vec<
         return Vec::new();
     }
     let tracked = known.tracked.get(repo).map(Vec::as_slice).unwrap_or_default();
-    let mentions = real_mentions(prompt, tracked);
+    let changed = known.running.iter().filter(|running| running.repo == repo).flat_map(|running| running.files.iter());
+    let repo_files: Vec<&str> = tracked.iter().chain(changed).map(String::as_str).collect();
+    let mentions = real_mentions(prompt, &repo_files);
     if mentions.is_empty() {
         return Vec::new();
     }
     let running = known.running.iter().filter(|running| running.repo == repo && task_part(&running.address) != mine)
-        .map(|running| (Dep { address: running.address.clone(), repo: running.repo.clone() }, shared(&mentions, &running.files, &running.prompt, tracked)));
+        .map(|running| (Dep { address: running.address.clone(), repo: running.repo.clone() }, shared(&mentions, &running.files, &running.prompt, &repo_files)));
     let queued = known.waits.iter().filter(|wait| wait.repo == repo)
-        .map(|wait| (Dep { address: wait.address(), repo: wait.repo.clone() }, shared(&mentions, &[], &wait.prompt, tracked)));
+        .map(|wait| (Dep { address: wait.address(), repo: wait.repo.clone() }, shared(&mentions, &[], &wait.prompt, &repo_files)));
     running.chain(queued).filter(|(_, shared)| !shared.is_empty()).map(|(dep, shared)| Behind { dep, shared }).collect()
 }
 
@@ -200,6 +201,10 @@ mod tests {
         Known { open: running.iter().map(|running| Dep { address: running.address.clone(), repo: running.repo.clone() }).collect(), waits: Vec::new(), ends: HashMap::new(), running, tracked: HashMap::from([(PathBuf::from("/repos/kebbie"), TREE.map(String::from).to_vec())]) }
     }
 
+    fn queued(task: &str, prompt: &str) -> super::super::after::Wait {
+        super::super::after::Wait { task: task.into(), repo: PathBuf::from("/repos/kebbie"), after: Vec::new(), prompt: prompt.into(), mode: None, profile: None, backlog: None, by: super::super::intent::By::Lead, at: 1, blocked: None, gone_since: None, why: None, starts_at: None, out_of_the_way: Vec::new(), notes: Vec::new() }
+    }
+
     const TREE: [&str; 7] = ["src/status.rs", "src/notify.rs", "src/board/view.rs", "src/tasks/mod.rs", "src/tasks/after.rs", "docs/tutorial.md", "docs/how-to/push.md"];
 
     fn addresses(found: &[Behind]) -> Vec<&str> {
@@ -237,7 +242,7 @@ mod tests {
     #[test]
     fn a_queued_task_on_the_same_files_is_waited_for_too() {
         let mut known = known(Vec::new());
-        known.waits.push(super::super::after::Wait { task: "queued".into(), repo: PathBuf::from("/repos/kebbie"), after: Vec::new(), prompt: "Count faults in src/status.rs".into(), mode: None, profile: None, backlog: None, by: super::super::intent::By::Lead, at: 1, blocked: None, gone_since: None, why: None, starts_at: None, out_of_the_way: Vec::new(), notes: Vec::new() });
+        known.waits.push(queued("queued", "Count faults in src/status.rs"));
         let found = behind("next@kebbie", "Show src/status.rs on the board", Path::new("/repos/kebbie"), &known);
         assert_eq!(addresses(&found), ["queued@kebbie"]);
     }
@@ -260,6 +265,29 @@ mod tests {
         }
         assert_eq!(addresses(&behind("third@kebbie", "Rebase onto origin/main and fix docs/how-to/ and crate::tasks", Path::new("/repos/kebbie"), &self::known(vec![running("first@kebbie", &[], "Fix docs/how-to/ on origin/main")]))), ["first@kebbie"], "a directory the repo has still counts");
         assert_eq!(why(&behind("third@kebbie", "Fix docs/how-to/ on origin/main", Path::new("/repos/kebbie"), &self::known(vec![running("first@kebbie", &[], "Fix docs/how-to/ on origin/main")]))), "both change docs/how-to");
+    }
+
+    #[test]
+    fn a_note_or_file_outside_the_repo_named_by_two_prompts_queues_neither() {
+        let repo = Path::new("/repos/kebbie");
+        for note in ["Projects/audit.md", "vault:Projects/audit.md", "vault:audit.md", "audit.md", "Projects/my audit.md", "vault:docs/audit.md", "Areas/web/audit.md:12"] {
+            let mut known = known(vec![running("first@kebbie", &[], &format!("Read {note}, then fix src/status.rs"))]);
+            assert!(behind("second@kebbie", &format!("Read `{note}`, then fix src/notify.rs"), repo, &known).is_empty(), "{note}");
+            assert_eq!(said(&behind("third@kebbie", &format!("Read {note}, then fix status.rs"), repo, &known)), "behind first@kebbie: both change src/status.rs", "{note}");
+            known.waits.push(queued("waiting", &format!("Read {note}")));
+            assert!(behind("second@kebbie", &format!("Read {note}, then fix src/notify.rs"), repo, &known).is_empty(), "{note} in a queued prompt");
+        }
+        assert!(!names_files("Read vault:Projects/audit.md"));
+    }
+
+    #[test]
+    fn a_file_the_repo_lacks_counts_in_its_folders_or_once_a_running_task_has_it() {
+        let repo = Path::new("/repos/kebbie");
+        let found = |theirs: Running, prompt: &str| said(&behind("second@kebbie", prompt, repo, &known(vec![theirs])));
+        assert_eq!(found(running("first@kebbie", &[], "Add src/tasks/fresh.rs"), "Call src/tasks/fresh.rs"), "behind first@kebbie: both change src/tasks/fresh.rs");
+        assert_eq!(found(running("first@kebbie", &["tools/fresh.py"], ""), "Fix fresh.py"), "behind first@kebbie: both change tools/fresh.py");
+        assert_eq!(found(running("first@kebbie", &["tools/fresh.py"], ""), "Fix tools/fresh.py"), "behind first@kebbie: both change tools/fresh.py");
+        assert_eq!(found(running("first@kebbie", &[], "Fix tasks/after.rs"), "Fix tasks/after.rs"), "behind first@kebbie: both change tasks/after.rs", "the end of a tracked path counts");
     }
 
     #[test]
