@@ -132,10 +132,32 @@ pub(super) fn build_folders(repo: &Path) -> Vec<String> {
 }
 
 // The build output and the landed agent worktrees go once the task's work is on upstream; the line says what went and which agent worktrees stayed.
-pub(super) fn tidy(repo: &Path, worktree: &Path, upstream: &str, folders: &[String]) -> Option<String> {
-    let mut removed: Vec<(String, u64)> = clean_build_output(worktree, folders).into_iter().map(|(folder, bytes)| (format!("{folder}/"), bytes)).collect();
-    let (agents, kept) = super::agent_worktrees::clean(repo, upstream);
+fn tidy(repo: &Path, worktree: &Path, upstream: &str, folders: &[String]) -> Option<String> {
+    tidied(repo, upstream, clean_build_output(worktree, folders), Vec::new())
+}
+
+// A pushed task whose session stays open may still build, so its build output stays then, until the close removes it; what may go is worked out before the check, so nothing slow sits between the check and the removal.
+pub(super) fn tidy_open(repo: &Path, worktree: &Path, address: &str, upstream: &str, folders: &[String], procs: &Path) -> Option<String> {
+    sweep_aside(worktree);
+    let output = removable(worktree, folders);
+    let why = if crate::disk_trim::building_in(&crate::builds::current(), address) {
+        Some("its task builds there")
+    } else if !procs.is_dir() {
+        Some("kebbie cannot see what runs there")
+    } else {
+        crate::disk_trim::in_use(worktree, false, procs).then_some("a program runs in the worktree")
+    };
+    match why {
+        Some(why) => tidied(repo, upstream, Vec::new(), output.iter().map(|folder| format!("{folder}/ ({why})")).collect()),
+        None => tidied(repo, upstream, remove(worktree, output), Vec::new()),
+    }
+}
+
+fn tidied(repo: &Path, upstream: &str, output: Vec<(String, u64)>, mut kept: Vec<String>) -> Option<String> {
+    let mut removed: Vec<(String, u64)> = output.into_iter().map(|(folder, bytes)| (format!("{folder}/"), bytes)).collect();
+    let (agents, stayed) = super::agent_worktrees::clean(repo, upstream);
     removed.extend(agents);
+    kept.extend(stayed);
     let went = (!removed.is_empty()).then(|| format!("removed {}", removed.iter().map(|(what, bytes)| format!("{what} ({})", size(*bytes))).collect::<Vec<_>>().join(", ")));
     let stayed = (!kept.is_empty()).then(|| format!("kept {}", kept.join(", ")));
     let said: Vec<String> = went.into_iter().chain(stayed).collect();
@@ -226,23 +248,42 @@ pub(super) fn run_release(command: &str, worktree: &Path, ceiling: std::time::Du
 
 // Only output git ignores and tracks nothing in is removed, and target only in a Rust worktree; a symlink is never followed.
 pub(crate) fn clean_build_output(worktree: &Path, folders: &[String]) -> Vec<(String, u64)> {
-    let mut removed = Vec::new();
-    for folder in folders {
-        let path = worktree.join(folder);
-        if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) || (folder == "target" && !worktree.join("Cargo.toml").is_file()) {
-            continue;
+    sweep_aside(worktree);
+    remove(worktree, removable(worktree, folders))
+}
+
+const ASIDE: &str = "kebbie-removed.";
+
+// A removal cut off after its rename leaves gigabytes in the worktree's git folder, where nothing else looks for them, so every cleanup begins by finishing it.
+fn sweep_aside(worktree: &Path) {
+    let Some(entries) = crate::repo::git_dir_of(worktree).and_then(|own| std::fs::read_dir(own).ok()) else { return };
+    for entry in entries.flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with(ASIDE)) {
+        let _ = std::fs::remove_dir_all(entry.path());
+    }
+}
+
+fn removable(worktree: &Path, folders: &[String]) -> Vec<String> {
+    folders.iter().filter(|folder| {
+        if !std::fs::symlink_metadata(worktree.join(folder)).is_ok_and(|meta| meta.is_dir()) || (*folder == "target" && !worktree.join("Cargo.toml").is_file()) {
+            return false;
         }
         let tracked = git(worktree, &["ls-files", "--", folder]).map(|files| !files.is_empty()).unwrap_or(true);
-        let ignored = crate::sh::succeeds("git", &["check-ignore", "--quiet", &format!("{folder}/")], Some(worktree));
-        if tracked || !ignored {
-            continue;
-        }
+        !tracked && crate::sh::succeeds("git", &["check-ignore", "--quiet", &format!("{folder}/")], Some(worktree))
+    }).cloned().collect()
+}
+
+// Each folder leaves the worktree in one rename into the worktree's git folder before the slow deletion, so a build that starts meanwhile makes a folder of its own; on another disk, where it cannot be renamed, it is deleted in place.
+fn remove(worktree: &Path, folders: Vec<String>) -> Vec<(String, u64)> {
+    let own = crate::repo::git_dir_of(worktree);
+    let moved: Vec<(String, PathBuf)> = folders.into_iter().enumerate().map(|(at, folder)| {
+        let path = worktree.join(&folder);
+        let gone = own.as_ref().map(|own| own.join(format!("{ASIDE}{at}"))).filter(|gone| std::fs::rename(&path, gone).is_ok());
+        (folder, gone.unwrap_or(path))
+    }).collect();
+    moved.into_iter().filter_map(|(folder, path)| {
         let bytes = bytes_in(&path);
-        if std::fs::remove_dir_all(&path).is_ok() {
-            removed.push((folder.clone(), bytes));
-        }
-    }
-    removed
+        std::fs::remove_dir_all(&path).is_ok().then_some((folder, bytes))
+    }).collect()
 }
 
 pub(crate) fn bytes_in(path: &Path) -> u64 {
@@ -423,6 +464,15 @@ mod tests {
         assert!(worktree.join("target/debug/kebbie").exists() && worktree.join("dist/bundle.js").exists() && worktree.join("build/out.o").exists() && worktree.join("node_modules/left-pad/index.js").exists());
         std::fs::write(worktree.join("Cargo.toml"), "[package]\n").unwrap();
         assert_eq!(clean_build_output(worktree, &[]), [], "[] keeps everything");
+        let aside = crate::repo::git_dir_of(worktree).unwrap().join(format!("{ASIDE}0"));
+        assert_eq!(clean_build_output(worktree, &all), [("target".to_string(), 3000)]);
+        assert!(!aside.exists(), "the folder moved aside is deleted too");
+        write(&aside.join("left"), 7);
+        assert_eq!(clean_build_output(worktree, &all), []);
+        assert!(!aside.exists(), "what a removal cut off midway left goes at the next cleanup, though no target is there");
+        write(&worktree.join("target/debug/kebbie"), 3000);
+        let unseen = tidy_open(&dir, worktree, "billing@app", "origin/main", &all, &dir.join("no-proc"));
+        assert!(unseen.is_some_and(|said| said.contains("kept target/ (kebbie cannot see what runs there)")) && worktree.join("target/debug/kebbie").exists());
         assert_eq!(clean_build_output(worktree, &all), [("target".to_string(), 3000)]);
         assert!(!worktree.join("target").exists() && worktree.join("dist/keep.js").exists());
         let outside = dir.with_extension("outside");

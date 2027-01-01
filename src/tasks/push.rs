@@ -952,7 +952,7 @@ pub(super) fn deliver(repo: &Path, slot: &Slot, upstream: &str, through: Through
     let (vault, log) = after_push(state, repo, slot, &address, &task, &went, &crate::vault_cli::detect);
     let followed = crate::report::check_in(state, &address).is_some() || staged.check.is_some() || crate::verify_after::load(state, &address).is_some();
     let full = !went.keep_open && !followed;
-    let tidy = || full.then(|| super::pool::tidy(repo, &slot.path, upstream, &super::pool::build_folders(repo))).flatten().unwrap_or_default();
+    let tidy = || full.then(|| super::pool::tidy_open(repo, &slot.path, &address, upstream, &super::pool::build_folders(repo), Path::new("/proc"))).flatten().unwrap_or_default();
     let Went { sha, keep_open, rest, pushed, note, target, .. } = went;
     let main = main_of(upstream);
     let logged = log.as_ref().map(crate::task_note::logged_text).unwrap_or_default();
@@ -1625,6 +1625,41 @@ mod tests {
         cleanup(dir, origin, &slot);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_push_keeps_the_build_output_while_the_tasks_build_holds_a_slot_waits_for_one_or_runs_on_without() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("builds");
+        upstream_commit(&dir, ".gitignore", "target/\n", "ignore target");
+        upstream_commit(&dir, "Cargo.toml", "[package]\n", "a Rust repo");
+        git(&slot.path, &["rebase", "--quiet", &upstream]).unwrap();
+        std::fs::create_dir_all(slot.path.join("target/debug")).unwrap();
+        std::fs::write(slot.path.join("target/debug/app"), "built").unwrap();
+        let state = state_of(&dir);
+        let address = crate::peers::address("builds", &name_of(&dir));
+        let pushed = || {
+            let head = commit(&slot.path, "more", &crate::messages::new_id("more"));
+            deliver(&dir, &slot, &upstream, Through::All, &Out { sha: head, rebased: false, to: None }, "the user", &state, &watching).unwrap()
+        };
+        let kept = |said: &str, when: &str| assert!(slot.path.join("target/debug/app").exists() && !said.contains("removed target/") && said.contains("kept target/ (its task builds there)"), "{when}: {said}");
+
+        crate::builds::hold_slot(&address, messages::now());
+        kept(&pushed(), "the build holds a slot");
+        crate::builds::forget_holder(&address);
+        crate::builds::line_up(&address);
+        kept(&pushed(), "the build waits for a slot");
+        crate::builds::forget(&address);
+        let mut outlasting = std::process::Command::new("sleep").arg("600").current_dir(&slot.path).spawn().unwrap();
+        let said = pushed();
+        outlasting.kill().unwrap();
+        outlasting.wait().unwrap();
+        assert!(slot.path.join("target/debug/app").exists() && said.contains("kept target/ (a program runs in the worktree)"), "a build that outlasted its slot runs on outside the queue: {said}");
+        let said = pushed();
+        assert!(!slot.path.join("target").exists() && said.contains("removed target/ ("), "nothing builds there any more: {said}");
+        crate::ci::forget(&state, &address);
+        cleanup(dir, origin, &slot);
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_full_push_empties_the_tasks_build_output_and_says_how_much_while_a_push_the_task_or_a_check_follows_leaves_it() {
         let built = |slot: &Slot| {
