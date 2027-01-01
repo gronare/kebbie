@@ -105,7 +105,7 @@ A task whose prompt names files or modules that a running or queued task in the 
 
 Prompts at the start:
 
-- In a folder you have trusted in Claude Code, kebbie answers Claude's "Do you trust this folder?" itself.
+- In a folder you have trusted in Claude Code, or one under it, kebbie answers Claude's "Trust this folder?" or "Trust this repository?" itself. Claude Code asks the second in a task's worktree, once per repo, even when a folder above it is trusted. A trust question that covers more, such as your home folder or every worktree, stays yours.
 - When Claude Code asks whether to resume a long conversation from a summary, kebbie answers **Resume full session as-is**, never **Don't ask again**.
 - In one you have not, that answer is yours. The prompt waits, and kebbie types it in once you have answered and Claude's input box is empty, while the keeper or an open board runs. If you type a first message yourself before then, kebbie drops the prompt instead of sending it again.
 - Started in `bypassPermissions`, Claude shows its bypass permissions warning until you accept it once on the machine. kebbie never answers it: the prompt waits the same way until you have.

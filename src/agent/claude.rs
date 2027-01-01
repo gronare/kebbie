@@ -33,13 +33,18 @@ enum Launched {
     ShellBack(String),
 }
 
+// A trust question on the screen: the key toward yes in a folder the user trusts, or an answer that is the user's alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Trust {
+    Press(&'static str),
+    Users,
+}
+
 // What kebbie reads on an agent's screen, and how herdr knows it: focus marks a menu's focused option, said opens the agent's own transcript lines, opens is a line a menu's question starts at, keyed is whether an option's "(y)" is a key the menu takes, and field is the rows of the box the user types into, never a menu.
 pub(crate) struct Screens {
     pub kind: &'static str,
     pub name: &'static str,
-    pub asks_trust: fn(&str) -> bool,
-    pub trust_selected: fn(&str) -> bool,
-    pub toward_trust: &'static str,
+    pub trust: fn(&str) -> Option<Trust>,
     pub held: fn(&str) -> Option<Started>,
     pub answers: fn(&str) -> Option<&'static str>,
     pub running: fn(&str) -> Started,
@@ -51,7 +56,7 @@ pub(crate) struct Screens {
     pub field: fn(&[&str]) -> Option<std::ops::Range<usize>>,
 }
 
-pub(crate) const CLAUDE: Screens = Screens { kind: "claude", name: "Claude", asks_trust: |screen| screen.contains("trust this folder"), trust_selected: yes_selected, toward_trust: "down", held: |screen| asks_for_bypass(screen).then_some(Started::AwaitsBypass), answers: answers_resume, running, input_shown: |screen| !last_line(screen).is_empty(), focus: '❯', said: '⏺', opens: |_| false, keyed: false, field: input_box };
+pub(crate) const CLAUDE: Screens = Screens { kind: "claude", name: "Claude", trust: trust_question, held: |screen| asks_for_bypass(screen).then_some(Started::AwaitsBypass), answers: answers_resume, running, input_shown: |screen| !last_line(screen).is_empty(), focus: '❯', said: '⏺', opens: |_| false, keyed: false, field: input_box };
 
 // Claude's input box opens with its focus mark right under its top rule and runs to its bottom rule.
 fn input_box(lines: &[&str]) -> Option<std::ops::Range<usize>> {
@@ -358,8 +363,29 @@ pub(crate) fn answers_resume(screen: &str) -> Option<&'static str> {
     })
 }
 
-fn yes_selected(screen: &str) -> bool {
-    screen.lines().any(|line| line.trim_start().trim_start_matches('│').trim_start().starts_with('❯') && line.contains("Yes, I trust this folder"))
+// An answer that trusts the repo alone; Claude Code says folder in a main checkout and repository in a worktree, and its wider answers name more after these words.
+const TRUSTS_REPO: [&str; 2] = ["Yes, I trust this folder", "Yes, I trust this repository"];
+const TRUST_FOOTERS: [&str; 2] = ["enter to confirm · esc to cancel", "Enter to confirm · Esc to cancel"];
+const TRUST_WORDS: usize = 20;
+
+// Claude's trust question is the last thing on its screen, so one quoted above the input box is none; an answer wider than the repo is the user's.
+fn trust_question(screen: &str) -> Option<Trust> {
+    let decoration = |word: &str| word.chars().all(|character| ('\u{2500}'..='\u{257f}').contains(&character)) || matches!(word, "1." | "2." | "3.");
+    let words: Vec<&str> = screen.split_whitespace().filter(|word| !decoration(word)).collect();
+    let text = words.join(" ");
+    let asked = TRUST_FOOTERS.iter().find_map(|footer| text.strip_suffix(footer)).map(str::trim_end);
+    let menu = asked.unwrap_or(&text);
+    for yes in TRUSTS_REPO {
+        for (shown, key) in [(format!("❯ No, exit {yes}"), "down"), (format!("No, exit ❯ {yes}"), "enter"), (format!("❯ {yes} No, exit"), "enter"), (format!("{yes} ❯ No, exit"), "up")] {
+            if menu.ends_with(&shown) {
+                return Some(Trust::Press(key));
+            }
+        }
+    }
+    asked?;
+    let words: Vec<&str> = menu.split(' ').collect();
+    let options = words[words.len().saturating_sub(TRUST_WORDS)..].join(" ");
+    (options.contains('❯') && options.contains("No, ") && options.contains("Yes, ") && options.contains("trust")).then_some(Trust::Users)
 }
 
 // Claude asks about a folder it has not seen, and about bypass permissions mode until the user accepts it once, with "No, exit" selected; a prompt sent before it is ready is lost.
@@ -376,11 +402,11 @@ fn ready_with(screens: &Screens, mut look: impl FnMut() -> Result<(bool, String)
         }
         if let Some(key) = (screens.answers)(&screen) {
             press(key)?;
-        } else if (screens.asks_trust)(&screen) {
-            if !trusted {
-                return Ok(Some(Launched::Up(Started::AwaitsTrust)));
+        } else if let Some(asked) = (screens.trust)(&screen) {
+            match asked {
+                Trust::Press(key) if trusted => press(key)?,
+                _ => return Ok(Some(Launched::Up(Started::AwaitsTrust))),
             }
-            press(if (screens.trust_selected)(&screen) { "enter" } else { screens.toward_trust })?;
         } else if ready() && (screens.input_shown)(&screen) {
             return Ok(Some(Launched::Up((screens.running)(&screen))));
         }
@@ -875,6 +901,41 @@ mod tests {
         assert_eq!(readied(&[TRUST, TRUST_YES, "❯ "], 0, true), (Some(Launched::Up(Started::Ready)), vec!["down".to_string(), "enter".to_string()]), "Claude Code 2.1.306 focuses No, exit first, inside a box");
         assert_eq!(readied(&["Do you trust this folder?\n❯ 1. Yes, I trust this folder\n  2. No, exit", "❯ "], 0, true), (Some(Launched::Up(Started::Ready)), vec!["enter".to_string()]), "Claude numbers its choices");
         assert_eq!(readied(&["", "", "❯ "], 2, false), (Some(Launched::Up(Started::Ready)), Vec::new()), "a folder Claude does not ask about is ready as before");
+    }
+
+    // Captured from Claude Code 2.1.358 in a task's worktree under a trusted folder, in a 100 and a 24 column pane.
+    const TRUST_REPOSITORY: &str = "────────────────────\n Trust this repository?\n\n /home/ada/code/shop\n Opened from /home/ada/code/wt1.shop\n\n Files here can run code without asking. Learn more\n\n ❯ No, exit\n   Yes, I trust this repository\n\n enter to confirm · esc to cancel\n";
+    const TRUST_NARROW: &str = "────────────────────────\n Trust this repository?\n │ /home/ada/code/shop\n │ Opened from /home/ada\n │ /code/wt1.shop\n Files here can run\n code without asking.\n Learn more\n ❯ No, exit\n   Yes, I trust this\n   repository\n enter to confirm · esc\n to cancel\n";
+
+    #[test]
+    fn claudes_trust_question_is_answered_in_each_wording_and_width_whether_or_not_herdr_calls_it_ready() {
+        for (asked, subject) in [(TRUST_REPOSITORY, "repository"), (TRUST_NARROW, "narrow"), (&TRUST_REPOSITORY.replace("this repository", "this folder"), "folder")] {
+            let on_yes = asked.replace("❯", " ").replace("   Yes,", " ❯ Yes,");
+            for (ready_after, looks) in [(0, vec![asked, on_yes.as_str(), "❯ "]), (1, vec![asked, on_yes.as_str(), "❯ ", "❯ "])] {
+                assert_eq!(readied(&looks, ready_after, true), (Some(Launched::Up(Started::Ready)), vec!["down".to_string(), "enter".to_string()]), "{subject}");
+            }
+            for ready_after in [0, usize::MAX] {
+                assert_eq!(readied(&[asked; 20], ready_after, false), (Some(Launched::Up(Started::AwaitsTrust)), Vec::new()), "{subject}: the start waits for the user, never fails as never ready");
+            }
+        }
+    }
+
+    #[test]
+    fn a_trust_question_that_covers_more_than_the_repo_is_the_users_even_in_a_trusted_folder() {
+        // Built from the strings in Claude Code 2.1.358's binary, not captured.
+        let home = TRUST_REPOSITORY.replace("Trust this repository?", "Trust this repository and your home folder?").replace("Yes, I trust this repository", "Yes, I trust this repository and my home folder");
+        let worktrees = TRUST_REPOSITORY.replace("Yes, I trust this repository", "Yes, trust every listed worktree");
+        for wider in [home.clone(), home.replace("❯", " ").replace("   Yes,", " ❯ Yes,"), TRUST_NARROW.replace("   repository", "   repository and my home\n   folder"), worktrees] {
+            assert_eq!(readied(&[wider.as_str(); 20], usize::MAX, true), (Some(Launched::Up(Started::AwaitsTrust)), Vec::new()), "{wider}");
+        }
+    }
+
+    #[test]
+    fn a_resumed_conversation_that_quotes_the_trust_question_gets_no_key() {
+        let quoted = format!("⏺ Claude asked:\n{TRUST_REPOSITORY}\n{rule}\n❯ \n{rule}\n  ⏵⏵ auto mode on", rule = "─".repeat(40));
+        for (trusted, subject) in [(false, "repository"), (true, "repository"), (false, "folder"), (true, "folder")] {
+            assert_eq!(readied(&[&quoted.replace("repository", subject)], 0, trusted), (Some(Launched::Up(Started::Ready)), Vec::new()), "{subject}");
+        }
     }
 
     const RESUME: &str = "  This session is 23h 40m old and 363.3k tokens.\n\n  Resuming the full session uses a lot of your usage limits. Resuming from a summary uses less.\n\n  ❯ 1. Resume from summary (instant, recommended)\n    2. Resume full session as-is\n    3. Don't ask again\n\n  enter to confirm · esc to cancel";

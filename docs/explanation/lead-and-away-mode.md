@@ -207,7 +207,7 @@ The share comes from Claude Code's status line for the lead. So the line, and th
 
 ## The lead runs in a folder of its own
 
-The lead always runs in `lead` in the state directory, or in `KEBBIE_LEAD_DIR`. Claude Code never remembers that you trust your home folder, so a lead started there would ask "Do you trust this folder?" on every start.
+The lead always runs in `lead` in the state directory, or in `KEBBIE_LEAD_DIR`. Claude Code never remembers that you trust your home folder, so a lead started there would ask "Trust this folder?" on every start.
 
 - Before each start of the lead's Claude, from `kebbie lead`, `kebbie lead --restart` or the keeper's restart after an update, kebbie moves the chat pane's shell to that folder with `cd`, unless the shell is there already. herdr then keeps that folder as the pane's, so its own restore after a reboot resumes the lead there too.
 - The board always starts in the same folder, and going to the lead restarts a board that runs elsewhere.

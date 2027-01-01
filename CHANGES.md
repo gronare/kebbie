@@ -19,6 +19,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### Fixed
 
+- A new task gets past Claude Code's "Trust this repository?" by itself in a repo you trust, and keeps its prompt until you answer in one you do not.
 - A task whose start stops on a question kebbie does not recognise can report, and gets its prompt once you have answered.
 - A Codex task in one of your own repos no longer stops on "Trust this folder?": kebbie starts it with the repo trusted, for that session alone.
 - A Codex task asks you only about commands that are risky or unclear: kebbie lets through those that only look, its own task commands and the vault's notes, and refuses pushes and your own kebbie commands.

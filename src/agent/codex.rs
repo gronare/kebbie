@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::Started;
-use super::claude::Screens;
+use super::claude::{Screens, Trust};
 use super::codex_approval::Verdict;
 use crate::hooks::{Answer, Payload};
 use crate::profiles::Profile;
@@ -869,7 +869,7 @@ fn opens_view(line: &str) -> bool {
 }
 
 // Codex focuses a list's option with › (tui/src/bottom_pane/list_selection_view.rs) and opens its transcript lines with •.
-pub(crate) const SCREENS: Screens = Screens { kind: "codex", name: "Codex", asks_trust, trust_selected, toward_trust: "up", held: |screen| startup_question(screen).filter(|asked| *asked != Started::AwaitsTrust), answers: |_| None, running: |_| Started::Ready, input_shown: |screen| draft(screen) != Draft::Unreadable, focus: '›', said: '•', opens: opens_view, keyed: true, field: text_field };
+pub(crate) const SCREENS: Screens = Screens { kind: "codex", name: "Codex", trust: |screen| asks_trust(screen).then(|| Trust::Press(if trust_selected(screen) { "enter" } else { "up" })), held: |screen| startup_question(screen).filter(|asked| *asked != Started::AwaitsTrust), answers: |_| None, running: |_| Started::Ready, input_shown: |screen| draft(screen) != Draft::Unreadable, focus: '›', said: '•', opens: opens_view, keyed: true, field: text_field };
 
 // Codex numbers every option it offers, and its composer and a question's answer field share the list's ›; a › line with no number, or one above the composer's footer (tui/src/bottom_pane/footer.rs) or a free-text question's, whose tips name no notes (request_user_input/mod.rs), opens the field the user types into.
 fn text_field(lines: &[&str]) -> Option<std::ops::Range<usize>> {
