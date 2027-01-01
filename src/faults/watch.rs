@@ -649,6 +649,7 @@ pub fn queue_fix(state: &Path, issue: &Issue, came_back: bool, pointed: bool, ch
         return Ok("no checkout of kebbie's repo on this machine, so the issue waits for kebbie's maintainers".to_string());
     };
     let name = fix_name(issue);
+    let address = crate::peers::address(&name, &crate::repo::name_of(&repo));
     super::in_flight(state, |task| active(state, task).is_some())?;
     let quotes: Vec<String> = super::occurrences(state, &issue.id).into_iter().rev().take(5).map(|occurrence| format!("{} ({})", occurrence.quote, occurrence.from)).collect();
     let prompt = fix_prompt(issue, came_back, &quotes);
@@ -662,7 +663,7 @@ pub fn queue_fix(state: &Path, issue: &Issue, came_back: bool, pointed: bool, ch
     issues::save(&dir, &kept)?;
     let when = format!(" It starts once fewer than {AT_ONCE} fix tasks build, a fix waiting on the user's answer, push or verification taking no place, and waits only for tasks that change the same files.");
     if !pointed {
-        tell_lead(&format!("The fault watcher queued {name} ({}) for kebbie issue {}: {}.{when} Give it its recipe with kebbie recipe {name} \"<recipe>: <why>\"; it fixes the cause, so start no fix task of your own for it.", issue.title, issue.id, issue.cause.as_deref().unwrap_or("its cause")));
+        tell_lead(&format!("The fault watcher queued {name} ({}) for kebbie issue {}: {}.{when} Give it its recipe with kebbie recipe {address} \"<recipe>: <why>\"; it fixes the cause, so start no fix task of your own for it.", issue.title, issue.id, issue.cause.as_deref().unwrap_or("its cause")));
     }
     Ok(format!("queued {name}.{when}").trim_end_matches('.').to_string())
 }

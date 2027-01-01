@@ -132,22 +132,32 @@ pub(crate) fn command_as(state: &Path, caller: &Caller, cwd: &Path, words: &[Str
         let lines: Vec<String> = RECIPES.iter().map(|(slug, shown)| format!("  {slug}  ({shown})")).collect();
         return Ok(format!("The recipes, from the skill kebbie:playbook:\n{}", lines.join("\n")));
     };
-    let repo = crate::repo::main_checkout(cwd)?;
-    let slot = crate::tasks::find_task(&repo, Some(name), cwd)?;
-    let address = crate::peers::address(crate::tasks::task_of(&slot), &crate::repo::name_of(&repo));
+    let addresses = named(state, cwd, name)?;
     let text = words[1..].join(" ");
     if text.trim().is_empty() {
-        return Ok(match load(state, &address) {
+        return Ok(addresses.iter().map(|address| match load(state, address) {
             Some(recipe) => format!("{address}: {}", decision_line(&recipe)),
             None => format!("{address} has no recipe: {USAGE}"),
-        });
+        }).collect::<Vec<_>>().join("\n"));
     }
-    if let Caller::Task(own) = caller && *own != address {
-        return Err(format!("the task {own} names its own recipe, not {address}'s"));
+    if let Caller::Task(own) = caller && let Some(other) = addresses.iter().find(|address| *address != own) {
+        return Err(format!("the task {own} names its own recipe, not {other}'s"));
     }
     let (recipe, why) = parse(&text)?;
+    let chosen = Recipe { name: recipe.clone(), why: why.clone(), by: by(caller).to_string() };
+    let mut queued = Vec::new();
+    for address in &addresses {
+        if crate::tasks::queued_recipe(state, caller, address, &chosen)? {
+            queued.push(address.as_str());
+        }
+    }
+    let set = |tasks: &str| crate::notice::Notice::new(crate::notice::Tone::Done, "Recipe set").detail("task", tasks).detail("recipe", format!("{}, because {why}", shown_name(&recipe)));
+    if !queued.is_empty() {
+        return Ok(set(&queued.join(" and ")).detail("its agent", "reads it in its prompt when it starts").to_string());
+    }
+    let address = running(cwd, name)?;
     record(state, &address, &recipe, &why, caller, now)?;
-    let mut said = crate::notice::Notice::new(crate::notice::Tone::Done, "Recipe set").detail("task", &address).detail("recipe", format!("{}, because {why}", shown_name(&recipe)));
+    let mut said = set(&address);
     if !matches!(caller, Caller::Task(_)) {
         let text = format!("Your recipe is now {}, because {why}.", shown_name(&recipe));
         if let Err(error) = tell(&address, &text) {
@@ -155,6 +165,27 @@ pub(crate) fn command_as(state: &Path, caller: &Caller, cwd: &Path, words: &[Str
         }
     }
     Ok(said.to_string())
+}
+
+// A running task in this folder's repo, or in the repo task@repo names.
+fn running(cwd: &Path, name: &str) -> Result<String> {
+    let here = crate::repo::main_checkout(cwd);
+    let (task, repo) = match name.split_once('@') {
+        Some((task, wanted)) => (task, here.ok().filter(|repo| crate::repo::name_of(repo) == wanted).or_else(|| crate::repo::checkout_named(wanted)).ok_or_else(|| format!("No checkout of {wanted} on this machine"))?),
+        None => (name, here?),
+    };
+    let slot = crate::tasks::find_task(&repo, Some(task), &repo)?;
+    Ok(crate::peers::address(crate::tasks::task_of(&slot), &crate::repo::name_of(&repo)))
+}
+
+// A queued task has no worktree, so the queue is read beside them; the running half in this folder's repo goes before halves queued elsewhere.
+fn named(state: &Path, cwd: &Path, name: &str) -> Result<Vec<String>> {
+    let queued = crate::tasks::queued_named(state, name)?;
+    match running(cwd, name) {
+        Ok(address) if !queued.contains(&address) => Ok(vec![address]),
+        Err(error) if queued.is_empty() => Err(format!("{error}, and none is queued by that name (kebbie after lists the queue)")),
+        _ => Ok(queued),
+    }
 }
 
 // The line a recipe adds to the task's prompt, so its Claude knows the shape of the work it was given.

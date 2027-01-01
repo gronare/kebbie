@@ -199,6 +199,21 @@ pub(crate) fn queued_addresses(state: &Path) -> Vec<String> {
     all(state).iter().map(Wait::address).collect()
 }
 
+// The queued tasks a typed name means, one a start has claimed but not finished among them: every half by the task's name, one by task@repo.
+pub(crate) fn queued_named(state: &Path, name: &str) -> Result<Vec<String>> {
+    let (task, repo) = match name.split_once('@') {
+        Some((task, repo)) => (slug(task)?, Some(repo)),
+        None => (slug(name)?, None),
+    };
+    let claimed = fs::read_dir(dir(state)).into_iter().flatten().flatten()
+        .filter_map(|entry| entry.file_name().to_string_lossy().strip_prefix('.')?.strip_suffix(".json.claimed").map(str::to_string)).filter(|address| starting(state, address));
+    let mut found: Vec<String> = queued_addresses(state).into_iter().chain(claimed)
+        .filter(|address| address.split_once('@').is_some_and(|(part, of)| part == task && repo.is_none_or(|repo| repo == of))).collect();
+    found.sort();
+    found.dedup();
+    Ok(found)
+}
+
 pub(crate) fn queued_name_refusal(state: &Path, name: &str) -> Result<()> {
     let task = slug(name)?;
     match all(state).iter().any(|wait| wait.task == task) {
@@ -872,6 +887,7 @@ pub(crate) fn drop_in(state: &Path, caller: &Caller, name: &str) -> Result<Strin
     for wait in &waits {
         forget(state, &wait.address());
         crate::status::forget_title(state, &wait.address());
+        crate::recipe::forget_in(state, &wait.address());
     }
     release_watches(state, &waits);
     let back = waits.iter().find_map(|wait| wait.backlog.as_deref());
@@ -999,6 +1015,27 @@ pub(crate) fn note_in(state: &Path, caller: &Caller, name: &str, text: &str) -> 
         save(state, &Wait { notes: [wait.notes.clone(), vec![note.to_string()]].concat(), ..wait })?;
     }
     Notice::new(Tone::Done, "Noted; the task reads it after its prompt when it starts").detail("task", waits.iter().map(Wait::address).collect::<Vec<_>>().join(" and ")).ok()
+}
+
+// A queued task's recipe waits with it: its line joins the prompt the task starts with, in place of an earlier one. False when it is queued no more, as once its start is over.
+pub(crate) fn recipe_in(state: &Path, caller: &Caller, address: &str, recipe: &crate::recipe::Recipe) -> Result<bool> {
+    let _lock = Lock::take(state, true);
+    let Some(wait) = load(state, address) else {
+        return match starting(state, address) {
+            true => Notice::new(Tone::NotNow, "It is starting, so its recipe would not reach its prompt").next("Name its recipe again once it runs.").detail("task", address).err(),
+            false => Ok(false),
+        };
+    };
+    if *caller != Caller::LeadSandboxed {
+        queuer_of(state, caller, std::slice::from_ref(&wait))?;
+    }
+    let line = |recipe: &crate::recipe::Recipe| crate::recipe::prompt_line(&recipe.name, &recipe.why);
+    let earlier = crate::recipe::load(state, address).map(|earlier| line(&earlier));
+    let prompt = earlier.and_then(|earlier| wait.prompt.strip_suffix(earlier.as_str())).unwrap_or(&wait.prompt).trim_end();
+    let prompt = format!("{prompt}\n\n{}", line(recipe));
+    crate::recipe::save(state, address, recipe)?;
+    save(state, &Wait { prompt, ..wait })?;
+    Ok(true)
 }
 
 pub fn note(name: &str, text: &str) -> Result<String> {
@@ -1444,6 +1481,88 @@ mod tests {
         assert!(fs::read_to_string(crate::decisions::local_file(&state, "web-billing@web")).unwrap().ends_with(": recipe: small fix, because one function (the lead)\n"), "started without a vault note, kebbie's own note takes it");
         assert!(load(&state, "web-billing@web").is_none() && !claimed_file(&state, "web-billing@web").exists(), "a started wait leaves nothing behind");
         fs::remove_dir_all(state).unwrap();
+    }
+
+    fn recipe_set(state: &Path, caller: &Caller, cwd: &Path, name: &str, text: &str) -> (Result<String>, Vec<String>) {
+        let mut told = Vec::new();
+        let said = crate::recipe::command_as(state, caller, cwd, &[name.to_string(), text.to_string()], 150, |address, _| { told.push(address.to_string()); Ok(()) });
+        (said, told)
+    }
+
+    fn recipe_lines(prompt: &str) -> Vec<&str> {
+        prompt.lines().filter(|line| line.starts_with("Recipe: ")).collect()
+    }
+
+    #[test]
+    fn a_queued_fix_task_takes_the_recipe_its_message_asks_for_and_starts_with_it() {
+        let (dir, origin, slot, _) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let repo = name_of(&dir);
+        let queue = |name: &str| {
+            let asked = Asked { name, prompt: "Fix the cause.", after: &[], mode: None, profile: None, backlog: None, title: None, why: None, starts_at: Some(100), overlap: false, after_out_of_the_way: true };
+            queue_in(&state, &Caller::Lead, std::slice::from_ref(&dir), &asked, &known(&[], Vec::new(), &[]), 100).unwrap().unwrap();
+        };
+        for (name, asked, cwd) in [("fault-aa0001", "fault-aa0001".to_string(), dir.as_path()), ("fault-aa0002", format!("fault-aa0002@{repo}"), dir.as_path()), ("fault-aa0003", "fault-aa0003".to_string(), Path::new("/"))] {
+            queue(name);
+            let address = peers::address(name, &repo);
+            let (said, told) = recipe_set(&state, &Caller::Lead, cwd, &asked, "small-fix: one lookup");
+            let said = said.unwrap();
+            assert!(said.contains(&address) && told.is_empty(), "a queued task has no session to tell: {said} {told:?}");
+            assert!(!crate::decisions::local_file(&state, &address).exists(), "its note is known only once it has started");
+            assert!(crate::recipe::command_as(&state, &Caller::Lead, cwd, std::slice::from_ref(&asked), 150, |_, _| Ok(())).unwrap().contains("recipe: small fix, because one lookup (the lead)"), "it reads back while queued");
+            let (started, _) = ticked(&state, &[], 210);
+            assert_eq!(started.iter().map(|started| (started.task.as_str(), started.prompt.as_str())).collect::<Vec<_>>(), [(name, "Fix the cause.\n\nRecipe: small fix, because one lookup.")]);
+            assert!(fs::read_to_string(crate::decisions::local_file(&state, &address)).unwrap().contains("recipe: small fix, because one lookup (the lead)"));
+        }
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_recipe_changed_while_queued_replaces_the_one_it_was_queued_with_and_goes_with_a_dropped_wait() {
+        let state = crate::sh::test_dir("after-recipe-changed");
+        let first = crate::recipe::Recipe { name: "small-fix".to_string(), why: "one function".to_string(), by: "the lead".to_string() };
+        let queued = Wait { prompt: format!("Use the rounding field\n\n{}", crate::recipe::prompt_line(&first.name, &first.why)), starts_at: Some(200), after: Vec::new(), notes: vec!["the api sends a string".to_string()], ..wait_for("web-billing", "web", &[]) };
+        save(&state, &queued).unwrap();
+        save(&state, &Wait { repo: PathBuf::from("/repos/api"), ..queued.clone() }).unwrap();
+        for address in ["web-billing@web", "web-billing@api"] {
+            crate::recipe::save(&state, address, &first).unwrap();
+        }
+        recipe_set(&state, &Caller::Lead, Path::new("/"), "web-billing@web", "feature-with-ui: it needs a screen").0.unwrap();
+        recipe_set(&state, &Caller::Lead, Path::new("/"), "web-billing@web", "feature-with-ui: it needs a screen").0.unwrap();
+        assert_eq!(recipe_lines(&load(&state, "web-billing@web").unwrap().prompt), ["Recipe: feature with UI, because it needs a screen."]);
+        assert_eq!(recipe_lines(&load(&state, "web-billing@api").unwrap().prompt), ["Recipe: small fix, because one function."], "task@repo names that half only");
+        recipe_set(&state, &Caller::LeadSandboxed, Path::new("/"), "web-billing", "research: which field fits").0.unwrap();
+        let (started, _) = ticked(&state, &[], 210);
+        assert_eq!(started.len(), 2, "a name is every queued half");
+        assert!(started.iter().all(|started| started.prompt == "Use the rounding field\n\nRecipe: research, because which field fits.\n\nAdded while it was queued:\n- the api sends a string"), "{:?}", started[0].prompt);
+        save(&state, &wait_for("search", "web", &["billing@api"])).unwrap();
+        for caller in [Caller::Task("billing@web".to_string()), Caller::Agent, Caller::Sandboxed, Caller::ProjectLead("shop".to_string())] {
+            assert!(recipe_set(&state, &caller, Path::new("/"), "search", "research: x").0.is_err(), "the recipe joins the prompt, so only who may change the wait sets it: {caller:?}");
+        }
+        assert_eq!((load(&state, "search@web").unwrap().prompt.as_str(), crate::recipe::load(&state, "search@web")), ("Use the rounding field", None));
+        recipe_set(&state, &Caller::Lead, Path::new("/"), "search", "research: x").0.unwrap();
+        drop_in(&state, &Caller::Lead, "search").unwrap();
+        assert_eq!(crate::recipe::load(&state, "search@web"), None, "a later task by that name starts without the dropped one's recipe");
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn a_running_task_takes_its_recipe_by_name_and_by_address_and_one_that_is_neither_is_refused() {
+        let (dir, origin, slot, _) = task_with_a_commit("billing");
+        let state = state_of(&dir);
+        let address = peers::address("billing", &name_of(&dir));
+        for name in ["billing", address.as_str()] {
+            let (said, told) = recipe_set(&state, &Caller::Lead, &dir, name, "small-fix: one lookup");
+            assert!(said.is_ok() && told == [address.as_str()], "{name}: {said:?} {told:?}");
+        }
+        assert!(fs::read_to_string(crate::decisions::local_file(&state, &address)).unwrap().contains("recipe: small fix"));
+        let refused = recipe_set(&state, &Caller::Lead, &dir, "search", "small-fix: x").0.unwrap_err();
+        assert!(refused.contains("No task \"search\"") && refused.contains("none is queued"), "{refused}");
+        fs::write(claimed_file(&state, "search@web"), "{}").unwrap_or_else(|_| { fs::create_dir_all(super::dir(&state)).unwrap(); fs::write(claimed_file(&state, "search@web"), "{}").unwrap() });
+        let starting = recipe_set(&state, &Caller::Lead, &dir, "search@web", "small-fix: x").0.unwrap_err();
+        assert!(starting.contains("starting"), "{starting}");
+        assert_eq!(crate::recipe::load(&state, "search@web"), None);
+        cleanup(dir, origin, &slot);
     }
 
     #[test]

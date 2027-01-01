@@ -121,7 +121,7 @@ The queued tasks, each with what it waits for and that task's state (`working`, 
 | Option | What it does |
 | --- | --- |
 | `--now` | Start it now anyway, from the default branch; its prompt says which tasks it waited for were not done. |
-| `--drop` | Drop the wait. Nothing was started; the backlog item it was queued from shows on the Backlog page again. |
+| `--drop` | Drop the wait. Nothing was started, and the title and recipe it was queued with go with it; the backlog item it was queued from shows on the Backlog page again. |
 | `--at <time>` | Set or move the time it starts at, in the words `kebbie start --at` takes. |
 | `--note "<text>"` | Add text to the prompt it starts with, after the prompt it was queued with; its Queued row shows each note. Repeat it to add more. The user and the lead add notes. |
 
@@ -256,7 +256,9 @@ How a task is done, by one of the recipes in the lead's playbook, and why. See [
 | --- | --- |
 | `kebbie recipe` | Lists the recipes: `small-fix`, `feature-with-ui`, `task-after-task`, `rollout-in-stages`, `follow-up`, `research`, `across-repos`, `waiting-on-outside`, `same-files`. |
 | `kebbie recipe <task>` | Shows the task's recipe, its why and who chose it. |
-| `kebbie recipe <task> "<recipe>: <why>"` | Sets it, such as `kebbie recipe billing "feature-with-ui: the refund needs a screen"`, and tells the task's agent. |
+| `kebbie recipe <task> "<recipe>: <why>"` | Sets it, such as `kebbie recipe billing "feature-with-ui: the refund needs a screen"`, and tells the task's agent. A queued task takes it too: the recipe waits with it and joins the prompt it starts with. |
+
+`<task>` is a running task in this folder's repo, or a queued task in any repo, where the name means every queued half of it; `<task>@<repo>` names one in any repo.
 
 A recipe is named by its slug or as the board shows it (`small fix`), with a one-line why after the colon; any other name is refused with the list.
 
