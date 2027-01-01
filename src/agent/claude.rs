@@ -74,9 +74,25 @@ pub(crate) fn start_with(screens: &Screens, name: &str, pane: &str, args: &[&str
         type_agent(screens, name, pane, args, trusted)
     })?;
     if resumes(args) {
-        stays_up(|| Ok((herdr::foreground(pane)?.is_none(), herdr::read_pane(pane)?)), || std::thread::sleep(Duration::from_millis(500)), RESUME_LOOKS)?.map_err(|shown| resume_failed(pane, &shown))?;
+        match stays_up(|| Ok((herdr::foreground(pane)?.is_none(), herdr::read_pane(pane)?)), || std::thread::sleep(Duration::from_millis(500)), RESUME_LOOKS) {
+            Ok(stayed) => stayed.map_err(|shown| resume_failed(pane, &shown))?,
+            Err(error) => drop(may_run(error, || at_shell(pane))?),
+        }
     }
     Ok(started)
+}
+
+fn at_shell(pane: &str) -> Result<bool> {
+    Ok(herdr::foreground(pane)?.is_none())
+}
+
+// An error after herdr typed the agent's line says nothing of the agent: only a pane back at its shell, or gone, shows that none runs there, so start answers Err for those alone and its caller drops the session it recorded.
+fn may_run(error: String, at_shell: impl FnOnce() -> Result<bool>) -> Result<Started> {
+    match at_shell() {
+        Ok(true) => Err(error),
+        Err(gone) if gone.contains("pane_not_found") => Err(error),
+        Ok(false) | Err(_) => Ok(Started::Unsettled(error)),
+    }
 }
 
 pub const RESUME_FAILED: &str = "The resumed conversation did not start";
@@ -174,10 +190,10 @@ fn type_agent(screens: &Screens, name: &str, pane: &str, args: &[&str], trusted:
     let mut last = String::new();
     for _ in 0..30 {
         match herdr::start_agent(name, screens.kind, pane, args) {
-            Ok(()) => return settle(screens, || Ok((herdr::foreground(pane)?.is_none(), herdr::read_pane(pane)?)), |key| herdr::send_keys(pane, &[key]), || std::thread::sleep(Duration::from_millis(500)), trusted),
+            Ok(()) => return settle(screens, || Ok((herdr::foreground(pane)?.is_none(), herdr::read_pane(pane)?)), |key| herdr::send_keys(pane, &[key]), || std::thread::sleep(Duration::from_millis(500)), trusted).or_else(|error| may_run(error, || at_shell(pane)).map(Launched::Up)),
             Err(error) => match refusal(&error) {
                 Refusal::NotYet => last = error,
-                Refusal::Starting => return wait_until_ready(screens, name, pane, trusted),
+                Refusal::Starting => return wait_until_ready(screens, name, pane, trusted).or_else(|error| may_run(error, || at_shell(pane)).map(Launched::Up)),
                 Refusal::Final => return Err(format!("herdr would not start {} in pane {pane}: {error}", screens.name)),
             },
         }
@@ -294,7 +310,7 @@ fn wait_until_ready(screens: &Screens, name: &str, pane: &str, trusted: bool) ->
     let look = || Ok((herdr::foreground(pane)?.is_none(), herdr::read_pane(pane)?));
     let press = |key: &str| herdr::send_keys(pane, &[key]);
     ready_with(screens, look, || herdr::agent_started(name).unwrap_or(false), press, || std::thread::sleep(Duration::from_millis(500)), trusted, 120)?
-        .ok_or_else(|| format!("{} in pane {pane} never became ready; see what it waits for there", screens.name))
+        .ok_or_else(|| format!("{} in pane {pane} never became ready", screens.name))
 }
 
 const SETTLE_LOOKS: usize = 10;
@@ -875,6 +891,20 @@ mod tests {
         assert_eq!(answers_resume(&quoted), None, "a transcript that quotes the menu above the input box gets no key");
         assert_eq!(answers_resume(&format!("❯ resume it\n⏺ Done.\n{RESUME}")), Some("down"), "the focus is read from the menu's own options, not an earlier prompt");
         assert_eq!(answers_resume("❯ 2. Resume full session as-is\n  Do you trust this folder?"), None, "only the menu's own question is answered");
+    }
+
+    #[test]
+    fn an_error_once_the_agent_was_typed_is_no_failed_start_unless_the_pane_is_back_at_its_shell_or_gone() {
+        let why = || "Claude in pane w1-2 never became ready".to_string();
+        assert_eq!(may_run(why(), || Ok(false)), Ok(Started::Unsettled(why())), "something still runs there");
+        assert_eq!(may_run(why(), || Err("herdr pane process-info failed".to_string())), Ok(Started::Unsettled(why())), "a herdr that does not answer never proves that the agent is gone");
+        assert_eq!(may_run(why(), || Ok(true)), Err(why()));
+        assert_eq!(may_run(why(), || Err("herdr pane process-info refused: pane not found (pane_not_found)".to_string())), Err(why()));
+        assert!(Started::Unsettled(why()).asks().is_some(), "a start that never settled waits for the user");
+        assert!(Started::Unsettled(why()).settled().unwrap_err().starts_with(&why()), "the lead's start still fails with the reason");
+        let source = include_str!("claude.rs");
+        let typed = &source[source.find("fn type_agent(").unwrap()..];
+        assert_eq!(typed[..typed.find("\n}\n").unwrap()].matches(".or_else(|error| may_run(error, ").count(), 2, "both ways out of a typed start go through it");
     }
 
     const CODEX_TRUST: &str ="  Folder access\n\n  You are in /Users/me/src/app\n\n  Trust this folder? Codex can read and edit files here.\n\n› 1. Trust and continue\n  2. Quit\n\n  enter continue · esc quit";

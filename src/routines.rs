@@ -466,7 +466,7 @@ fn start_run(routine: &Routine, dir: &Path, now: u64, offset: &dyn Fn(i64) -> i6
     settle_start(routine, dir, &mut state, address.as_deref(), started, |event, address, text| notify(&cwd, event, address, text))
 }
 
-pub const AWAITS_TRUST: &str = "waits for your answer to Claude's trust prompt in its Space";
+pub const AWAITS_TRUST: &str = "waits for your answer to Claude's question in its Space";
 
 fn settle_start(routine: &Routine, dir: &Path, state: &mut State, address: Option<&str>, started: Result<crate::tasks::Begun>, mut tell: impl FnMut(crate::notify::Event, &str, String)) -> Result<String> {
     let to = address.unwrap_or(&routine.id);

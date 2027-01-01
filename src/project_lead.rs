@@ -66,7 +66,7 @@ pub fn open(state: &Path, project: &Project) -> Result<String> {
     herdr::run_in_pane(&chat, &cd)?;
     let first = format!("Start the project {}: step 1 of your role.", project.name);
     let args = ["--append-system-prompt-file", &role.to_string_lossy(), "--settings", &settings.to_string_lossy(), &first].map(str::to_string);
-    Agent::Claude.start(&address, &chat, &args.iter().map(String::as_str).collect::<Vec<_>>(), true)?;
+    Agent::Claude.start(&address, &chat, &args.iter().map(String::as_str).collect::<Vec<_>>(), true)?.settled()?;
     herdr::focus_workspace(&space.workspace_id)?;
     Ok(on_board(format!("The Space {address} opened: the project's board on the left, its lead on the right."), Some(&board)))
 }

@@ -109,6 +109,7 @@ Prompts at the start:
 - When Claude Code asks whether to resume a long conversation from a summary, kebbie answers **Resume full session as-is**, never **Don't ask again**.
 - In one you have not, that answer is yours. The prompt waits, and kebbie types it in once you have answered and Claude's input box is empty, while the keeper or an open board runs. If you type a first message yourself before then, kebbie drops the prompt instead of sending it again.
 - Started in `bypassPermissions`, Claude shows its bypass permissions warning until you accept it once on the machine. kebbie never answers it: the prompt waits the same way until you have.
+- On any other question, `kebbie start` gives up waiting after about a minute, says to look at Claude in its Space, and holds the prompt the same way. The task keeps its session, so its reports count once it gets going.
 - When managed settings disable bypass permissions mode, Claude starts with permission prompts, and `kebbie start` says so.
 
 A task's shell commands run in Claude Code's sandbox while `task.sandbox` is on. On a machine that cannot sandbox them fully, `kebbie start` refuses and names what to install. The start's answer says when the sandbox is off, and which commands a profile such as `ops` runs outside it. See [The trust boundary](../explanation/trust-boundary.md#the-sandbox).

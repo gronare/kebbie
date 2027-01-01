@@ -837,14 +837,23 @@ fn launch(place: &Launch, pane: &str, session: Session) -> Result<(String, Resul
     let agent_name = herdr::agent_name(&if taken { format!("{task}_{}", slug(&name_of(repo))?) } else { task.to_string() });
     let agent = profile.agent;
     let agent_args = task_args(&Launch { profile, worktree: place.worktree.clone(), ..*place }, &prepared, &codex_session(agent), &codex_roots(agent), &session);
-    let started = agent.start(&agent_name, pane, &agent_args.iter().map(String::as_str).collect::<Vec<_>>(), agent.trusted_by_user(repo));
-    if let Ok(started) = &started {
-        let id = started_session(agent, &session);
-        let mode = if *started == Started::BypassDisabled { None } else { mode.map(str::to_string) };
-        let record = Record { session: id, mode, profile: Some(profile.name.clone()), agent: Some(agent.key().to_string()), awaits_prompt: agent == Agent::Codex, rollout: None };
-        crate::state::write(&session_file(task, repo)?, record_text(&record))?;
-    }
+    let record = Record { session: started_session(agent, &session), mode: mode.map(str::to_string), profile: Some(profile.name.clone()), agent: Some(agent.key().to_string()), awaits_prompt: agent == Agent::Codex, rollout: None };
+    let started = start_recorded(&session_file(task, repo)?, record, || agent.start(&agent_name, pane, &agent_args.iter().map(String::as_str).collect::<Vec<_>>(), agent.trusted_by_user(repo)))?;
     Ok((agent_name, started, prepared.notice))
+}
+
+// The record goes in before the agent runs, so a start cut off half way or never seen ready still leaves the task its own session; only a start that left no agent running puts back what was there.
+fn start_recorded(file: &Path, record: Record, start: impl FnOnce() -> Result<Started>) -> Result<Result<Started>> {
+    let earlier = std::fs::read_to_string(file).ok();
+    crate::state::write(file, record_text(&record))?;
+    let started = start();
+    match (&started, earlier) {
+        (Ok(Started::BypassDisabled), _) => crate::state::write(file, record_text(&Record { mode: None, ..record }))?,
+        (Ok(_), _) => {}
+        (Err(_), Some(earlier)) => crate::state::write(file, earlier)?,
+        (Err(_), None) => std::fs::remove_file(file).map_err(|error| format!("{}: {error}", file.display()))?,
+    }
+    Ok(started)
 }
 
 fn codex_session(agent: Agent) -> crate::agent::codex_setup::Session {
@@ -1071,6 +1080,7 @@ fn question(name: &str, started: &Started) -> Option<String> {
         Started::AwaitsSignIn => "how you sign in, on its welcome screen.",
         Started::AwaitsModel => "which model to use, after its notice of a new one.",
         Started::AwaitsUpdate => "whether to update it first, on its update screen.",
+        Started::Unsettled(why) => return Some(format!("Look at {name} in its Space and answer what it waits for: kebbie does not recognise its screen ({why}).")),
         Started::Ready | Started::BypassDisabled => return None,
     };
     Some(format!("Answer {name}'s question in its Space: {asks}"))
@@ -1290,6 +1300,10 @@ mod tests {
         assert_eq!(held.into_inner(), ["Fix the flaky test"]);
         assert_eq!(trust.you.as_deref(), Some("Answer Codex's question in its Space: whether you trust the repo's folder."), "a trust screen drawn after herdr called Codex ready is the user's question, never composer text");
         assert_eq!(trust.next.as_deref(), Some("Once you answer, kebbie types the task's prompt in while the keeper or an open board runs."));
+        let held = std::cell::RefCell::new(Vec::new());
+        let unsettled = send_prompt("Claude", &Started::Unsettled("Claude in pane w1-2 never became ready".to_string()), Some("Fix the flaky test"), |_| panic!("nothing is typed into a screen kebbie does not know"), |text| { held.borrow_mut().push(text.to_string()); Ok(()) }).unwrap();
+        assert_eq!(held.into_inner(), ["Fix the flaky test"]);
+        assert!(unsettled.you.is_some_and(|you| you.contains("never became ready")) && unsettled.next.is_some_and(|next| next.contains("kebbie types the task's prompt in")));
         let source = include_str!("launch.rs");
         let launch = &source[source.find("\nfn launch(").unwrap()..];
         let launch = &launch[..launch.find("\n}\n").unwrap()];
@@ -1465,6 +1479,27 @@ mod tests {
     }
 
     #[test]
+    fn a_tasks_session_is_on_record_before_its_agent_runs_and_leaves_only_with_a_start_that_ran_none() {
+        let state = crate::sh::test_dir("start-recorded");
+        let file = session_file_in(&state, "billing@app");
+        let record = |session: &str| Record { session: Some(session.to_string()), mode: Some(BYPASS.to_string()), agent: Some("claude".to_string()), ..Record::default() };
+        let failed = start_recorded(&file, record("gone"), || Err("its shell is back at the prompt".to_string())).unwrap();
+        assert!(failed.is_err() && !file.exists(), "no agent ran, so no session is the task's");
+        let started = start_recorded(&file, record("own"), || {
+            assert!(speaks_for_in(&state, "billing@app", Some("own")), "a start cut off while it waits has its session on record");
+            Ok(Started::Unsettled("Claude in pane w1-2 never became ready".to_string()))
+        }).unwrap();
+        assert!(started.is_ok() && speaks_for_in(&state, "billing@app", Some("own")), "a Claude that may run is the task's");
+        assert!(!speaks_for_in(&state, "billing@app", Some("other")) && !speaks_for_in(&state, "search@app", Some("own")), "another session, or this one for another task, still is not");
+        start_recorded(&file, record("later"), || Err("its shell is back at the prompt".to_string())).unwrap().unwrap_err();
+        assert!(speaks_for_in(&state, "billing@app", Some("own")), "a failed restart keeps the conversation the task had");
+        assert!(bypasses_in(&state, "billing@app"));
+        start_recorded(&file, record("own"), || Ok(Started::BypassDisabled)).unwrap().unwrap();
+        assert!(!bypasses_in(&state, "billing@app"), "a Claude that policy keeps out of bypass is not recorded as bypassing");
+        std::fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
     fn a_session_speaks_for_a_task_only_when_it_is_the_one_recorded_for_it() {
         let state = crate::sh::test_dir("speaks-for");
         crate::state::write(&session_file_in(&state, "closed@app"), record_text(&Record { session: Some("old".to_string()), agent: Some("claude".to_string()), ..Record::default() })).unwrap();
@@ -1625,7 +1660,7 @@ mod tests {
         assert!(body("launch_new").contains("mode: chosen_mode(mode, None, configured.as_deref())") && body("launch_new").contains("configured_mode(repo)?"));
         assert!(body("restart").contains("chosen_mode(place.mode, mode.as_deref(), configured.as_deref())"));
         assert!(body("begin").find("config::permission_mode").unwrap() < body("begin").find("fetch(").unwrap(), "a mistyped --mode is refused before a worktree is claimed");
-        assert!(body("launch").contains("Started::BypassDisabled { None }"), "a Claude that policy keeps out of bypass is not recorded as bypassing");
+        assert!(body("launch").contains("start_recorded(&session_file(task, repo)?, record, || agent.start("), "no agent starts before its record is in");
     }
 
     #[test]
@@ -1708,7 +1743,7 @@ mod tests {
         std::fs::remove_dir_all(state).unwrap();
         let source = include_str!("launch.rs");
         let body = |name: &str| { let start = source.find(&format!("\nfn {name}(")).or_else(|| source.find(&format!("\npub fn {name}("))).or_else(|| source.find(&format!("\npub(crate) fn {name}("))).unwrap(); &source[start..start + source[start..].find("\n}\n").unwrap()] };
-        assert!(body("launch").contains("profile: Some(profile.name.clone())") && body("launch").contains("record_text(&record)"), "every start records the profile it ran with");
+        assert!(body("launch").contains("profile: Some(profile.name.clone())") && body("launch").contains("start_recorded(&session_file(task, repo)?, record, ") && body("start_recorded").contains("crate::state::write(file, record_text(&record))?"), "every start records the profile it ran with");
         assert!(body("begin").contains("recorded_session(&task, &repo).profile") && body("begin").find("task_profile(").unwrap() < body("begin").find("fetch(").unwrap(), "a running task keeps its profile, and a missing one is refused before a worktree is claimed");
         assert!(body("running_task<T>").contains("let record = recorded_session(&task, &repo);") && body("running_task<T>").contains("task_profile(&repo, None, record.profile.as_deref())") && body("task_resume_args").contains("running_task(cwd,"), "kebbie restart writes the role and settings of the profile the task started with");
         assert!(body("begin").contains("detail(\"careful\", why)") && body("running_task<T>").contains("messages::to_lead_about(&address, messages::ToLead::TaskRestarted, &said)"), "a recorded profile that no longer loads is said where the restart reports, and the restart goes on");

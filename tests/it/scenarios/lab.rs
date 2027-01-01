@@ -7,7 +7,7 @@ use serde_json::Value;
 
 pub const KEBBIE: &str = env!("CARGO_BIN_EXE_kebbie");
 
-// A herdr that keeps its Spaces and agents as files, starts an agent by marking its pane as running, and shows a pane's screen from screens/<pane>, or the agent's empty input box while it runs; a bracketed paste shows folded in that box until Enter takes it.
+// A herdr that keeps its Spaces and agents as files, starts an agent by marking its pane as running, and shows a pane's screen from screens/<pane>, or the agent's empty input box while it runs; a bracketed paste shows folded in that box until Enter takes it. A start-refused file is the error of a start that runs no agent, a start-stuck file that of one whose agent runs but is not ready.
 const HERDR: &str = r#"#!/bin/sh
 d=$(dirname "$0")
 us=$(printf '\037'); rec=; for a in "$@"; do rec="$rec$a$us"; done
@@ -23,7 +23,7 @@ case "$1 $2" in
   'agent list') list agents; exit 0;;
   'workspace close') [ -f "$d/close.fails" ] && { echo '{"error":{"code":"busy","message":"the Space did not close"}}' >&2; exit 1; }; rm -f "$d/workspaces/${3#w_}.json" "$d/agents/${3#w_}.json" "$d/running-p_${3#w_}"; echo '{"result":{}}'; exit 0;;
   'pane process-info') p=$4; if [ -f "$d/running-$p" ]; then printf '{"result":{"process_info":{"foreground_process_group_id":%s,"shell_pid":1,"foreground_processes":[{"argv0":"agent","argv":%s,"cwd":"%s","pid":%s}]}}}\n' "$(cat "$d/pid")" "$(cat "$d/argv-$p")" "$(cat "$d/cwd-$p" 2>/dev/null)" "$(cat "$d/pid")"; else printf '{"result":{"process_info":{"foreground_process_group_id":1,"shell_pid":1,"foreground_processes":[]}}}\n'; fi; exit 0;;
-  'agent start') p=$(flag --pane "$@"); kind=$(flag --kind "$@"); touch "$d/running-$p"; argv "$kind" "$@" > "$d/argv-$p"; [ -f "$d/agents/${p#p_}.json" ] || printf '{"name":"%s","agent":"%s","workspace_id":"w_%s","pane_id":"%s","agent_status":"idle","interactive_ready":true}' "$3" "$kind" "${p#p_}" "$p" > "$d/agents/${p#p_}.json"; [ -f "$d/screens/$p" ] || cp "$d/screens/$kind" "$d/screens/$p"; echo '{"result":{}}'; exit 0;;
+  'agent start') p=$(flag --pane "$@"); kind=$(flag --kind "$@"); [ -f "$d/start-refused" ] && { cat "$d/start-refused" >&2; exit 1; }; touch "$d/running-$p"; argv "$kind" "$@" > "$d/argv-$p"; [ -f "$d/agents/${p#p_}.json" ] || printf '{"name":"%s","agent":"%s","workspace_id":"w_%s","pane_id":"%s","agent_status":"idle","interactive_ready":true}' "$3" "$kind" "${p#p_}" "$p" > "$d/agents/${p#p_}.json"; [ -f "$d/screens/$p" ] || cp "$d/screens/$kind" "$d/screens/$p"; [ -f "$d/start-stuck" ] && { cat "$d/start-stuck" >&2; exit 1; }; echo '{"result":{}}'; exit 0;;
   'pane run') case "$4" in "cd "*) echo "${4#cd }" | tr -d "'" > "$d/cwd-$3";; esac; echo '{"result":{}}'; exit 0;;
   'pane send-text') case "$4" in "$(printf '\033')[200~"*) [ -f "$d/screens/$3" ] && [ ! -f "$d/screens/$3.unpasted" ] && { mv "$d/screens/$3" "$d/screens/$3.unpasted"; sed 's/^❯ $/❯ [Pasted text #1 +3 lines]/' "$d/screens/$3.unpasted" > "$d/screens/$3"; };; esac; echo '{"result":{}}'; exit 0;;
   'pane send-keys') case "$*" in *ctrl+c*) rm -f "$d/running-$3" "$d/screens/$3" "$d/screens/$3.unpasted";; *enter*) if [ -f "$d/screens/$3.unpasted" ]; then mv "$d/screens/$3.unpasted" "$d/screens/$3"; elif [ -f "$d/screens/$3.next" ]; then mv "$d/screens/$3.next" "$d/screens/$3"; fi;; *) [ -f "$d/screens/$3.next" ] && mv "$d/screens/$3.next" "$d/screens/$3";; esac; echo '{"result":{}}'; exit 0;;

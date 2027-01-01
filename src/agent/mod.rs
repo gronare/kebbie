@@ -29,6 +29,7 @@ pub enum Started {
     AwaitsModel,
     AwaitsUpdate,
     BypassDisabled,
+    Unsettled(String),
 }
 
 impl Started {
@@ -41,7 +42,16 @@ impl Started {
             Started::AwaitsSignIn => Some("you to sign in"),
             Started::AwaitsModel => Some("which model to use, after its notice of a new one"),
             Started::AwaitsUpdate => Some("whether to update it first"),
+            Started::Unsettled(_) => Some("something kebbie does not recognise"),
             Started::Ready | Started::BypassDisabled => None,
+        }
+    }
+
+    // For a caller with no one to hold a prompt for: an agent that may run but never showed itself ready is its error.
+    pub fn settled(self) -> Result<Started> {
+        match self {
+            Started::Unsettled(why) => Err(format!("{why}; see what it waits for there")),
+            started => Ok(started),
         }
     }
 }

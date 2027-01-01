@@ -470,8 +470,9 @@ fn launch_chat(pane: &str, launch: &Launch) -> Result<()> {
     if matches!(launch.session, Session::New(_)) {
         crate::usage::forget_lead_context(&launch.state);
     }
-    Agent::Claude.start("lead", pane, &launch.args.iter().map(String::as_str).collect::<Vec<_>>(), true)?;
-    crate::state::write(&session_file()?, session_id(&launch.session))
+    let started = Agent::Claude.start("lead", pane, &launch.args.iter().map(String::as_str).collect::<Vec<_>>(), true)?;
+    crate::state::write(&session_file()?, session_id(&launch.session))?;
+    started.settled().map(drop)
 }
 
 // Each cd typed into the chat pane is one more line drawn there, so a shell already in the lead's folder gets none.
