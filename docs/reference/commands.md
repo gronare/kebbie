@@ -1114,6 +1114,7 @@ Installs kebbie's Codex plugin in `$CODEX_HOME/plugins/cache/kebbie-tasks/kebbie
 | no `codex` on `PATH` | an error naming the Codex CLI to install first; it writes nothing |
 
 - Its `SessionStart`, `UserPromptSubmit` and `Stop` hooks record a Codex task's session, give it its role and ask for a report before a turn ends.
+- Its `PermissionRequest` hook answers the approvals kebbie can judge; see [What kebbie answers itself](../how-to/run-a-task-with-codex.md#what-kebbie-answers-itself).
 - The plugin itself never edits Codex's `config.toml` or `hooks.json`. kebbie enables it and trusts its hooks only on the command line of the Codex sessions it starts.
 - Run again, it writes only what changed, and nothing when everything is current.
 - Without a terminal and without `--yes`, it writes the plugin alone and names the rest, such as `codex approvals  ~/.codex/rules/kebbie.rules`, under `kebbie setup codex --yes also writes:`.
@@ -1378,7 +1379,7 @@ These run from hooks, the herdr plugin and kebbie's own processes. You do not ru
 | Command | Run by |
 | --- | --- |
 | `kebbie hook` | The hooks kebbie gives a task's Claude. Reads the hook's JSON on stdin. |
-| `kebbie hook codex <event>` | kebbie's Codex plugin, for `session-start`, `prompt` and `stop`. Reads the hook's JSON on stdin and prints nothing outside a kebbie task's worktree. |
+| `kebbie hook codex <event>` | kebbie's Codex plugin, for `session-start`, `prompt`, `stop`, `pre-tool`, `post-tool` and `permission`. Reads the hook's JSON on stdin and prints nothing outside a kebbie task's worktree. |
 | `kebbie statusline` | Claude Code's `statusLine` command. Keeps the plan's usage for the board and prints nothing. |
 | `kebbie backlog save` | The lead, after refreshing the backlog. Reads a JSON array on stdin. |
 | `kebbie backlog filed <kept:id> [<note>]` | The lead, once it has filed in the vault an item kebbie kept a row for, naming the note: the row gives way to it. When the note was filed before the row (the lead merged the item into an older note), the row stays 7 days as `<your words> · merged into <note>`. |

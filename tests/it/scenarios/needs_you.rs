@@ -37,6 +37,31 @@ fn a_codex_task_is_given_trust_in_the_users_own_repo_and_in_no_other_folder() {
 }
 
 #[test]
+fn a_codex_tasks_approvals_are_answered_by_its_hook_and_the_unclear_ones_left_to_the_user() {
+    let lab = codex_lab("codex-permission");
+    let worktree = lab.start("search", "Work", &["--profile", "coder"]);
+    let asked = |cwd: &std::path::Path, tool: &str, command: &str| {
+        let input = serde_json::json!({ "hook_event_name": "PermissionRequest", "cwd": cwd, "tool_name": tool, "tool_input": { "command": command, "description": "May I?", "sandbox_permissions": "require_escalated" } }).to_string();
+        let mut child = lab.command().args(["hook", "codex", "permission"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), input.as_bytes()).unwrap();
+        stdout(&child.wait_with_output().unwrap()).trim().to_string()
+    };
+    let allow = r#"{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}"#;
+    let same = |said: &str| serde_json::from_str::<serde_json::Value>(said).ok() == serde_json::from_str(allow).ok();
+    assert!(same(&asked(&worktree, "Bash", "ss -ltnp | grep 3000")), "{}", asked(&worktree, "Bash", "ss -ltnp | grep 3000"));
+    assert!(same(&asked(&worktree, "mcp__vault__append_file", "")));
+    for refused in ["git push", "kebbie push", "git commit -m x"] {
+        let said: serde_json::Value = serde_json::from_str(&asked(&worktree, "Bash", refused)).unwrap();
+        assert_eq!(said["hookSpecificOutput"]["decision"]["behavior"], "deny", "{refused}: {said}");
+    }
+    for unclear in ["rm -rf ../x", "cargo test"] {
+        assert_eq!(asked(&worktree, "Bash", unclear), "", "{unclear}: goes to the user");
+    }
+    assert_eq!(asked(&lab.app, "Bash", "ss -ltnp"), "", "kebbie answers for no Codex but a task's");
+    assert_eq!(asked(&worktree, "Bash", "git commit -m x"), "", "git that failed in the sandbox and is asked for again goes to the user");
+}
+
+#[test]
 fn codexs_start_up_screens_hold_its_prompt_under_needs_you_and_it_goes_in_once_the_user_answered() {
     let lab = codex_lab("codex-start-up");
     let screens = [("welcome", WELCOME, "you to sign in"), ("trust", TRUST, "whether you trust its folder"), ("hooks", HOOKS, "whether to trust the hooks it found new or changed"), ("model", MODEL, "which model to use, after its notice of a new one"), ("update", UPDATE, "whether to update it first")];

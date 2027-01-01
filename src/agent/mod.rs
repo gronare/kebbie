@@ -1,5 +1,6 @@
 pub(crate) mod claude;
 pub(crate) mod codex;
+pub(crate) mod codex_approval;
 pub(crate) mod codex_setup;
 pub(crate) mod login;
 

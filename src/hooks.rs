@@ -60,6 +60,9 @@ pub enum Answer {
     // The event is echoed as the payload named it, absent or not.
     Context { event: Value, text: String },
     Block(String),
+    // Codex's PermissionRequest alone: this one request approved, or refused with the reason its model reads.
+    Approve,
+    Refuse(String),
     Text(String),
 }
 
@@ -75,6 +78,8 @@ impl Answer {
             Answer::Rewrite(tool_input) => json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "updatedInput": tool_input } }).to_string(),
             Answer::Context { event, text } => json!({ "hookSpecificOutput": { "hookEventName": event, "additionalContext": text } }).to_string(),
             Answer::Block(reason) => json!({ "decision": "block", "reason": reason }).to_string(),
+            Answer::Approve => json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" } } }).to_string(),
+            Answer::Refuse(reason) => json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": "deny", "message": reason } } }).to_string(),
             Answer::Text(text) => text.clone(),
         }
     }

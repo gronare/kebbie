@@ -63,7 +63,7 @@ S3_ENDPOINT = "https://s3.example.com"
 
 ### kebbie's plugin
 
-The plugin goes in Codex's plugin cache, `$CODEX_HOME/plugins/cache/kebbie-tasks/kebbie/local/` (`CODEX_HOME` defaults to `~/.codex`), as the plugin `kebbie@kebbie-tasks`, and holds five hooks:
+The plugin goes in Codex's plugin cache, `$CODEX_HOME/plugins/cache/kebbie-tasks/kebbie/local/` (`CODEX_HOME` defaults to `~/.codex`), as the plugin `kebbie@kebbie-tasks`, and holds six hooks:
 
 | Hook | What it does in a kebbie task |
 | --- | --- |
@@ -71,14 +71,15 @@ The plugin goes in Codex's plugin cache, `$CODEX_HOME/plugins/cache/kebbie-tasks
 | `UserPromptSubmit` | Marks the start of a turn. |
 | `Stop` | Sends the turn back once when it has no `kebbie report` yet, the same as a Claude task's stop hook. |
 | `PreToolUse` | Refuses a shell command that runs `git push` in any form, the same guard a Claude task's shell has. |
+| `PermissionRequest` | Answers an approval Codex is about to ask for, where kebbie can: see [What kebbie answers itself](#what-kebbie-answers-itself). |
 | `PostToolUse` | Records the task's test and lint runs for [`kebbie evidence`](../reference/commands.md#kebbie-evidence-name---json), the reviewer and the ready report, as a Claude task's are recorded. |
 
 Outside a kebbie task's worktree each hook does nothing.
 
 - The plugin step never edits Codex's `config.toml` or `hooks.json`.
-- Codex loads the plugin only in the sessions kebbie starts. kebbie turns it on with `-c plugins.kebbie@kebbie-tasks.enabled=true` and trusts its five hooks by their hash with `-c hooks.state=…`, for that session alone. Your own Codex sessions don't load it.
+- Codex loads the plugin only in the sessions kebbie starts. kebbie turns it on with `-c plugins.kebbie@kebbie-tasks.enabled=true` and trusts its six hooks by their hash with `-c hooks.state=…`, for that session alone. Your own Codex sessions don't load it.
 - kebbie also starts each Codex session with `-c check_for_update_on_startup=false`, so Codex's update screen never stands before the task's prompt. Your own Codex sessions still check. See [Codex updates](#codex-updates) for how kebbie offers a newer Codex.
-- Codex 0.164 and later also bind that trust to the plugin's files. kebbie writes the same files whatever its version, so Codex keeps trusting the hooks across kebbie's updates. A machine whose plugin an older kebbie wrote gets `Hooks need review` once after its first update past 0.32.0: answer it in the task's Space, and Codex trusts the hooks from then on.
+- Codex 0.164 and later also bind that trust to the plugin's files. kebbie gives Codex the hash of the files it wrote at every start, so Codex keeps trusting the hooks when an update of kebbie changes them. A machine whose plugin an older kebbie wrote gets `Hooks need review` once after its first update past 0.32.0: answer it in the task's Space, and Codex trusts the hooks from then on.
 - Codex trusts the hooks by their command line, not by the launcher script they run. So kebbie starts a Codex task only when every file of the plugin is exactly what it writes, and a missing, out-of-date or changed plugin stops the start with `run kebbie setup codex`.
 - A second run that finds nothing to change writes nothing.
 - `kebbie setup codex` is yours to run: a task cannot run it.
@@ -161,11 +162,11 @@ With `task.sandbox` on, the default, a Codex task runs in Codex's sandbox under 
 - It reads none of the credentials files kebbie's sandbox keeps from a Claude task (`~/.ssh`, `~/.config/gh`, `~/.aws`, Codex's `auth.json` and the rest), nor kebbie's state directory and `config.toml`.
 - It reaches kebbie's sandbox hosts, the package registries and GitHub, or a profile's `allowed_domains`, through Codex's network proxy, and no other host. A profile with an empty `allowed_domains` turns the network off.
 
-kebbie's own commands, `kebbie tell` and `kebbie report` among them, still ask for approval: they write kebbie's state outside the worktree and reach herdr's socket. kebbie keeps its state out of the sandbox's reach on purpose, so a task can't write it directly.
+kebbie's own commands, `kebbie tell` and `kebbie report` among them, run outside that sandbox, let through by kebbie's rules file or its hook: they write kebbie's state outside the worktree and reach herdr's socket. kebbie keeps its state out of the sandbox's reach on purpose, so a task can't write it directly.
 
 With `task.sandbox` off, Claude runs unsandboxed, and Codex runs in the sandbox your own Codex config picks. Under `workspace-write`, kebbie adds kebbie's sandbox folders (`~/.cargo/registry`, `~/.npm`, `~/.cache` and the rest, or a profile's `allow_write`) and what a commit writes in `.git` (the objects, the refs and their logs, and the worktree's own git dir) to your own `sandbox_workspace_write.writable_roots` and turns on its network, so a commit or `npm ci` runs without asking. Deleting a ref there asks for approval, or fails when approvals are off, a leftover `CHERRY_PICK_HEAD` included: git takes `.git/packed-refs.lock` at the top of the shared `.git` for it, and `writable_roots` cannot open that folder without its config and hooks.
 
-kebbie's rules file, which `kebbie setup` writes for a ticked Codex, lets kebbie's own task commands through without asking. Without it, each approval reaches you and the lead, as under [Approvals and choices](#approvals-and-choices), and the lead recommends `p`, `Yes, and don't ask again for commands that start with …`, for kebbie's commands: Codex itself adds the rule to `~/.codex/rules/default.rules`, and every later Codex session, your own included, runs that command outside its sandbox without asking. `kebbie push`, `approve` and `review` still ask, and kebbie refuses them to a task anyway.
+kebbie's rules file, which `kebbie setup` writes for a ticked Codex, lets kebbie's own task commands through without asking. Without it, kebbie's hook lets each one through as Codex asks. `kebbie push`, `approve` and your other commands it refuses.
 
 | Permission mode | Sandbox on | Sandbox off |
 | --- | --- | --- |
@@ -178,7 +179,24 @@ Every command Codex runs gets kebbie's push block in its environment, with no Gi
 
 ## Approvals and choices
 
-When Codex stops to ask you something mid-task, such as whether to run a command outside its sandbox, a question of its own or an MCP server's form, its terminal title starts with `[ ! ] Action Required`. kebbie reads that title, so the task waits under Needs you with `answer Codex's prompt in its Space or through the lead`, and `kebbie peers` shows it as waiting for an answer. The Codex sessions kebbie starts show Codex's default title, whatever `tui.terminal_title` in your Codex config lists.
+### What kebbie answers itself
+
+Before Codex asks for an approval, in every permission mode, it asks kebbie's hook. The hook answers for that one request, from a fixed list and with no model:
+
+| The request | kebbie |
+| --- | --- |
+| A command that only looks (`ls`, `ss`, `ps`, `lsof`, `pgrep`, `df`, `herdr pane list`), alone or through `grep`, `head`, `cut` and such | lets it through |
+| A command of kebbie's that a task runs, such as `kebbie report` | lets it through |
+| The vault's tools that read, write or file a note | lets it through |
+| `git push`, typing into a herdr pane, `kebbie push` and your other commands | refuses it, and tells Codex why |
+| `git commit`, `git add` and other git the sandbox already runs, with `task.sandbox` on | sends Codex back to run it as it is; asked for again, as when it failed there, it goes to you |
+| Anything else, and any line kebbie cannot read in full, such as one with `$(…)` or a redirect to a file | leaves it to you, or in `auto` mode to Codex's reviewer |
+
+A test run or an install outside Codex's sandbox is never let through: it runs code the task wrote. Inside the sandbox it runs without asking.
+
+### What reaches you
+
+When Codex stops to ask you something mid-task, such as whether to run a command kebbie left to you, a question of its own or an MCP server's form, its terminal title starts with `[ ! ] Action Required`. kebbie reads that title, so the task waits under Needs you with `answer Codex's prompt in its Space or through the lead`, and `kebbie peers` shows it as waiting for an answer. The Codex sessions kebbie starts show Codex's default title, whatever `tui.terminal_title` in your Codex config lists.
 
 The lead hears it once, as it hears a Claude task's prompt: the question with the command, then the options in order, with the key Codex shows for each. For example:
 

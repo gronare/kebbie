@@ -97,6 +97,10 @@ After an update, only kebbie's own recheck closes a kebbie issue as fixed. The k
 
 `kebbie choose` reads its caller from the process tree and refuses a task; that check is what holds. A task's settings also deny `kebbie choose` and name herdr's keystroke paths (`herdr pane send-keys`, `send-text`, `run`, `herdr agent send-keys`, `prompt`), but a deny rule matches only that literal spelling. The task's shell hook refuses those herdr commands in the spellings a shell reaches them by (behind `env`, after `cd … &&`, inside `sh -c`), for Claude and Codex tasks alike, and its refusal names `kebbie server`, the way a task starts its worktree's dev server. That command runs outside the sandbox and starts the repo's dev command, whose script lives in the worktree the task writes, so for a sandboxed task it starts nothing itself: it puts a Start or Not now question on the task's row, and the server starts on the user's Start, from the board. The phone does not show that question.
 
+For a Codex task, kebbie's `PermissionRequest` hook answers some approvals before they reach you. What it lets through runs outside Codex's sandbox with nobody reading it, so it takes only a line it reads in full, whose every command looks and changes nothing, kebbie's own task commands and the vault's notes. It never lets through a command that runs the task's code, such as its tests, or that reads a named file. The answer holds for that one request, and no rule is saved. See [What kebbie answers itself](../how-to/run-a-task-with-codex.md#what-kebbie-answers-itself).
+
+A Codex task in one of your own checkouts starts with the repo trusted, so the repo's own Codex settings can run code there. Codex still asks you about hooks it finds new or changed.
+
 The lead's settings do not allow `kebbie choose`, so Claude Code asks you before the lead runs it while your own settings hold no allow rule for it.
 
 ## Reviewers read and messages inform

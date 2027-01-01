@@ -710,7 +710,7 @@ The board's [Settings page](board.md#profiles) sets a profile's `model` and `eff
 - `agent = "codex"` runs OpenAI's Codex CLI, which needs kebbie's plugin installed with [`kebbie setup codex`](commands.md#setup-and-maintenance); see [Run a task with Codex](../how-to/run-a-task-with-codex.md).
 - `role` is a path relative to the profiles folder: no absolute path, no `..`, and not a symlink.
 - `skills`: the role names them; this is an instruction, not a guarantee.
-- `permission_mode`: a Codex task gets it as Codex's sandbox and approval flags, where only `"auto"` lets Codex's own reviewer approve a command outside the sandbox; see [How the sandbox and the permission mode map](../how-to/run-a-task-with-codex.md#how-the-sandbox-and-the-permission-mode-map).
+- `permission_mode`: a Codex task gets it as Codex's sandbox and approval flags, where only `"auto"` lets Codex's own reviewer approve a command outside the sandbox that kebbie's hook left open; see [How the sandbox and the permission mode map](../how-to/run-a-task-with-codex.md#how-the-sandbox-and-the-permission-mode-map).
 - `allow`: a rule that would let the task run `kebbie push`, `approve`, `choose`, `away`, `decide` or `after`, and a rule that allows every shell command, are refused when the profile loads. This check reads the rule's text; what keeps a task from pushing, approving or deciding is kebbie's deny rules, the push block and kebbie's own check of who calls it.
 - `claude.plugins` go into the task's settings as `enabledPlugins`. The plugin must be installed.
 - `sandbox.allow_write`: each folder from `/` or `~/`. A folder that holds or lies inside kebbie's state, config or install, herdr's config, `~/.claude` or a shell startup file is refused when the profile loads.
