@@ -65,6 +65,7 @@ pub struct TaskFiles<'a> {
     pub tmp: Option<&'a Path>,
     pub hidden: &'a [String],
     pub codex_roots: &'a [String],
+    pub trusted: Option<&'a Path>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

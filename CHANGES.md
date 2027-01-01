@@ -20,6 +20,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 ### Fixed
 
 - A task whose start stops on a question kebbie does not recognise can report, and gets its prompt once you have answered.
+- A Codex task in one of your own repos no longer stops on "Trust this folder?": kebbie starts it with the repo trusted, for that session alone.
 - kebbie start no longer queues a task behind another only because both prompts name the same vault note.
 - A push you asked for goes out on its passed review when main changed the same files and the rebase had no conflict.
 - kebbie doctor and kebbie keeper --status say when the keeper still runs another kebbie than the one installed.

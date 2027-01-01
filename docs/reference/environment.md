@@ -10,7 +10,7 @@ The variables kebbie reads, the ones it sets for the commands it runs, and how t
 | `KEBBIE_REPOS_DIR` | `$XDG_CONFIG_HOME/kebbie/repos`, else `~/.config/kebbie/repos` | The folder of repo configs. |
 | `KEBBIE_PROFILES_DIR` | `$XDG_CONFIG_HOME/kebbie/profiles`, else `~/.config/kebbie/profiles` | The folder of [profiles](configuration.md#profiles). |
 | `KEBBIE_STATE_DIR` | `$XDG_STATE_HOME/kebbie`, else `~/.local/state/kebbie` | The state directory. Point it at a temp directory for a throwaway run. |
-| `KEBBIE_REPO_DIRS` | `~/projects:~/personal:~/src:~/code` | Colon-separated folders where `start --repo` looks for checkouts, in them or one level down. |
+| `KEBBIE_REPO_DIRS` | `~/projects:~/personal:~/src:~/code` | Colon-separated folders where `start --repo` looks for checkouts, in them or one level down. A Codex task in one of these checkouts starts with the repo trusted. |
 | `KEBBIE_LEAD_DIR` | `lead` in the state directory | The lead Claude's working directory. |
 | `KEBBIE_BIN` | `~/.local/share/kebbie/current/target/release/kebbie` | The binary the sidebar sync runs, and kebbie's skills in a session kebbie did not start. The lead's and the task's roles, and the skills they run, name the binary that starts them by its absolute path, the one their allow rules match. |
 | `KEBBIE_CLAUDE_BIN` | `claude` | The Claude Code binary `kebbie setup` runs to install kebbie's plugin and the vault plugin. |

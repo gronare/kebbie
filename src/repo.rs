@@ -435,6 +435,11 @@ pub fn checkouts() -> Vec<PathBuf> {
     roots().iter().flat_map(|root| checkouts_under(root)).collect()
 }
 
+// Whether a main checkout is one in the folders the user keeps their repos in.
+pub fn is_own_checkout(repo: &Path) -> bool {
+    repo.canonicalize().is_ok_and(|real| checkouts().iter().any(|own| own.canonicalize().is_ok_and(|own| own == real)))
+}
+
 pub fn checkout_named(name: &str) -> Option<PathBuf> {
     roots().iter().flat_map(|root| checkouts_under(root)).find(|path| name_of(path) == name)
 }

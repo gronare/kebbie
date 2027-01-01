@@ -20,6 +20,23 @@ fn codex_lab(name: &str) -> Lab {
 }
 
 #[test]
+fn a_codex_task_is_given_trust_in_the_users_own_repo_and_in_no_other_folder() {
+    let lab = codex_lab("codex-trust");
+    let trust = format!("projects={{\"{}\"={{trust_level=\"trusted\"}}}}", lab.app());
+    let argv = |task: &str| serde_json::from_str::<Vec<String>>(&fs::read_to_string(lab.root.join(format!("argv-p_{task}"))).unwrap()).unwrap();
+    let start = |task: &str, dirs: &std::path::Path| {
+        let output = lab.command().env("KEBBIE_REPO_DIRS", dirs).args(["-C", lab.app(), "start", task, "Work", "--profile", "coder"]).output().unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+    };
+    start("own", &lab.root);
+    assert!(argv("own").contains(&trust), "Codex never asks about the repo the user started the task in: {:?}", argv("own"));
+    start("own", &lab.root);
+    assert!(argv("own").contains(&trust), "nor when the task starts again");
+    start("other", &lab.home);
+    assert!(!argv("other").iter().any(|arg| arg.starts_with("projects=")), "a repo outside the user's folders keeps Codex's question: {:?}", argv("other"));
+}
+
+#[test]
 fn codexs_start_up_screens_hold_its_prompt_under_needs_you_and_it_goes_in_once_the_user_answered() {
     let lab = codex_lab("codex-start-up");
     let screens = [("welcome", WELCOME, "you to sign in"), ("trust", TRUST, "whether you trust its folder"), ("hooks", HOOKS, "whether to trust the hooks it found new or changed"), ("model", MODEL, "which model to use, after its notice of a new one"), ("update", UPDATE, "whether to update it first")];

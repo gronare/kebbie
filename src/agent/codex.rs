@@ -444,6 +444,7 @@ pub(crate) fn start_args(mode: Option<&str>, profile: &Profile, files: &super::T
     }
     args.extend(["-c".to_string(), env_override(files.address, files.tmp, &profile.sandbox)]);
     args.extend(files.hidden.iter().cloned());
+    args.extend(files.trusted.iter().flat_map(|folder| ["-c".to_string(), trust_folder(folder)]));
     args.extend(plugin_args());
     if let Session::Resume(id) = session {
         args.push(id.clone());
@@ -717,6 +718,17 @@ pub fn offered_switches(home: &Path) -> Vec<(String, String)> {
 pub fn trusted_by_user(dir: &Path) -> bool {
     let config = home().and_then(|home| std::fs::read_to_string(home.join("config.toml")).ok()).and_then(|text| text.parse::<toml::Table>().ok());
     config.is_some_and(|config| trusted_in(&config, dir))
+}
+
+// The repo whose trust kebbie gives a task's Codex for its session: one of the user's own checkouts, unless they told Codex not to trust it.
+pub fn trusted_repo(config: &toml::Table, repo: &Path, own: bool) -> Option<PathBuf> {
+    let refused = config.get("projects").and_then(|projects| projects.get(repo.to_str()?)).and_then(|project| project.get("trust_level")?.as_str()) == Some("untrusted");
+    (own && !refused).then(|| repo.to_path_buf())
+}
+
+// Codex takes a linked worktree's trust from its main checkout, and merges this table into the user's own [projects] without saving it.
+fn trust_folder(folder: &Path) -> String {
+    format!("projects={{{}={{trust_level=\"trusted\"}}}}", toml_string(&folder.to_string_lossy()))
 }
 
 fn trusted_in(config: &toml::Table, dir: &Path) -> bool {
@@ -998,7 +1010,7 @@ mod tests {
     }
 
     fn files<'a>(sandboxed: bool, tmp: Option<&'a Path>, codex_roots: &'a [String]) -> super::super::TaskFiles<'a> {
-        super::super::TaskFiles { address: "billing@app", settings: Path::new("/unused"), role: Path::new("/unused"), sandboxed, git_dir: tmp.and_then(Path::parent), tmp, hidden: &[], codex_roots }
+        super::super::TaskFiles { address: "billing@app", settings: Path::new("/unused"), role: Path::new("/unused"), sandboxed, git_dir: tmp.and_then(Path::parent), tmp, hidden: &[], codex_roots, trusted: None }
     }
 
     const TMP: &str = "/src/app/.git/worktrees/1/kebbie-tmp";
@@ -1761,6 +1773,24 @@ mod tests {
         let source = include_str!("codex.rs");
         let body = &source[source.find("\npub fn hook(").unwrap()..];
         assert!(body[..body.find("\n}\n").unwrap()].contains(r#"Some("PostToolUse") => crate::evidence::hook(&me, &crate::evidence::from_codex(input))"#), "Codex's PostToolUse goes to the record Claude's does, marked so its missing exit is never read as a zero");
+    }
+
+    #[test]
+    fn a_tasks_codex_is_given_trust_in_the_users_own_repo_alone() {
+        let app = Path::new("/home/ada/code/my.app");
+        let config = |level: &str| format!("[projects.\"/home/ada/code/my.app\"]\ntrust_level = \"{level}\"\n").parse::<toml::Table>().unwrap();
+        assert_eq!(trusted_repo(&toml::Table::new(), app, true).as_deref(), Some(app), "a repo Codex has never seen");
+        assert_eq!(trusted_repo(&config("trusted"), app, true).as_deref(), Some(app));
+        assert_eq!(trusted_repo(&config("untrusted"), app, true), None, "the user's own no holds");
+        assert_eq!(trusted_repo(&toml::Table::new(), app, false), None, "any other folder's question is the user's");
+        for session in [Session::New("x".to_string()), Session::Resume("019b".to_string())] {
+            let args = start_args(None, &profile(None, None), &super::super::TaskFiles { trusted: Some(app), ..files(true, None, &[]) }, &session);
+            let given = value_of(&args, "projects");
+            assert_eq!(given.len(), 1, "{args:?}");
+            let parsed: toml::Table = format!("projects={}", given[0]).parse().unwrap();
+            assert_eq!(parsed["projects"]["/home/ada/code/my.app"]["trust_level"].as_str(), Some("trusted"), "a dot in the path splits no key");
+        }
+        assert!(value_of(&start_args(None, &profile(None, None), &files(true, None, &[]), &Session::New("x".to_string())), "projects").is_empty());
     }
 
     #[test]

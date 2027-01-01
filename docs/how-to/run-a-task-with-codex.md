@@ -131,18 +131,26 @@ A Codex profile takes `about`, `for`, `agent`, `model`, `effort`, `role`, `skill
 
 The lead can choose the profile too, by its `for`.
 
-- If Codex asks something before it runs, kebbie answers nothing and types nothing, and the start says what Codex asks. Answer it in the task's Space, and kebbie types the task's prompt in once the keeper or an open board runs. Codex 0.163 asks:
+kebbie answers Codex's `Trust this folder?` for you in your own repo, so a start, a sign-in or a restart never stops on it:
+
+- Your own repos are the checkouts in the folders `KEBBIE_REPO_DIRS` names, `~/projects`, `~/personal`, `~/src` and `~/code` by default, in them or one level down. A clone of someone else's repo there counts too, so keep code you do not trust elsewhere.
+- kebbie starts Codex with `-c projects={"<repo>"={trust_level="trusted"}}` for that session alone. Your `config.toml` is not written, and your own Codex sessions still ask.
+- A repo your `config.toml` marks `trust_level = "untrusted"` stays untrusted.
+
+Codex can ask other things before it runs:
+
+- If it does, kebbie answers nothing and types nothing, and the start says what Codex asks. Answer it in the task's Space, and kebbie types the task's prompt in once the keeper or an open board runs. Codex 0.163 asks:
 
   | Codex shows | The start says Codex asks |
   | --- | --- |
   | `Welcome to Codex` and how you want to use it, or `Signed in with your ChatGPT account`, when it finds no login in its home | `you to sign in` |
   | `Codex just got an upgrade` with `Try new model` and `Use existing model` | `which model to use, after its notice of a new one` |
   | `Update available` with `Update now`, `Skip` and `Skip until next version`, in a Codex that checks for updates anyway, as under a managed config | `whether to update it first` |
-  | `Trust this folder?`, the first time Codex runs in the repo | `whether you trust its folder` |
+  | `Trust this folder?`, in a repo outside those folders | `whether you trust its folder` |
   | `Hooks need review`, for hooks of your own that are new or changed, or once for kebbie's after an update past 0.32.0 | `whether to trust the hooks it found new or changed` |
 
-- If you already trust the folder in Codex, that question is answered for you.
-- If Codex asks one of these after the start, as the trust question after you sign in, the task waits under Needs you with what Codex asks, and the lead hears it too. kebbie looks for these questions only until Codex has taken its first prompt since it started, so a task that later shows the same words, in code or a diff, stays where it is. A Codex task kebbie resumes or restarts is read for them again until its first turn.
+- A folder you already trust in Codex is not asked about.
+- If Codex asks one of these after the start, as its new model after you sign in, the task waits under Needs you with what Codex asks, and the lead hears it too. kebbie looks for these questions only until Codex has taken its first prompt since it started, so a task that later shows the same words, in code or a diff, stays where it is. A Codex task kebbie resumes or restarts is read for them again until its first turn.
 
 ## How the sandbox and the permission mode map
 

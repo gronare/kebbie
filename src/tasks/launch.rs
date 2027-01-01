@@ -804,7 +804,8 @@ fn codex_roots(agent: Agent) -> Vec<String> {
 
 fn task_args(place: &Launch, prepared: &Prepared, codex: &crate::agent::codex_setup::Session, codex_roots: &[String], session: &Session) -> Vec<String> {
     let address = peers::address(place.task, &name_of(place.repo));
-    let files = TaskFiles { address: &address, settings: &prepared.settings, role: &prepared.role, sandboxed: prepared.sandboxed, git_dir: Some(&prepared.git_dir), tmp: Some(&prepared.tmp), hidden: &codex.hidden, codex_roots };
+    let trusted = (place.profile.agent == Agent::Codex).then(|| crate::agent::codex::trusted_repo(&crate::agent::codex_setup::read_config(crate::agent::codex::home().as_deref()), place.repo, crate::repo::is_own_checkout(place.repo))).flatten();
+    let files = TaskFiles { address: &address, settings: &prepared.settings, role: &prepared.role, sandboxed: prepared.sandboxed, git_dir: Some(&prepared.git_dir), tmp: Some(&prepared.tmp), hidden: &codex.hidden, codex_roots, trusted: trusted.as_deref() };
     place.profile.agent.start_args(place.mode, place.profile, &files, session)
 }
 
@@ -1225,7 +1226,7 @@ mod tests {
         let (started, said) = start_profile(&coder, Some(&models));
         assert_eq!(started.model.as_deref(), Some("gpt-6-astra"), "the hidden model's upgrade");
         assert_eq!(said.as_deref(), Some("coder: gpt-5.1-codex-max is gone; started on gpt-6-astra; pick one with m on the Settings page"));
-        let args = crate::agent::codex::start_args(None, &started, &TaskFiles { address: "billing@app", settings: Path::new("/unused"), role: Path::new("/unused"), sandboxed: true, git_dir: None, tmp: None, hidden: &[], codex_roots: &[] }, &Session::New("x".to_string()));
+        let args = crate::agent::codex::start_args(None, &started, &TaskFiles { address: "billing@app", settings: Path::new("/unused"), role: Path::new("/unused"), sandboxed: true, git_dir: None, tmp: None, hidden: &[], codex_roots: &[], trusted: None }, &Session::New("x".to_string()));
         assert!(args.windows(2).any(|pair| pair == ["--model", "gpt-6-astra"]), "{args:?}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "agent = \"codex\"\nmodel = \"gpt-5.1-codex-max\"\n", "the profile is never rewritten");
         let unknown = Profile { model: Some("gpt-4.1".to_string()), ..coder.clone() };
@@ -1775,7 +1776,7 @@ mod tests {
         assert_eq!(chosen_mode(None, None, configured.as_deref()), Some("acceptEdits"), "the profile's mode goes ahead of task.permission_mode");
         assert_eq!(chosen_mode(Some(BYPASS), None, configured.as_deref()), Some(BYPASS), "--mode goes ahead of the profile's");
         let (file, role) = (Path::new("/state/roles/billing@app.settings.json"), Path::new("/state/roles/billing@app.md"));
-        let files = TaskFiles { address: "billing@app", settings: file, role, sandboxed: true, git_dir: None, tmp: None, hidden: &[], codex_roots: &[] };
+        let files = TaskFiles { address: "billing@app", settings: file, role, sandboxed: true, git_dir: None, tmp: None, hidden: &[], codex_roots: &[], trusted: None };
         let args = Agent::Claude.start_args(chosen_mode(None, None, configured.as_deref()), &designer, &files, &Session::New("1f0c".to_string()));
         assert_eq!(args, ["--permission-mode", "acceptEdits", "--model", "opus", "--effort", "high", "--settings", "/state/roles/billing@app.settings.json", "--append-system-prompt-file", "/state/roles/billing@app.md", "--session-id", "1f0c"]);
         assert_eq!(Agent::Claude.start_args(None, &task, &files, &Session::Resume("1f0c".to_string())), claude_args(None, file, role, &Session::Resume("1f0c".to_string())));
