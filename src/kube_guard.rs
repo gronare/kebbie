@@ -197,6 +197,15 @@ mod tests {
     }
 
     #[test]
+    fn a_manifest_in_a_heredoc_is_text_and_a_shells_body_is_held_to_the_profiles_cluster() {
+        assert_eq!(refused("kubectl apply -f - <<'EOF'\ndata:\n  how: |\n    kubectl --context admin get nodes\n    KUBECONFIG=/etc/admin.conf\nEOF"), None);
+        assert_eq!(refusal("cat > notes.md <<'EOF'\nkubectl get pods\nEOF", Cluster::None, &[]), None);
+        for line in ["bash <<'EOF'\nkubectl --context admin get nodes\nEOF", "cat <<EOF\n$(kubectl --context admin get nodes)\nEOF", "cat <<'EOF'\nit's\nEOF\nkubectl --context admin get nodes"] {
+            assert!(refused(line).is_some(), "{line:?} gets through");
+        }
+    }
+
+    #[test]
     fn an_unsandboxed_task_without_a_kubeconfig_runs_kubectl_and_helm_with_the_users_own_login() {
         let policy = crate::sandbox::Policy::default();
         assert_eq!((Cluster::of(&policy, true), Cluster::of(&policy, false)), (Cluster::None, Cluster::Own));

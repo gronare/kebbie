@@ -7,43 +7,49 @@ pub enum Op {
     Background,
 }
 
-// The delimiter of a heredoc whose operator ends right before `rest`, its quotes and backslashes gone, whether <<- strips leading tabs, and how many chars it takes.
-fn heredoc(rest: &str) -> (String, bool, usize) {
-    let strip = rest.starts_with('-');
-    let (mut word, mut quote, mut taken) = (String::new(), None::<char>, usize::from(strip));
-    let mut chars = rest.chars().skip(taken).peekable();
-    while chars.peek().is_some_and(|char| *char == ' ' || *char == '\t') {
-        chars.next();
-        taken += 1;
-    }
-    for char in chars {
-        match (quote, char) {
-            (Some(open), _) if char == open => quote = None,
-            (Some(_), _) => word.push(char),
-            (None, '\'' | '"') => quote = Some(char),
-            (None, '\\') => {}
-            (None, char) if char.is_whitespace() || ";&|<>()".contains(char) => break,
-            (None, char) => word.push(char),
-        }
-        taken += 1;
-    }
-    (word, strip, taken)
+// A heredoc as its operator opens it: the delimiter without its quotes, whether <<- strips leading tabs, and whether quotes keep the shell from expanding its body.
+pub(crate) struct Heredoc {
+    word: String,
+    strip: bool,
+    pub quoted: bool,
 }
 
-// Where the bodies of the heredocs opened on a line end, from the byte after that line's newline: past each one's terminator line, or at the end.
-fn after_bodies(line: &str, from: usize, pending: &[(String, bool)]) -> usize {
-    let mut at = from;
-    for (word, strip) in pending {
+impl Heredoc {
+    // The heredoc whose << ends right before rest, with the bytes its delimiter takes; None when no delimiter follows.
+    pub fn opened(rest: &str) -> Option<(Heredoc, usize)> {
+        let strip = rest.starts_with('-');
+        let after = rest[usize::from(strip)..].trim_start_matches([' ', '\t']);
+        let (mut word, mut quote, mut quoted, mut end) = (String::new(), None::<char>, false, after.len());
+        for (at, char) in after.char_indices() {
+            match (quote, char) {
+                (Some(open), _) if char == open => quote = None,
+                (Some(_), _) => word.push(char),
+                (None, '\'' | '"') => (quote, quoted) = (Some(char), true),
+                (None, '\\') => quoted = true,
+                (None, char) if char.is_whitespace() || ";&|<>()".contains(char) => {
+                    end = at;
+                    break;
+                }
+                (None, char) => word.push(char),
+            }
+        }
+        (quoted || !word.is_empty()).then(|| (Heredoc { word, strip, quoted }, rest.len() - after.len() + end))
+    }
+
+    // Where the body that starts at from ends, and where the line goes on past its terminator; None when no terminator follows.
+    pub fn body(&self, line: &str, from: usize) -> Option<(usize, usize)> {
+        let mut at = from;
         while at < line.len() {
             let end = line[at..].find('\n').map_or(line.len(), |found| at + found);
             let text = &line[at..end];
-            at = (end + 1).min(line.len());
-            if (if *strip { text.trim_start_matches('\t') } else { text }) == word {
-                break;
+            let after = (end + 1).min(line.len());
+            if (if self.strip { text.trim_start_matches('\t') } else { text }) == self.word {
+                return Some((at, after));
             }
+            at = after;
         }
+        None
     }
-    at
 }
 
 // The commands of a shell line, split at ; && || | & and newlines outside quotes and parentheses, each with the operator after it; heredoc bodies are text, not commands.
@@ -55,7 +61,7 @@ pub fn pieces(line: &str) -> Vec<(&str, Option<Op>)> {
         }
     }
     let (mut out, mut start, mut depth, mut quote, mut index) = (Vec::new(), 0, 0usize, None::<char>, 0);
-    let mut pending: Vec<(String, bool)> = Vec::new();
+    let mut pending: Vec<Heredoc> = Vec::new();
     while index < chars.len() {
         let (at, char) = chars[index];
         let next = chars.get(index + 1).map(|(_, next)| *next);
@@ -74,11 +80,10 @@ pub fn pieces(line: &str) -> Vec<(&str, Option<Op>)> {
                     ')' => { depth = depth.saturating_sub(1); None }
                     _ if depth > 0 => None,
                     '<' if next == Some('<') && prev != Some('<') && chars.get(index + 2).map(|(_, after)| *after) != Some('<') => {
-                        let (word, strip, taken) = heredoc(&line[chars.get(index + 2).map_or(line.len(), |(at, _)| *at)..]);
-                        index += 1 + taken;
-                        if !word.is_empty() {
-                            pending.push((word, strip));
-                        }
+                        let from = at + 2;
+                        let opened = Heredoc::opened(&line[from..]);
+                        index = chars.partition_point(|(at, _)| *at < from + opened.as_ref().map_or(0, |(_, taken)| *taken)) - 1;
+                        pending.extend(opened.map(|(heredoc, _)| heredoc));
                         None
                     }
                     '#' if prev.is_none_or(char::is_whitespace) => {
@@ -101,8 +106,7 @@ pub fn pieces(line: &str) -> Vec<(&str, Option<Op>)> {
                     index += len - 1;
                     start = chars.get(index + 1).map_or(line.len(), |(at, _)| *at);
                     if char == '\n' && !pending.is_empty() {
-                        start = after_bodies(line, start, &pending);
-                        pending.clear();
+                        start = std::mem::take(&mut pending).iter().fold(start, |start, heredoc| heredoc.body(line, start).map_or(line.len(), |(_, after)| after));
                         index = chars.partition_point(|(at, _)| *at < start);
                         continue;
                     }

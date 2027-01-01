@@ -84,6 +84,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 - A ready task that kebbie cannot push under your push permission says why on its row, and the lead and the task hear it once.
 - A task stands under Ready to push only when its push would get past its review: while the need for one is assessed, or its review is of older code, it waits under In review.
 - A push under your push permission that fails or leaves the push line is tried again by kebbie itself, and shows under Needs you with the reason when it has not gone out after 30 minutes.
+- A task can write a script, a commit message or a manifest through a heredoc that mentions a push, kubectl or another command kebbie refuses: only what the shell runs is refused.
 
 ## 0.45.0
 

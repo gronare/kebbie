@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::agent::Agent;
+use crate::evidence::shell::Heredoc;
 use crate::hooks::{Answer, Payload};
 
 const REASON: &str = "A task never pushes: kebbie refuses git push in a task's shell in every form but one, a plain git push whose every destination is a repository in the task's own temp folder, such as a probe's bare origin. The user pushes from the board, or the lead with kebbie push for a task the user gave push permission; report ready when the work is done.";
@@ -25,102 +26,234 @@ const GIT_VALUED: [&str; 8] = ["-c", "-C", "--git-dir", "--work-tree", "--namesp
 struct Parsed {
     words: Vec<String>,
     redirects: Vec<String>,
+    pipeline: usize,
 }
 
-// The words of one shell command line, split into simple commands, each with the files its redirects name; a $(…) or `…` is a command line of its own, and the word it stands in keeps its $ or `.
-fn commands(line: &str) -> Vec<Parsed> {
-    let mut found: Vec<Parsed> = vec![Parsed::default()];
-    let mut word: Option<String> = None;
-    let mut redirect = false;
-    let mut backtick = false;
-    let mut chars = line.chars().peekable();
-    let end_word = |found: &mut Vec<Parsed>, word: &mut Option<String>, redirect: &mut bool| {
-        if let Some(done) = word.take() {
-            let last = found.last_mut().unwrap();
-            if std::mem::take(redirect) { last.redirects.push(done) } else { last.words.push(done) }
+// The text a heredoc or a here-string gives a pipeline's stdin.
+struct Body {
+    text: String,
+    pipeline: usize,
+}
+
+// What the next word of a command is: one of its own, the file a redirect names, or a here-string's text.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Next {
+    #[default]
+    Word,
+    File,
+    Text,
+}
+
+#[derive(Default)]
+struct Reading {
+    found: Vec<Parsed>,
+    bodies: Vec<Body>,
+    word: Option<String>,
+    next: Next,
+    pipeline: usize,
+    piped: bool,
+    blocks: usize,
+}
+
+impl Reading {
+    fn current(&mut self) -> &mut Parsed {
+        self.found.last_mut().expect("a reading starts with one command")
+    }
+
+    fn push(&mut self, character: char) {
+        self.word.get_or_insert_default().push(character);
+    }
+
+    fn end_word(&mut self) {
+        let Some(done) = self.word.take() else { return };
+        match std::mem::take(&mut self.next) {
+            Next::Word => self.current().words.push(done),
+            Next::File => self.current().redirects.push(done),
+            Next::Text => self.bodies.push(Body { text: done, pipeline: self.pipeline }),
         }
-    };
-    while let Some(character) = chars.next() {
+    }
+
+    // Ends a simple command; the pipeline goes on past a pipe and inside a group, a loop or a condition, whose stdin every command in it shares.
+    fn end_command(&mut self, pipe: bool, grouped: bool) {
+        self.end_word();
+        self.next = Next::Word;
+        let empty = self.current().words.is_empty() && self.current().redirects.is_empty();
+        self.blocks = blocks_after(self.blocks, &self.current().words);
+        self.piped = pipe || self.piped && empty;
+        if !self.piped && !grouped && self.blocks == 0 {
+            self.pipeline += 1;
+        }
+        self.found.push(Parsed { pipeline: self.pipeline, ..Default::default() });
+    }
+
+    // Takes in the commands of a $(…) or `…` the current command holds, and the bodies in it, which an outer shell may still run.
+    fn absorb(&mut self, inner: Reading) {
+        let (at, pipeline) = (self.found.len() - 1, self.pipeline);
+        self.found.splice(at..at, inner.found.into_iter().map(|command| Parsed { pipeline, ..command }));
+        self.bodies.extend(inner.bodies.into_iter().map(|body| Body { pipeline, ..body }));
+    }
+
+    // Reads text in which only \, $(…) and `…` mean anything, up to its closing quote or to the end of the line.
+    fn expanding(&mut self, line: &str, at: &mut usize, close: Option<char>) -> String {
+        let mut text = String::new();
+        while let Some(character) = take(line, at) {
+            match character {
+                quote if Some(quote) == close => break,
+                '\\' => text.extend(take(line, at)),
+                '$' if line[*at..].starts_with('(') => {
+                    *at += 1;
+                    let from = *at;
+                    self.absorb(read(line, at, true));
+                    text.push_str(&format!("$({})", line[from..*at].strip_suffix(')').unwrap_or(&line[from..*at])));
+                }
+                '`' => {
+                    let inner = until(line, at, '`');
+                    self.absorb(read(inner, &mut 0, false));
+                    text.push_str(&format!("`{inner}`"));
+                }
+                other => text.push(other),
+            }
+        }
+        text
+    }
+
+    // Reads as commands each body whose pipeline holds a shell to run it; every other body stays its program's text.
+    fn settle(&mut self) {
+        let found = &self.found;
+        let (run, text): (Vec<Body>, Vec<Body>) = std::mem::take(&mut self.bodies).into_iter().partition(|body| found.iter().any(|command| command.pipeline == body.pipeline && runs_stdin(&command.words)));
+        self.bodies = text;
+        for Body { text, .. } in run {
+            self.found.extend(commands(&text));
+        }
+    }
+}
+
+fn take(line: &str, at: &mut usize) -> Option<char> {
+    let character = line[*at..].chars().next()?;
+    *at += character.len_utf8();
+    Some(character)
+}
+
+fn until<'a>(line: &'a str, at: &mut usize, close: char) -> &'a str {
+    let rest = &line[*at..];
+    let (inner, taken) = rest.split_once(close).map_or((rest, rest.len()), |(inner, _)| (inner, inner.len() + close.len_utf8()));
+    *at += taken;
+    inner
+}
+
+// How many loops, conditions and cases stand open after a command that begins with these words.
+fn blocks_after(open: usize, words: &[String]) -> usize {
+    let mut open = open;
+    for word in words {
+        match word.as_str() {
+            "if" | "while" | "until" => open += 1,
+            "for" | "case" | "select" => return open + 1,
+            "fi" | "done" | "esac" => open = open.saturating_sub(1),
+            "then" | "do" | "else" | "elif" | "!" | "time" => {}
+            _ => break,
+        }
+    }
+    open
+}
+
+// Whether a command may run its stdin or a word it is given as a shell line: a shell named anywhere in it, so one behind a wrapper, docker exec or then counts.
+fn runs_stdin(words: &[String]) -> bool {
+    words.iter().any(|word| SHELLS.contains(&base(word)) || word == "source" || word == "eval") || program(words).first().is_some_and(|first| first == ".")
+}
+
+// The words of one shell command line, split into simple commands, each with the files its redirects name; a $(…) or `…` is a command line of its own, and the word it stands in keeps its $ or `. A heredoc's body is text, but for what the shell expands in it and for a body a shell runs.
+fn commands(line: &str) -> Vec<Parsed> {
+    read(line, &mut 0, false).found
+}
+
+// Reads a line from at to its end, or when nested past the ) that closes it.
+fn read(line: &str, at: &mut usize, nested: bool) -> Reading {
+    let mut reading = Reading { found: vec![Parsed::default()], ..Default::default() };
+    let (mut backtick, mut parens, mut braces, mut parameters) = (false, 0usize, 0usize, 0usize);
+    let mut pending: Vec<(Heredoc, usize)> = Vec::new();
+    loop {
+        let before = line[..*at].chars().next_back();
+        let Some(character) = take(line, at) else { break };
+        let rest = &line[*at..];
         match character {
             '\'' => {
-                let text = word.get_or_insert_with(String::new);
-                for quoted in chars.by_ref() {
-                    if quoted == '\'' {
-                        break;
-                    }
-                    text.push(quoted);
-                }
+                let text = until(line, at, '\'');
+                reading.word.get_or_insert_default().push_str(text);
             }
             '"' => {
-                let text = word.get_or_insert_with(String::new);
-                while let Some(quoted) = chars.next() {
-                    match quoted {
-                        '"' => break,
-                        '\\' => text.extend(chars.next()),
-                        '$' if chars.peek() == Some(&'(') => {
-                            chars.next();
-                            let inner = until_close(&mut chars, '(', ')');
-                            let at = found.len() - 1;
-                            found.splice(at..at, commands(&inner));
-                            text.push_str(&format!("$({inner})"));
-                        }
-                        '`' => {
-                            let inner: String = chars.by_ref().take_while(|next| *next != '`').collect();
-                            let at = found.len() - 1;
-                            found.splice(at..at, commands(&inner));
-                            text.push_str(&format!("`{inner}`"));
-                        }
-                        other => text.push(other),
-                    }
-                }
+                let text = reading.expanding(line, at, Some('"'));
+                reading.word.get_or_insert_default().push_str(&text);
             }
             '\\' => {
-                if let Some(next) = chars.next().filter(|next| *next != '\n') {
-                    word.get_or_insert_with(String::new).push(next);
+                if let Some(next) = take(line, at).filter(|next| *next != '\n') {
+                    reading.push(next);
+                }
+            }
+            // Inside ${…} a # is an operator; read as a comment it would hide the rest of the line.
+            '#' if reading.word.is_none() && parameters == 0 && before.is_none_or(|before| before.is_whitespace() || ";&|()`".contains(before)) => {
+                *at += rest.find(|next| next == '\n' || backtick && next == '`').unwrap_or(rest.len());
+            }
+            '<' if rest.starts_with("<<") => {
+                reading.end_word();
+                reading.next = Next::Text;
+                *at += 2;
+            }
+            '<' if rest.starts_with('<') => {
+                reading.end_word();
+                *at += 1;
+                if let Some((heredoc, taken)) = Heredoc::opened(&rest[1..]) {
+                    *at += taken;
+                    pending.push((heredoc, reading.pipeline));
                 }
             }
             '<' | '>' => {
-                end_word(&mut found, &mut word, &mut redirect);
-                redirect = true;
+                reading.end_word();
+                reading.next = Next::File;
             }
-            '&' if redirect && word.is_none() || chars.peek() == Some(&'>') => {}
+            '&' if reading.next == Next::File && reading.word.is_none() || rest.starts_with('>') => {}
             '`' => {
                 if !backtick {
-                    word.get_or_insert_with(String::new).push('`');
+                    reading.push('`');
                 }
                 backtick = !backtick;
-                end_word(&mut found, &mut word, &mut redirect);
-                redirect = false;
-                found.push(Parsed::default());
+                reading.end_command(false, true);
             }
+            ')' if nested && parens == 0 => break,
             ';' | '&' | '|' | '\n' | '(' | ')' | '{' | '}' => {
-                end_word(&mut found, &mut word, &mut redirect);
-                redirect = false;
-                found.push(Parsed::default());
+                match character {
+                    '(' => parens += 1,
+                    ')' => parens = parens.saturating_sub(1),
+                    '{' if before == Some('$') => parameters += 1,
+                    '{' => braces += 1,
+                    '}' if parameters > 0 => parameters -= 1,
+                    '}' => braces = braces.saturating_sub(1),
+                    _ => {}
+                }
+                let pipe = character == '|' && !rest.starts_with('|') && before != Some('|') || character == '&' && before == Some('|');
+                reading.end_command(pipe, backtick || parens + braces + parameters > 0 || "(){}".contains(character));
+                if character == '\n' {
+                    for (heredoc, pipeline) in std::mem::take(&mut pending) {
+                        // A heredoc nothing closes may be no heredoc, as in $((1<<2)), so what follows is read as commands.
+                        let Some((end, after)) = heredoc.body(line, *at) else { continue };
+                        let text = line[*at..end].to_string();
+                        if !heredoc.quoted {
+                            let following = std::mem::replace(&mut reading.pipeline, pipeline);
+                            reading.expanding(&text, &mut 0, None);
+                            reading.pipeline = following;
+                        }
+                        reading.bodies.push(Body { text, pipeline });
+                        *at = after;
+                    }
+                }
             }
-            space if space.is_whitespace() => end_word(&mut found, &mut word, &mut redirect),
-            other => word.get_or_insert_with(String::new).push(other),
+            space if space.is_whitespace() => reading.end_word(),
+            other => reading.push(other),
         }
     }
-    end_word(&mut found, &mut word, &mut redirect);
-    found.retain(|command| !command.words.is_empty() || !command.redirects.is_empty());
-    found
-}
-
-fn until_close(chars: &mut std::iter::Peekable<std::str::Chars>, open: char, close: char) -> String {
-    let (mut depth, mut inner) = (1, String::new());
-    for next in chars.by_ref() {
-        if next == open {
-            depth += 1;
-        } else if next == close {
-            depth -= 1;
-            if depth == 0 {
-                break;
-            }
-        }
-        inner.push(next);
-    }
-    inner
+    reading.end_word();
+    reading.found.retain(|command| !command.words.is_empty() || !command.redirects.is_empty());
+    reading.settle();
+    reading
 }
 
 pub(crate) fn base(word: &str) -> &str {
@@ -176,7 +309,7 @@ pub(crate) struct Simple {
 // Every simple command of a line, with the lines an eval or a shell's -c runs taken in as their own.
 pub(crate) fn simple_commands(line: &str) -> Vec<Simple> {
     let mut found = Vec::new();
-    for Parsed { words, redirects } in commands(line) {
+    for Parsed { words, redirects, .. } in commands(line) {
         let rest = program(&words);
         let before = words[..words.len() - rest.len()].to_vec();
         match rest.first().map(|first| base(first)) {
@@ -461,6 +594,47 @@ mod tests {
         }
         assert_eq!(hook(&json!({ "tool_name": "Edit", "tool_input": { "file_path": "/src/a.rs", "command": "git push" } }).to_string(), crate::kube_guard::Cluster::None), "", "only shell commands");
         assert_eq!(hook("not json", crate::kube_guard::Cluster::None), "");
+    }
+
+    #[test]
+    fn a_heredoc_body_is_text_for_its_program_and_no_command_of_the_line() {
+        let mut refused = Vec::new();
+        for line in [
+            "python3 - <<'EOF'\ntext = 'the user runs `git push` himself'\nEOF",
+            "python3 - <<\"EOF\"\ngit push\nherdr pane run p_1 x\nrm -rf $P\nEOF",
+            "cat <<\\EOF > notes.md\n$(git push)\nEOF",
+            "cat <<-'EOF' | tee notes.md\n\tgit push\n\tEOF\ngit status",
+            "cat <<'A' <<'B'\ngit push\nA\ngit push\nB\nls",
+            "cat <<EOF > notes.md\ngit push\nit's \\`git push\\` and \\$(git push)\nEOF",
+            "git commit -m \"$(cat <<'EOF'\nSay who pushes\n\n1) `git push` is the \"user's\nEOF\n)\"",
+            "python3 - <<'EOF'\n`git push`\nEOF\nbash script/test",
+            "bash script/test && python3 - <<'EOF'\n`git push`\nEOF",
+            "if bash script/test; then ls; fi; python3 - <<'EOF'\n`git push`\nEOF",
+            "cat <<EOF\n$(bash version.sh)\nEOF\npython3 - <<'EOF'\n`git push`\nEOF",
+            "while read -r line; do echo \"$line\"; done <<'EOF'\ngit push\nEOF",
+            "echo $((1<<2)); python3 - <<'EOF'\n`git push`\nEOF",
+            "cat <<< 'git push'",
+        ] {
+            if !hook(&json!({ "tool_name": "Bash", "tool_input": { "command": line } }).to_string(), crate::kube_guard::Cluster::None).is_empty() {
+                refused.push(line);
+            }
+        }
+        assert!(refused.is_empty(), "refused: {refused:#?}");
+    }
+
+    #[test]
+    fn a_push_that_a_line_with_a_heredoc_or_its_body_runs_is_refused() {
+        let through: Vec<&str> = [
+            "git push <<'EOF'\nx\nEOF", "python3 - <<'EOF' && git push\nx\nEOF", "cat > notes.md <<'EOF'\nit's\nEOF\ngit push origin main", "cat <<'A' <<'B'\nit's\nA\nx\nB\ngit push",
+            "cat <<EOF\n$(git push)\nEOF", "cat <<EOF\nit's `git push`\nEOF", "git commit -m \"$(cat <<EOF\n1) $(git push)\nEOF\n)\"", "git commit -m \"$(cat <<'EOF'\n1) it's\nEOF\n)\" && git push",
+            "bash <<'EOF'\ngit push\nEOF", "env -i bash -s <<EOF\ngit push\nEOF", "source /dev/stdin <<'EOF'\ngit push\nEOF", ". /dev/stdin <<'EOF'\ngit push\nEOF", "sh <<'EOF'\nbash <<'IN'\ngit push\nIN\nEOF",
+            "cat <<'EOF' | bash\ngit push\nEOF", "cat <<'EOF' |\ngit push\nEOF\nbash", "cat <<'EOF' |& bash\ngit push\nEOF", "(cat <<'EOF'\ngit push\nEOF\n) | sh", "{ cat <<'EOF'\ngit push\nEOF\n} | sh",
+            "bash -c \"$(cat <<'EOF'\ngit push\nEOF\n)\"", "eval \"$(cat <<'EOF'\ngit push\nEOF\n)\"", "bash <(cat <<'EOF'\ngit push\nEOF\n)", "if true; then bash; fi <<'EOF'\ngit push\nEOF",
+            "while read -r line; do sh -c \"$line\"; done <<'EOF'\ngit push\nEOF", "bash <<< 'git push'", "xargs git push <<'EOF'\norigin\nEOF", "sh -c \"bash <<'EOF'\ngit push\nEOF\"",
+            "x=$((1<<2))\ngit push", "cat <<'EOF'\ngit push", "# cat <<EOF\ngit push\ncat <<EOF\nx\nEOF", "ls # it's here\ngit push", "x=${y% #*}; git push", "x=${y:-#}; git push", "echo `date # now`; git push", "echo \\ #; git push",
+        ].into_iter().filter(|line| !pushes_out(line, None, None)).collect();
+        assert!(through.is_empty(), "gets through: {through:#?}");
+        assert!(removes_computed("bash <<'EOF'\nrm -rf $P\nEOF") && types_into_pane("sh <<'EOF'\nherdr pane run p_1 x\nEOF"), "the rest of the guard reads a shell's body too");
     }
 
     #[test]

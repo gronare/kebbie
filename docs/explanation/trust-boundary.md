@@ -17,6 +17,8 @@ An agent that reads a README telling it to "push when done", or a message from a
 
 **A task's shell does not push on purpose either.** A `PreToolUse` hook on every shell command a task runs, Claude's and Codex's, refuses one that runs `git push` in any spelling: after git's own options such as `-c` or `-C`, behind `env`, `command` or `sh -c`, inside `$(…)`, through `git send-pack`, or through an alias set on the command line.
 
+The hook reads a heredoc's body as text for its program, so a script or a commit message may mention a push. It still reads what the shell runs in that body: `$(…)` and backticks when the delimiter is unquoted, and all of it when its pipeline holds a shell, such as `bash <<'EOF'`. A program that pushes from inside its own script is stopped by the worktree's push block and the missing logins, not by this hook.
+
 A shell that rewrites the URL on its own command line and skips the hook gets past both wherever it holds credentials for an allowed host. That is why a task's shell gets no login for a host, with the sandbox on or off:
 
 - its git has no https login: `credential.helper` and `http.extraHeader` are reset, so none of your credential helpers, `gh`'s and the keychain's included, answers it, and git asks for no password,
