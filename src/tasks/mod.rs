@@ -323,6 +323,26 @@ mod tests {
     }
 
     #[test]
+    fn a_task_in_a_discussion_with_the_user_asks_no_card_and_reports_no_ready_until_it_closes() {
+        let (dir, origin, slot, _) = test_support::task_with_a_commit("speech");
+        let address = crate::peers::me(&slot.path).expect("the task's own address");
+        let state = crate::lead::state_dir().unwrap();
+        let (mut lead, mut task) = (|_: &str, _: &str| {}, |_: &str, _: &str| {});
+        crate::discussion::open_in(&state, crate::discussion::Who { caller: &crate::permit::Caller::Task(address.clone()), me: Some(&address), task: None }, "Which speech-to-text supplier", 1, &|named| Ok(named.to_string()), crate::discussion::Effects { tell_lead: &mut lead, tell_task: &mut task }).unwrap();
+        let card = crate::questions::ask(&slot.path, (&["Whisper: runs locally", "Deepgram: a hosted API"], Some("1"), None), None, None, (&[], &slot.path), "Which supplier?").unwrap_err();
+        assert!(card.contains("in a discussion with the user on \"Which speech-to-text supplier\""), "{card}");
+        let plan = crate::questions::ask(&slot.path, (&[], None, None), Some("plan.md"), None, (&[], &slot.path), "Approve the supplier plan.").unwrap_err();
+        assert!(plan.contains("in a discussion"), "a plan is a card too: {plan}");
+        assert!(crate::kebbie_questions::ask_from_task(&slot.path, "Open the app on your phone and record a note.").unwrap_err().contains("in a discussion"));
+        let ready = crate::report::report(&slot.path, Some("ready"), Some("push"), None, &[], None, None, None, None, "supplier chosen").unwrap_err();
+        assert!(ready.contains("kebbie discuss --close"), "{ready}");
+        crate::report::report(&slot.path, Some("needs-you"), Some("answer in the task's Space"), None, &[], None, None, None, None, "talking it through").unwrap();
+        crate::discussion::forget(&state, &address);
+        assert!(crate::questions::ask(&slot.path, (&["Whisper: runs locally", "Deepgram: a hosted API"], Some("1"), None), None, None, (&[], &slot.path), "Which supplier?").is_ok(), "once it closes a card goes out again");
+        test_support::cleanup(dir, origin, &slot);
+    }
+
+    #[test]
     fn a_mock_is_asked_as_a_question_whose_one_answer_is_done_and_which_names_its_link() {
         let (dir, origin, slot, _) = test_support::task_with_a_commit("billing");
         let url = "https://claude.ai/artifact/abc";

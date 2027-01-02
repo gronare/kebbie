@@ -19,7 +19,7 @@ Keep the text under 300 characters where you can; the phone then shows it whole 
 
 **Pictures**, whenever the options differ in what he sees (a look, a layout, a colour): one screenshot per option, `--image <n>:<path>` for option n, or `--image <path>` for one picture of the question. The board's question window shows the picked option's picture beside the options. A screenshot costs a minute; a look described in words makes him imagine it. The phone shows no pictures yet, so each option still says in words what he sees.
 
-**Options**, two to four, each `<label>: <what he gets>`:
+**Options**, two to four, each `<label>: <what he gets>`, for a clear-cut choice whose every way you can name. A choice that needs talking through (an outside supplier, the scope, a design direction, a cost, a legal weight) is no question: open a discussion with him in your Space, as your role says.
 
 - The label is one to three words in the vault's language, a choice he would say ("Separate task", "In this task").
 - What he gets is one sentence: what he will see or be able to do with that choice, and what it costs him, such as a later delivery.

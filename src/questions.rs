@@ -599,6 +599,7 @@ pub fn ask(cwd: &Path, (options, recommend, open_question): (&[&str], Option<&st
     };
     let images = crate::question_images::parse(images, asked.options.len(), base)?;
     let me = peers::me(cwd).filter(|me| me != LEAD_LABEL).ok_or_else(|| peers::not_its_session(cwd).unwrap_or_else(|| "kebbie ask runs in a task's worktree".to_string()))?;
+    crate::discussion::holds(&me)?;
     let sessions = peers::sessions().unwrap_or_default();
     let _lock = Lock::take(true)?;
     if open_now(&messages::load()).iter().any(|question| question.from == me && !relayed(question) && !(mock.is_some() && is_mock(question))) {

@@ -95,6 +95,9 @@ pub fn report(cwd: &Path, state: Option<&str>, next: Option<&str>, card: Option<
     }
     report.head = crate::repo::git(cwd, &["rev-parse", "HEAD"]).ok();
     let me = peers::me(cwd).filter(|me| me != LEAD_LABEL).ok_or_else(|| peers::not_its_session(cwd).unwrap_or_else(|| "kebbie report runs in a task's worktree".to_string()))?;
+    if report.state == "ready" {
+        crate::discussion::holds(&me)?;
+    }
     report.after = push_after(&report.state, &me, after)?;
     let worktree = git(cwd, &["rev-parse", "--show-toplevel"]).map(PathBuf::from).unwrap_or_else(|_| cwd.to_path_buf());
     let test_url = test_url.map(|given| crate::test_url::resolve(given, main_checkout(cwd).ok().and_then(|repo| crate::status::running_url(&repo, &worktree)).as_deref())).transpose()?;

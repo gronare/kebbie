@@ -28,6 +28,7 @@ mod commit_tests;
 mod config;
 mod config_edit;
 mod decisions;
+mod discussion;
 mod deploy_window;
 mod dev;
 mod dev_server;
@@ -278,6 +279,12 @@ const USAGE: &str = "kebbie: herding coding agents in herdr
                                   branch stays as it was). kebbie order group <sha> <sha>… --because \"<why>\" binds
                                   commits that go out together, kebbie order ungroup <sha|group> unbinds them; the
                                   task's for its own commits, the lead's and yours for any task's
+  kebbie discuss \"<topic>\"       run by a task's Claude when a choice needs talking through with you in its Space
+                                  (an outside supplier, scope, design direction, cost, legal weight): until it closes,
+                                  kebbie neither closes nor restarts the task, and the task asks no card and reports
+                                  no ready. It closes with kebbie discuss --close \"<what you agreed>\" in a turn you
+                                  began, and the line goes into the task's decisions; the lead hears it open and close.
+                                  --task <task> opens or ends one from the lead on your word, or from the board
   kebbie ask --option \"<label>: <meaning>\" … --recommend <n> <question>
                                   run by a task's Claude to ask you what you want (scope, behaviour, a trade-off that is
                                   yours); a question of how goes to the lead with kebbie tell lead. The question opens
@@ -651,7 +658,7 @@ impl Arguments {
                 arguments.positionals.extend(input.by_ref());
                 break;
             }
-            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--mock", "--open-question", "--image", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--test-url", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--on-lead", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note", "--project", "--host", "--port"].contains(&argument.as_str()) {
+            if ["--pane", "-C", "--repo", "--from", "--mode", "--state", "--next", "--backlog", "--option", "--recommend", "--plan", "--mock", "--open-question", "--image", "--card", "--through", "--to", "--priority", "--get", "--title", "--id", "--at", "--every", "--kind", "--prompt", "--after", "--after-push", "--verify-after-push", "--test-url", "--profile", "--why", "--name", "--until", "--recipe", "--step", "--on", "--on-lead", "--task", "--id", "--subtask", "--because", "--prepares", "--before", "--verify", "--stage", "--red-cause", "--search", "--send", "--fetch", "--out", "--answered", "--note", "--project", "--host", "--port"].contains(&argument.as_str()) {
                 arguments.values.push((argument, input.next().unwrap_or_default()));
             } else if argument.starts_with('-') {
                 arguments.flags.push(argument);
@@ -860,6 +867,7 @@ fn run(arguments: &Arguments) -> Result<String> {
         }
         Some("obstacles") => obstacle::list(name, arguments.flag("--json")),
         Some("costs") => arguments.only("costs", &["--days"]).and_then(|_| arguments.value("--days").map_or(Ok(7), |days| days.parse::<u64>().map_err(|_| format!("--days takes a whole number of days, not {days}"))).and_then(helper_cost::run)),
+        Some("discuss") => arguments.only("discuss", &["--close", "--task"]).and_then(|_| discussion::command(&cwd, arguments.flag("--close"), arguments.value("--task"), &arguments.rest(1).join(" "))),
         Some("found") => found::command(arguments.rest(1), arguments.flag("--json")),
         Some("ask") if arguments.value("--verify").is_some() => arguments.only("ask", &["--verify"]).and_then(|_| kebbie_questions::ask_from_task(&cwd, arguments.value("--verify").unwrap_or_default())),
         Some("ask") if arguments.value(secrets::FLAG).is_some() => arguments.only("ask", &[secrets::FLAG]).and_then(|_| questions::ask_secret(&cwd, arguments.value(secrets::FLAG).unwrap_or_default(), &arguments.rest(1).join(" "))),

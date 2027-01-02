@@ -155,6 +155,9 @@ fn seen_now(repos: &[PathBuf]) -> Vec<Seen> {
         let (Some(path), Some(repo), true) = (item.path.clone(), item.repo.clone(), item.is_task()) else { continue };
         let Some(rank) = rank_of(item.phase(), item.agent.as_ref().map(|agent| agent.status.as_str())) else { continue };
         let address = crate::peers::address(&item.name, &crate::repo::name_of(&repo));
+        if crate::discussion::load(&address).is_some() {
+            continue;
+        }
         seen.push(Seen { label: format!("{} ({address})", crate::repo::name_of(&path)), path, repo, address: Some(address), rank });
     }
     seen

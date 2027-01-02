@@ -37,6 +37,7 @@ The folder is `0700` and its files `0600`. Each file is replaced whole on write.
 | `cards/` | Sign-off cards. |
 | `plans/` | Plans put to you with `kebbie ask --plan <file>`. |
 | `questions/<question>/` | Copies of the pictures a question shows with its options, from `kebbie ask --image`. |
+| `discussions/` | Per task in a discussion with you, `<task>@<repo>.json`: its topic, when it opened and who opened it. While it is there kebbie neither closes, restarts nor trims the task. Gone once the discussion closes or the task ends. |
 | `mocks/` | Per mock waiting on you, `<question id>.json`: the keeper's last reading of its comment threads, each open or resolved, or why that reading failed. `mocks/read/` the reading under way. Gone once you call the mock done. |
 | `prompts/` | Per task, the id of the prompt on its Claude's screen that the lead was last told about. |
 | `prompted/` | Per task, when its last prompt that was more than notices began, which closes a question it asked before. |

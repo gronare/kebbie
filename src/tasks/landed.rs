@@ -72,9 +72,9 @@ pub(super) struct Seen {
     pub done: Option<u64>,
 }
 
-// The user is in the task's pane, or began a turn in its session that ended less than QUIET ago: kebbie closes no session the user is talking with.
+// The user is in the task's pane, in a discussion with it, or began a turn in its session that ended less than QUIET ago: kebbie closes no session the user is talking with.
 pub(crate) fn talking(state: &Path, address: &str, focused: bool, log: &[Message], now: u64) -> bool {
-    focused || crate::report::user_turn_in(state, address).is_some_and(|turn| {
+    focused || crate::discussion::load_in(state, address).is_some() || crate::report::user_turn_in(state, address).is_some_and(|turn| {
         let answered = messages::latest_reports(log).get(address).map(|report| report.at).filter(|at| *at >= turn);
         now < answered.unwrap_or(turn) + QUIET
     })
@@ -1118,6 +1118,28 @@ mod tests {
         let told = RefCell::new(0);
         pass(&state, &world(&repos, &idle, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut |_, _, _| *told.borrow_mut() += 1);
         assert!(!branch_exists(&dir, "billing") && *told.borrow() == 1, "away for {} min and out of its pane, it closes", QUIET / 60);
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_landed_task_in_a_discussion_with_the_user_stays_open_however_long_they_are_away_until_it_closes() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("specs");
+        let state = state_of(&dir);
+        on_main(&dir, &slot, &upstream);
+        let address = peers::address("specs", &name_of(&dir));
+        let repos = [dir.clone()];
+        let now = messages::now();
+        let idle = herdr(&slot, "idle");
+        crate::report::record_turn(&state, &address, Some("hur delar vi upp openspec-förslaget?"), now - 3 * QUIET);
+        let mut quiet = |_: &str, _: messages::ToLead, _: &str| {};
+        crate::discussion::open_in(&state, crate::discussion::Who { caller: &crate::permit::Caller::Task(address.clone()), me: Some(&address), task: None }, "The OpenSpec proposal", now - 3 * QUIET, &|named| Ok(named.to_string()), crate::discussion::Effects { tell_lead: &mut |_, _| {}, tell_task: &mut |_, _| {} }).unwrap();
+        assert!(talking(&state, &address, false, &[], now), "an open discussion is talk, however long ago the user's last turn");
+        pass(&state, &world(&repos, &idle, &[], "false"), &mut |_, _| panic!("closed in the middle of the user's discussion"), &mut quiet);
+        assert_eq!(mark(&state, &address, &slot.path), Some(Unsure::Talking));
+        crate::discussion::forget(&state, &address);
+        assert!(!talking(&state, &address, false, &[], now), "once it closes, the quiet rule alone holds");
+        pass(&state, &world(&repos, &idle, &[], "false"), &mut closing_by_finish(&state, &upstream), &mut quiet);
+        assert!(!branch_exists(&dir, "specs"), "it closes once the discussion has");
         cleanup(dir, origin, &slot);
     }
 

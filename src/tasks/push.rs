@@ -1157,7 +1157,10 @@ fn kept_for_talk(state: &Path, address: &str, path: &Path, commits: &str) -> Opt
         return None;
     }
     super::landed::keep_pushed(state, address, commits);
-    Some(format!("You are talking with the task, so it stays open as landed; kebbie closes it once you have left it {} min.", super::landed::QUIET / 60))
+    Some(match crate::discussion::load_in(state, address) {
+        Some(discussion) => format!("You are in a discussion with the task on \"{}\", so it stays open as landed; kebbie closes it once you close the discussion.", discussion.topic),
+        None => format!("You are talking with the task, so it stays open as landed; kebbie closes it once you have left it {} min.", super::landed::QUIET / 60),
+    })
 }
 
 // The lead's notice is named before close runs, since the close forgets the task's title.

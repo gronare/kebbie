@@ -50,6 +50,7 @@ pub enum Verdict {
     Keep,
     Manual,
     Drafted,
+    Discussing,
     Skip(String),
 }
 
@@ -71,6 +72,7 @@ impl Verdict {
             Verdict::Manual => "stale: run kebbie restart when you want it".to_string(),
             Verdict::Drafted if auto => "its input box holds text or cannot be read: restarts once it is empty".to_string(),
             Verdict::Drafted => "its input box holds text or cannot be read: run kebbie restart once it is empty".to_string(),
+            Verdict::Discussing => "in a discussion with you: restarts once you close it".to_string(),
             Verdict::Skip(reason) => format!("skipped: {reason}"),
         }
     }
@@ -116,6 +118,11 @@ pub fn decide(mode: Mode, auto: bool, facts: &Facts, background: impl FnOnce() -
         (None, true) => Verdict::Asked,
         (None, false) => Verdict::Ask,
     }
+}
+
+// kebbie's own restarts, for an update or stale settings, wait for the user's discussion with the task to close; a restart the user asks for goes ahead.
+pub fn in_discussion(mode: Mode, verdict: Verdict, discussing: impl FnOnce() -> bool) -> Verdict {
+    if mode.follows_auto() && matches!(verdict, Verdict::Restart | Verdict::Ask | Verdict::Asked | Verdict::Keep) && discussing() { Verdict::Discussing } else { verdict }
 }
 
 // The settings file a session's command line names with --settings.
@@ -1177,6 +1184,7 @@ pub fn run_counted(mode: Mode, memory: &mut Memory, only: Option<&str>, counted:
                 other => with_screen(mode, other, pane.agent, &pane.title, || task_address(cwd.as_deref()).is_some_and(|address| tasks::awaits_first_prompt(&address)), || crate::typing::screen(&pane.pane).ok()),
             },
         };
+        let verdict = in_discussion(mode, verdict, || !lead && task_address(cwd.as_deref()).is_some_and(|address| crate::discussion::load_in(&state, &address).is_some()));
         let verdict = match verdict {
             Verdict::Ask => match ask(&state, &pane.label, &session, process.pid, cwd.as_deref().unwrap_or(Path::new("/"))) {
                 Ok(id) => {
@@ -1451,6 +1459,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_task_in_a_discussion_with_the_user_is_never_restarted_by_kebbie_but_the_users_own_restart_goes_ahead() {
+        for mode in [ROUTINE, Mode::Update] {
+            assert_eq!(in_discussion(mode, Verdict::Restart, || true), Verdict::Discussing, "{mode:?}");
+            assert_eq!(in_discussion(mode, Verdict::Ask, || true), Verdict::Discussing, "{mode:?}: no question about background work while they talk");
+            assert_eq!(in_discussion(mode, Verdict::Restart, || false), Verdict::Restart, "{mode:?}");
+        }
+        assert_eq!(in_discussion(Mode::Manual { all: false }, Verdict::Restart, || true), Verdict::Restart, "the user's own restart");
+        assert_eq!(in_discussion(ROUTINE, Verdict::Fresh, || true), Verdict::Fresh);
+        assert_eq!(Verdict::Discussing.words(true), "in a discussion with you: restarts once you close it");
+        let source = include_str!("restart.rs");
+        let round = &source[source.find("let verdict = in_discussion(").unwrap()..];
+        assert!(round.find("let verdict = in_discussion(").unwrap() < round.find("perform(&pane").unwrap(), "the discussion is read before any restart");
     }
 
     fn facts(stale: bool, waiting: bool, focused: bool, idle_for: u64) -> Facts {

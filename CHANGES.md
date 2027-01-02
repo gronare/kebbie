@@ -6,6 +6,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 ### What's new
 
+- kebbie discuss keeps a task open while you talk it through in its Space, and what you agree becomes a line in its decisions.
 - review.auto = "always" sends every ready task to review and holds its push until the reviewer passes.
 - review.for_claude and review.for_codex let Codex review your Claude tasks and Claude your Codex tasks, in one repo.
 - disk.usable gives the space a thinly provisioned disk can really hold, such as a virtual machine's disk on an overbooked storage pool: kebbie counts free space and its disk limits within it, so trimming and the lead's warning start before the storage runs out.

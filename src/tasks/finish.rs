@@ -124,7 +124,11 @@ pub(super) fn close_task(cwd: &Path, name: Option<&str>, vault: Option<&crate::v
     let address = peers::address(task_of(&slot), &name_of(&repo));
     let state = crate::lead::state_dir()?;
     if by == Closer::Kebbie && super::landed::talking_now(&state, &address, &slot.path) {
-        return Notice::new(Tone::NotNow, "Not closed: the user is talking with the task").next(format!("kebbie closes it once they have left it {} min.", super::landed::QUIET / 60)).detail("task", task_of(&slot)).err();
+        let later = match crate::discussion::load_in(&state, &address) {
+            Some(discussion) => format!("kebbie closes it once the user closes their discussion on \"{}\".", discussion.topic),
+            None => format!("kebbie closes it once they have left it {} min.", super::landed::QUIET / 60),
+        };
+        return Notice::new(Tone::NotNow, "Not closed: the user is talking with the task").next(later).detail("task", task_of(&slot)).err();
     }
     let landed = landed.map(str::to_string).or_else(|| crate::ci::load(&state, &address).map(|watch| watch.pushed.commits).filter(|commits| !commits.is_empty()))
         .or_else(|| super::landed::pushed_kept(&state, &address))
@@ -161,6 +165,7 @@ fn forget_closed(task: &str, repo: &Path, state: &Path, leaving: Leaving) {
     super::after::settle_ci(state, &address);
     crate::recover::forget(state, &address);
     forget_held_prompt(&address);
+    crate::discussion::forget(state, &address);
 }
 
 // A close cut off once the task's end was on record finished its work already: closing it again finishes the rest, the Space it left among it, and says so.
@@ -481,6 +486,7 @@ pub(super) fn forget_address(state: &Path, address: &str) {
     super::stopped::forget(state, address);
     super::lead_wait::forget(state, address);
     crate::phase::forget(state, address);
+    crate::discussion::forget(state, address);
     crate::typing::forget_unsent(state, address);
     crate::recipe::forget_in(state, address);
     crate::projects::leave(state, address);
@@ -548,6 +554,16 @@ mod tests {
     use crate::tasks::pool::{find_task, release, slots};
     use crate::tasks::started::{record_start, started_file_in};
 
+
+    #[test]
+    fn a_dropped_or_reset_task_leaves_no_discussion_behind_for_the_next_one_under_its_name() {
+        let state = crate::sh::test_dir("discussion-forgotten");
+        let (mut lead, mut task) = (|_: &str, _: &str| {}, |_: &str, _: &str| {});
+        let who = crate::discussion::Who { caller: &crate::permit::Caller::Task("specs@app".to_string()), me: Some("specs@app"), task: None };
+        crate::discussion::open_in(&state, who, "The OpenSpec proposal", 1, &|named| Ok(named.to_string()), crate::discussion::Effects { tell_lead: &mut lead, tell_task: &mut task }).unwrap();
+        forget_address(&state, "specs@app");
+        assert!(crate::discussion::load_in(&state, "specs@app").is_none(), "a reset task starts with its cards and ready open");
+    }
     #[test]
     fn a_close_waits_out_a_probe_of_its_lock_but_not_another_close() {
         let state = crate::sh::test_dir("closing-probe");

@@ -73,7 +73,7 @@ The task's note is where the why lives: kebbie writes the recipe and the assesso
 ### `research`
 
 - **When**: a question to settle before anything is built: which library, why something behaves as it does, what a change would cost. The result is a decision, not code.
-- **Phases**: a task of its own with its own agent, so your conversation with the user goes on. It reads, tries in probes, and puts what it found to the user as options with `kebbie ask`. It ends with the user's choice, written as a decision with its reasons, in the vault as a decision note when the vault is in use.
+- **Phases**: a task of its own with its own agent, so your conversation with the user goes on. It reads, tries in probes, and puts what it found to the user: as options with `kebbie ask` once the field narrows to choices it can name, as a discussion in its Space (`kebbie discuss`) while it needs talking through. It ends with the user's choice, written as a decision with its reasons, in the vault as a decision note when the vault is in use.
 - **The user**: the choice. Nothing is pushed or reviewed.
 
 ### `across-repos`
