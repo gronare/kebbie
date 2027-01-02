@@ -17,6 +17,7 @@ pub const FROM_DEVICE: &str = "KEBBIE_FROM_DEVICE";
 const FILE: &str = "notices.json";
 const LOCK: &str = "notices.lock";
 const RETRY_SECONDS: u64 = 3_600;
+const TOLD_SECONDS: u64 = 7 * 24 * 3_600;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Subject {
@@ -265,6 +266,16 @@ pub struct Ledger {
     pub items: Option<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub later: Vec<Later>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub told: BTreeMap<String, Told>,
+}
+
+// When a tag's notice last reached a device, and what it was about.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Told {
+    pub at: u64,
+    #[serde(default)]
+    pub name: String,
 }
 
 // A notice the hub could not take this time, sent again on the keeper's next hub round until it is an hour old.
@@ -302,14 +313,18 @@ pub fn settle_in(dir: &Path, subject: Subject, name: &str) -> Result<()> {
     }
     change(dir, |ledger| {
         ledger.later.retain(|later| !settled(later));
-        for device in ledger.sent.remove(&tag).unwrap_or_default() {
-            let outstanding = ledger.outstanding.entry(device).or_default();
-            if !outstanding.contains(&tag) {
-                outstanding.push(tag.clone());
-            }
-        }
+        withdraw(ledger, &tag);
         Ok(())
     })
+}
+
+fn withdraw(ledger: &mut Ledger, tag: &str) {
+    for device in ledger.sent.remove(tag).unwrap_or_default() {
+        let outstanding = ledger.outstanding.entry(device).or_default();
+        if !outstanding.iter().any(|held| held == tag) {
+            outstanding.push(tag.to_string());
+        }
+    }
 }
 
 pub fn settle(subject: Subject, name: &str) {
@@ -428,6 +443,7 @@ fn deliver_from(dir: &Path, identity: &Identity, account: &AccountKey, about: &A
             for device in group {
                 if *reached && subject != Subject::Started {
                     ledger.sent.entry(tag.clone()).or_default().insert(device.clone());
+                    ledger.told.insert(tag.clone(), Told { at: now, name: name.clone() });
                 }
                 if let Some(outstanding) = ledger.outstanding.get_mut(device) {
                     outstanding.retain(|old| !retract.contains(old) && (!reached || *old != tag));
@@ -436,6 +452,7 @@ fn deliver_from(dir: &Path, identity: &Identity, account: &AccountKey, about: &A
         }
         ledger.outstanding.retain(|_, outstanding| !outstanding.is_empty());
         ledger.sent.retain(|tag, _| !tag.starts_with(&format!("{}-", Subject::Started.prefix())));
+        ledger.told.retain(|tag, told| ledger.sent.contains_key(tag) || now < told.at + TOLD_SECONDS);
         Ok(())
     })?;
     if again {
@@ -628,6 +645,45 @@ pub fn items_in(dir: &Path, board: &Board, attachments: &[Attachment]) -> Result
         settle_in(dir, Subject::Item, &key)?;
     }
     Ok(told)
+}
+
+// The board is what the phone should ask about a task: a question notice whose task shows no question there, or a prompt notice whose task's agent no longer waits, is withdrawn, however it left; one told since the board was gathered waits for the next round, and a notice about anything but a task is left to its own settle.
+pub fn questions_in(dir: &Path, board: &Board, gathered: u64) -> Result<()> {
+    let asking = |subject: Subject, name: &str| {
+        let item = board.items.iter().find(|item| crate::projects::from_phone(&item.address) == name);
+        match subject {
+            Subject::Prompt => item.is_some_and(|item| item.prompt.is_some() || item.agent.as_ref().is_some_and(|agent| agent.status == kebbie_hub_protocol::AgentStatus::Blocked)),
+            _ => item.is_some_and(|item| item.question.is_some() || item.kebbie_questions.as_ref().is_some_and(|questions| !questions.is_empty())),
+        }
+    };
+    let gone = |subject: Subject, name: &str| matches!(subject, Subject::Question | Subject::Prompt) && of_task(name) && !asking(subject, name);
+    let held = ledger(dir);
+    let withdrawn: Vec<String> = held.told.iter()
+        .filter(|(tag, told)| held.sent.contains_key(*tag) && told.at < gathered && subject_of(tag).is_some_and(|subject| gone(subject, &told.name)))
+        .map(|(tag, _)| tag.clone()).collect();
+    let waiting_gone = |later: &Later| {
+        let (subject, name) = later.about.subject();
+        later.at < gathered && gone(subject, &name)
+    };
+    if withdrawn.is_empty() && !held.later.iter().any(waiting_gone) {
+        return Ok(());
+    }
+    change(dir, |ledger| {
+        ledger.later.retain(|later| !waiting_gone(later));
+        for tag in &withdrawn {
+            withdraw(ledger, tag);
+        }
+        Ok(())
+    })
+}
+
+fn subject_of(tag: &str) -> Option<Subject> {
+    [Subject::Question, Subject::Prompt].into_iter().find(|subject| tag.starts_with(&format!("{}-", subject.prefix())))
+}
+
+// A task's address, as a task's board row names it; kebbie's own and a project lead's questions have no row.
+fn of_task(name: &str) -> bool {
+    name.contains('@') && crate::projects::of_lead(name).is_none()
 }
 
 #[cfg(test)]
@@ -1040,6 +1096,36 @@ mod tests {
         let answered = [body(&key, &[("Which red runs count as flaky?", true, Some("Only e2e")), ("Show a rerun on the row?", true, Some("Yes"))])];
         assert!(items_in(&machine.dir, &board, &answered).unwrap().is_empty());
         assert_eq!(ledger(&machine.dir).outstanding[&phone.cert.device], [tag(&machine.identity.machine, Subject::Item, key.as_str())], "answered on the phone or the board, its notice goes");
+    }
+
+    #[test]
+    fn a_question_notice_whose_task_no_longer_asks_on_the_board_is_withdrawn_whatever_closed_it() {
+        let machine = Machine::new();
+        let phone = machine.phone("iPhone 16", Some(State::Approved));
+        let all = [listed(&phone, Some(&NoticeCategory::ALL))];
+        let board = crate::hub::shape::tests::to_check();
+        let asking = board.items[0].address.clone();
+        let tag_of = |subject, address: &str| tag(&machine.identity.machine, subject, address);
+        machine.deliver(&all, &question(&asking), None);
+        machine.deliver(&all, &question("decided@web"), None);
+        machine.deliver(&all, &About::Prompt { address: "moved-on@web".to_string(), said: "Claude asks to run cargo test. Yes or No.".to_string() }, None);
+        let blocked = board.items[1].address.clone();
+        assert!(board.items[1].prompt.is_none() && board.items[1].agent.as_ref().is_some_and(|agent| agent.status == kebbie_hub_protocol::AgentStatus::Blocked), "an agent whose menu kebbie could not read");
+        machine.deliver(&all, &About::Prompt { address: blocked.clone(), said: "Claude waits on its own prompt; answer it in the task's Space.".to_string() }, None);
+        machine.deliver(&all, &question("shop.lead"), None);
+        questions_in(&machine.dir, &board, 2_000).unwrap();
+        assert!(ledger(&machine.dir).outstanding.is_empty(), "a notice told since the board was gathered waits for the next round");
+        questions_in(&machine.dir, &board, 3_000).unwrap();
+        let withdrawn: BTreeSet<String> = ledger(&machine.dir).outstanding[&phone.cert.device].iter().cloned().collect();
+        assert_eq!(withdrawn, BTreeSet::from([tag_of(Subject::Question, "decided@web"), tag_of(Subject::Prompt, "moved-on@web")]), "the fault: a question the lead decided or a prompt the agent left kept its notice on the phone");
+        for (subject, kept) in [(Subject::Question, asking.as_str()), (Subject::Prompt, blocked.as_str()), (Subject::Question, "shop.lead")] {
+            assert!(ledger(&machine.dir).sent.contains_key(&tag_of(subject, kept)), "{kept}: a question on the board, an agent still waiting, and a project lead's question with no row keep their notice");
+        }
+        let sent = machine.deliver(&all, &question("search@web"), None);
+        assert_eq!(machine.opened(&phone, &sent)[0].retract.iter().cloned().collect::<BTreeSet<_>>(), withdrawn);
+        change(&machine.dir, |ledger| { ledger.later.push(Later { about: question("closed@web"), except: None, at: 2_500 }); ledger.later.push(Later { about: question(&asking), except: None, at: 2_500 }); Ok(()) }).unwrap();
+        questions_in(&machine.dir, &board, 3_000).unwrap();
+        assert_eq!(ledger(&machine.dir).later.iter().map(|later| later.about.subject().1).collect::<Vec<_>>(), [asking], "a notice waiting to go again goes only while its question is on the board");
     }
 
     fn items_in_about(key: &ItemKey) -> About {

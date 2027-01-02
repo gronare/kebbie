@@ -21,6 +21,7 @@ What each kebbie release brings, one line per change, as you would tell someone 
 
 - A push that waits for another task goes out once that task is out, even while it still waits for your check.
 - A push that waits for another task stands under Waiting on, and the lead hears of it after 30 minutes.
+- A question notification on your phone goes once the question leaves the board, also when the lead decided it, the task went on or ended, or it was never answered.
 - A push leaves a task's build output in place while the task builds, so its tests no longer die midway.
 - A new task gets past Claude Code's "Trust this repository?" by itself in a repo you trust, and keeps its prompt until you answer in one you do not.
 - A task whose start stops on a question kebbie does not recognise can report, and gets its prompt once you have answered.
