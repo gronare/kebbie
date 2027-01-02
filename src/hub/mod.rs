@@ -423,6 +423,12 @@ pub fn tick_in(state: &Path, configured: Option<&str>, now: u64, gather: impl Fn
                 for problem in notices::retry_in(&dir, &identity, &account.key, devices::Policy::current(), &wire, now) {
                     crate::notify::log_error(state, &format!("hub notice: {problem}"));
                 }
+                if relay::retracts_at(&dir) {
+                    let retracted = notices::retract_in(&dir, &identity, &account.key, devices::Policy::current(), &wire, now);
+                    for problem in retracted.map_or_else(|error| vec![error], |delivered| delivered.problems) {
+                        crate::notify::log_error(state, &format!("hub notice: {problem}"));
+                    }
+                }
             }
             let mut board = blobs::attach(&dir, board, attachments, now, blobs::put_with(&identity));
             board.lead = thread.as_ref().and_then(|thread| lead::seal(&dir, thread, now, blobs::put_with(&identity), blobs::delete_with(&identity)));

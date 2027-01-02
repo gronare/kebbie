@@ -157,7 +157,14 @@ fn a_hub_that_names_no_board_shape_gets_a_board_its_app_reads_and_status_says_wh
     let state = connected_state(&hub, &mut browser);
     let board = super::shape::tests::to_check();
     assert_eq!(board.items[0].group, kebbie_hub_protocol::Group::ToCheck);
-    relay::relay(&state, &board, now()).unwrap().unwrap();
+    let at = now();
+    let mut identity = identity::load(&state).unwrap().unwrap();
+    identity.url = answering("200 OK", r#"{"signup":"invite","plans":false,"needs_setup":false}"#).0;
+    identity::save(&state, &identity).unwrap();
+    let _ = relay::relay(&state, &board, at);
+    identity.url = hub.url.clone();
+    identity::save(&state, &identity).unwrap();
+    relay::relay(&state, &board, at).unwrap().unwrap();
     let (_, opened) = &hub.boards(&mut browser)[0];
     assert_eq!(opened.items[0].group, kebbie_hub_protocol::Group::NeedsYou, "the hub's app reads no To check, so the check goes out as Needs you");
     assert!(opened.items[0].kebbie_questions.as_ref().unwrap().iter().all(|question| question.check.is_none()));
@@ -165,6 +172,31 @@ fn a_hub_that_names_no_board_shape_gets_a_board_its_app_reads_and_status_says_wh
     assert_eq!((posted.reads, posted.reads_at.is_some(), posted.error), (0, true, None));
     let shown = super::status_text(&state, Some("mac"), now()).unwrap();
     assert!(shown.contains("shape:    The hub's app reads an older board"), "{shown}");
+}
+
+#[test]
+fn kebbie_sends_silent_retractions_only_to_a_hub_that_says_it_takes_them() {
+    let hub = open_hub(|_| {});
+    let mut browser = member(&hub);
+    let state = connected_state(&hub, &mut browser);
+    let dir = identity::dir(&state);
+    let board = board_of(&[asking("refunds", "shop")]);
+    let at = now();
+    relay::relay(&state, &board, at).unwrap();
+    assert!(relay::retracts_at(&dir), "this hub's /v1/hub says it retracts");
+    let mut identity = identity::load(&state).unwrap().unwrap();
+    identity.url = answering("200 OK", r#"{"signup":"invite","plans":false,"needs_setup":false,"board":1}"#).0;
+    identity::save(&state, &identity).unwrap();
+    let _ = relay::relay(&state, &board, at + relay::READS_EVERY);
+    assert!(!relay::retracts_at(&dir), "a hub built before the flag says nothing, and gets none");
+    identity.url = hub.url.clone();
+    identity::save(&state, &identity).unwrap();
+    let _ = relay::relay(&state, &board, at + 2 * relay::READS_EVERY);
+    assert!(relay::retracts_at(&dir));
+    identity.url = answering("503 Service Unavailable", "{}").0;
+    identity::save(&state, &identity).unwrap();
+    let _ = relay::relay(&state, &board, at + 3 * relay::READS_EVERY);
+    assert!(!relay::retracts_at(&dir), "a hub that does not answer gets no retraction until it says so again");
 }
 
 #[test]
@@ -1245,6 +1277,39 @@ fn on_the_dev_hub_connect_and_status_use_the_dev_address_and_identity_and_leave_
     assert!(status.starts_with("hub:      https://hub.example.com") && !status.contains("dev hub"), "without the variable the real one: {status}");
     let none = super::on_dev_hub(super::DEV_URL, || super::status_text(&crate::sh::test_dir("hub-dev-none"), None, now()).unwrap());
     assert!(none.starts_with("dev hub · localhost:8470 (KEBBIE_HUB_DEV is set") && none.contains("Not connected to a hub"), "{none}");
+}
+
+#[test]
+fn the_keepers_round_takes_a_question_that_left_the_board_off_the_phone_and_then_retracts_it_silently() {
+    use super::notices::{self, About, Subject};
+    let hub = open_hub(|config| {
+        config.vapid_subject = "mailto:hub-admin@example.com".to_string();
+        config.push_allow_hosts = vec!["127.0.0.1".to_string()];
+        config.commands = true;
+    });
+    let mut browser = member(&hub);
+    let state = connected_state(&hub, &mut browser);
+    let dir = identity::dir(&state);
+    let identity = identity::load_at(&dir).unwrap().unwrap();
+    let account = identity.account.as_ref().unwrap().key.clone();
+    hub.runtime.block_on(browser.register_device()).unwrap();
+    let secret = kebbie_hub_fakes::push::PushSecret::generate("http://127.0.0.1:9/push/phone");
+    hub.runtime.block_on(browser.subscribe_push(&secret.subscription(&[kebbie_hub_protocol::NoticeCategory::Questions]))).unwrap();
+    let cert = notices::listed_from(&identity).unwrap().into_iter().map(|listed| listed.cert).find(|cert| &cert.device == browser.device_id()).unwrap();
+    let mut known = super::devices::load(&dir);
+    known.devices.insert(cert.device.clone(), super::devices::Device { signing: kebbie_hub_api::Bytes32(cert.signing), name: "iPhone 16".to_string(), kind: cert.kind, first_seen: 1, seen: 1, state: super::devices::State::Approved, at: 1 });
+    super::devices::save(&dir, &known).unwrap();
+    let at = now();
+    let wire = notices::Wire { listed: &|| notices::listed_from(&identity), post: &|envelope| notices::post_to(&identity, envelope) };
+    let policy = super::devices::Policy { trust: crate::config::HubTrust::Device, auto: crate::config::AutoApprove::Never };
+    let told = notices::deliver_in(&dir, &identity, &account, &About::Question { address: "decided@web".to_string(), text: "Which queue?".to_string(), recommended: None }, None, policy, &wire, at - 10).unwrap();
+    assert_eq!(told.reached, 1, "{told:?}");
+    let asked = notices::tag(&identity.machine, Subject::Question, "decided@web");
+    super::tick_in(&state, Some("mac"), at, || Ok((board_of(&[]), Vec::new())), || None).unwrap();
+    assert_eq!(notices::ledger(&dir).outstanding.get(browser.device_id()), Some(&vec![asked]), "the fault: the lead decided it and the board shows no question, yet the phone kept its notice");
+    assert!(relay::retracts_at(&dir), "the round read that this hub retracts silently");
+    super::tick_in(&state, Some("mac"), at + 1, || Ok((board_of(&[]), Vec::new())), || None).unwrap();
+    assert!(notices::ledger(&dir).outstanding.is_empty(), "the next round sent the retraction rather than waiting for a later notice");
 }
 
 #[test]

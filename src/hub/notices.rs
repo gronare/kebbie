@@ -478,6 +478,70 @@ fn deliver_from(dir: &Path, identity: &Identity, account: &AccountKey, about: &A
     Ok(delivered)
 }
 
+// A withdrawn question or prompt leaves each device at once in a notice with no title and body, which a hub that says it retracts shows as nothing; a device no longer among the recipients, or a retraction the hub refused, lets them go, and the rest of a device's retracts still ride with its next notice.
+pub fn retract_in(dir: &Path, identity: &Identity, account: &AccountKey, policy: Policy, wire: &Wire, now: u64) -> Result<Delivered> {
+    let asks_tag = |tag: &String| subject_of(tag).is_some();
+    let held = ledger(dir).outstanding;
+    if !held.values().flatten().any(asks_tag) {
+        return Ok(Delivered::default());
+    }
+    let listed = (wire.listed)()?;
+    let to = recipients(account, &devices::load(dir), policy, &listed, NoticeCategory::Questions, None, now);
+    let mut groups: BTreeMap<Vec<String>, Vec<(Id, PublicKeys)>> = BTreeMap::new();
+    for (device, keys) in to.iter().cloned() {
+        let retract: Vec<String> = held.get(&device).into_iter().flatten().filter(|tag| asks_tag(tag)).take(MAX_RETRACTS).cloned().collect();
+        if !retract.is_empty() {
+            groups.entry(retract).or_default().push((device, keys));
+        }
+    }
+    let mut delivered = Delivered::default();
+    let mut done: Vec<(Vec<String>, Vec<Id>)> = Vec::new();
+    for (retract, group) in groups {
+        let payload = Payload::Notice(Notice { category: NoticeCategory::Questions, title: String::new(), body: String::new(), open: Target::Lead {}, retract: retract.clone() });
+        let devices: Vec<Id> = group.iter().map(|(device, _)| device.clone()).collect();
+        if let Err(problem) = payload.validate() {
+            delivered.problems.push(format!("the retraction was not sent: {problem}"));
+            done.push((retract, devices));
+            continue;
+        }
+        let id = Id::new(Prefix::Notice).map_err(|error| error.to_string())?;
+        let mut header = Header::new(id.clone(), Kind::Notice, identity.machine.clone(), identity.machine.clone(), now);
+        header.collapse = Some(retraction_tag(&identity.machine, &id));
+        header.urgency = Some(Urgency::Normal);
+        let envelope = seal(header, &payload, &identity.secret(), &group).map_err(|error| error.to_string())?;
+        match (wire.post)(&envelope) {
+            Ok(pushes) => {
+                delivered.pushes += pushes;
+                delivered.reached += group.len();
+                done.push((retract, devices));
+            }
+            Err(Unposted::Dropped(problem)) => {
+                delivered.problems.push(problem);
+                done.push((retract, devices));
+            }
+            Err(Unposted::Later(problem)) => delivered.problems.push(problem),
+        }
+    }
+    let reachable: BTreeSet<Id> = to.into_iter().map(|(device, _)| device).collect();
+    change(dir, |ledger| {
+        for (retract, group) in &done {
+            for device in group {
+                if let Some(outstanding) = ledger.outstanding.get_mut(device) {
+                    outstanding.retain(|old| !retract.contains(old));
+                }
+            }
+        }
+        for (device, outstanding) in ledger.outstanding.iter_mut() {
+            if !reachable.contains(device) {
+                outstanding.retain(|old| !asks_tag(old));
+            }
+        }
+        ledger.outstanding.retain(|_, outstanding| !outstanding.is_empty());
+        Ok(())
+    })?;
+    Ok(delivered)
+}
+
 // The notices that waited, each sent once more; one still not taken waits again until it is an hour old, then it is let go.
 pub fn retry_in(dir: &Path, identity: &Identity, account: &AccountKey, policy: Policy, wire: &Wire, now: u64) -> Vec<String> {
     if ledger(dir).later.is_empty() {
@@ -701,6 +765,12 @@ fn subject_of(tag: &str) -> Option<Subject> {
 // A task's address, as a task's board row names it; kebbie's own and a project lead's questions have no row.
 fn of_task(name: &str) -> bool {
     name.contains('@') && crate::projects::of_lead(name).is_none()
+}
+
+// A retraction's own tag names no category, so a phone that cannot open it says only that something changed, never that a question waits.
+fn retraction_tag(machine: &Id, id: &Id) -> String {
+    let digest = Sha256::new().chain_update(machine.as_str()).chain_update([0]).chain_update(id.as_str()).finalize();
+    format!("x-{}", digest[..12].iter().map(|byte| format!("{byte:02x}")).collect::<String>())
 }
 
 #[cfg(test)]
@@ -1165,6 +1235,45 @@ mod tests {
         assert!(machine.deliver(&all, &prompt, None).is_empty(), "an agent's prompt rings once too");
         let ready = About::Ready { address: "plan@web".to_string(), does: "Caches".to_string(), commits: 1, review: None, to_accept: None };
         assert_eq!((machine.deliver(&all, &ready, None).len(), machine.deliver(&all, &ready, None).len()), (1, 1), "only questions and prompts are held back");
+    }
+
+    #[test]
+    fn a_withdrawn_question_leaves_the_phone_at_once_in_a_notice_with_no_title_and_body() {
+        let machine = Machine::new();
+        let phone = machine.phone("iPhone 16", Some(State::Approved));
+        let all = [listed(&phone, Some(&NoticeCategory::ALL))];
+        let board = crate::hub::shape::tests::to_check();
+        machine.deliver(&all, &question("decided@web"), None);
+        machine.deliver(&all, &About::Ready { address: "cache@api".to_string(), does: "Caches".to_string(), commits: 1, review: None, to_accept: None }, None);
+        questions_in(&machine.dir, &board, 3_000).unwrap();
+        settle_in(&machine.dir, Subject::Ready, "cache@api").unwrap();
+        let posted = std::cell::RefCell::new(Vec::new());
+        let wire = Wire { listed: &|| Ok(all.to_vec()), post: &|envelope| { posted.borrow_mut().push(envelope.clone()); Ok(1) } };
+        let delivered = retract_in(&machine.dir, &machine.identity, &machine.account, DEVICE, &wire, 2_000).unwrap();
+        assert_eq!((delivered.reached, delivered.problems.len()), (1, 0));
+        let sent = posted.into_inner();
+        let opened = machine.opened(&phone, &sent);
+        assert!(opened[0].is_retraction(), "the fault: a settled question stayed until some later notice carried it off");
+        assert_eq!(opened[0].retract, [tag(&machine.identity.machine, Subject::Question, "decided@web")]);
+        assert_eq!((sent[0].header.urgency, NoticeCategory::of_collapse(sent[0].header.collapse.as_deref().unwrap())), (Some(Urgency::Normal), None), "a phone that cannot open it shows no question");
+        assert_eq!(ledger(&machine.dir).outstanding[&phone.cert.device], [tag(&machine.identity.machine, Subject::Ready, "cache@api")], "other retracts still ride with the next notice");
+        let again = Wire { listed: &|| panic!("nothing left to retract asks no device list"), post: &|_| panic!("nothing to post") };
+        assert_eq!(retract_in(&machine.dir, &machine.identity, &machine.account, DEVICE, &again, 2_000).unwrap(), Delivered::default());
+    }
+
+    #[test]
+    fn a_withdrawn_question_for_a_device_no_longer_listed_or_refused_by_the_hub_is_let_go() {
+        let machine = Machine::new();
+        let (phone, gone) = (machine.phone("iPhone 16", Some(State::Approved)), machine.phone("Old iPad", Some(State::Approved)));
+        let both = [listed(&phone, Some(&NoticeCategory::ALL)), listed(&gone, Some(&NoticeCategory::ALL))];
+        machine.deliver(&both, &question("decided@web"), None);
+        questions_in(&machine.dir, &crate::hub::shape::tests::to_check(), 3_000).unwrap();
+        let refused = Wire { listed: &|| Ok(vec![listed(&phone, Some(&NoticeCategory::ALL))]), post: &|_| Err(Unposted::Dropped("the hub refused the notice".to_string())) };
+        let delivered = retract_in(&machine.dir, &machine.identity, &machine.account, DEVICE, &refused, 2_000).unwrap();
+        assert_eq!(delivered.problems.len(), 1);
+        assert!(ledger(&machine.dir).outstanding.is_empty(), "the fault: a retraction for a device the hub no longer lists, or one it refused, was tried on every round");
+        let never = Wire { listed: &|| panic!("nothing left asks for the device list"), post: &|_| panic!("nothing to post") };
+        assert_eq!(retract_in(&machine.dir, &machine.identity, &machine.account, DEVICE, &never, 2_000).unwrap(), Delivered::default());
     }
 
     fn items_in_about(key: &ItemKey) -> About {

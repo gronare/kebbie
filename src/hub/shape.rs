@@ -9,6 +9,8 @@ pub const SPEAKS: u32 = 1;
 pub struct Reads {
     #[serde(default)]
     pub board: u32,
+    #[serde(default)]
+    pub retracts: bool,
 }
 
 pub fn reduce(mut board: Board, reads: u32) -> Board {
@@ -35,7 +37,7 @@ pub(crate) mod tests {
 
     use super::*;
 
-    const WRITTEN_FOR: &str = "42048e30c3cf0652c706c5bd9638662cb561938b";
+    const WRITTEN_FOR: &str = "867819ddfe80798340fbdcd444ded2efdf10ec8f";
     use crate::hub::board::{Seen, build};
 
     pub(crate) fn to_check() -> Board {

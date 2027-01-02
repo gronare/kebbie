@@ -25,6 +25,7 @@ pub struct Relay {
     pub not_enabled: bool,
     pub reads: u32,
     pub reads_at: Option<u64>,
+    pub retracts: bool,
 }
 
 impl Relay {
@@ -47,6 +48,8 @@ struct Stored {
     reads: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reads_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    retracts: bool,
 }
 
 fn is_zero(reads: &u32) -> bool {
@@ -55,15 +58,20 @@ fn is_zero(reads: &u32) -> bool {
 
 impl From<Stored> for Relay {
     fn from(stored: Stored) -> Relay {
-        Relay { rev: stored.rev, posted_at: stored.posted_at, fingerprint: stored.fingerprint, error: stored.error, error_at: stored.error_at, not_enabled: stored.plan_inactive.is_some(), reads: stored.reads, reads_at: stored.reads_at }
+        Relay { rev: stored.rev, posted_at: stored.posted_at, fingerprint: stored.fingerprint, error: stored.error, error_at: stored.error_at, not_enabled: stored.plan_inactive.is_some(), reads: stored.reads, reads_at: stored.reads_at, retracts: stored.retracts }
     }
 }
 
 impl From<Relay> for Stored {
     fn from(relay: Relay) -> Stored {
         let plan_inactive = relay.not_enabled_error().map(str::to_string);
-        Stored { rev: relay.rev, posted_at: relay.posted_at, fingerprint: relay.fingerprint, error: relay.error, error_at: relay.error_at, plan_inactive, reads: relay.reads, reads_at: relay.reads_at }
+        Stored { rev: relay.rev, posted_at: relay.posted_at, fingerprint: relay.fingerprint, error: relay.error, error_at: relay.error_at, plan_inactive, reads: relay.reads, reads_at: relay.reads_at, retracts: relay.retracts }
     }
+}
+
+// Whether this machine's hub last said its app clears a notice with no title and body without showing anything; a hub that has not said so, or did not answer, gets none.
+pub fn retracts_at(dir: &Path) -> bool {
+    load_at(dir).retracts
 }
 
 pub fn load(state: &Path) -> Relay {
@@ -125,11 +133,18 @@ pub fn relay(state: &Path, board: &Board, now: u64) -> Result<Option<u64>> {
 pub fn relay_at(dir: &Path, board: &Board, now: u64) -> Result<Option<u64>> {
     let Some(identity) = identity::load_at(dir)?.filter(|identity| identity.account.is_some()) else { return Ok(None) };
     let mut relay = load_at(dir);
-    if relay.reads_at.is_none_or(|at| now.saturating_sub(at) >= READS_EVERY)
-        && let Ok(reads) = Client::new(&identity.url, None, CALL).get::<shape::Reads>("/v1/hub")
-    {
-        (relay.reads, relay.reads_at) = (reads.board, Some(now));
-        save(dir, &relay)?;
+    if relay.reads_at.is_none_or(|at| now.saturating_sub(at) >= READS_EVERY) {
+        match Client::new(&identity.url, None, CALL).get::<shape::Reads>("/v1/hub") {
+            Ok(reads) => {
+                (relay.reads, relay.retracts, relay.reads_at) = (reads.board, reads.retracts, Some(now));
+                save(dir, &relay)?;
+            }
+            Err(_) if relay.retracts => {
+                relay.retracts = false;
+                save(dir, &relay)?;
+            }
+            Err(_) => {}
+        }
     }
     let board = &shape::reduce(board.clone(), relay.reads);
     let print = fingerprint(board, &identity);

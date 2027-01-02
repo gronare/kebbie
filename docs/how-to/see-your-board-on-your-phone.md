@@ -243,7 +243,7 @@ Tapping a notification opens the task, the item, the device or the lead's thread
 
 - A device hears only what a machine approved it for: under `hub.trust = "device"`, once it is approved there.
 - A newer notification about the same task, item or device replaces the older one, and one about something settled elsewhere, a question answered, a task pushed, CI green again, a device decided, an item started, goes with the next notification that device gets.
-- A question or prompt notification goes once its task no longer asks on the board, however the question left: answered, decided by the lead, closed by a later report or turn, or the task ended. The keeper checks on each of its rounds.
+- A question or prompt notification goes once its task no longer asks on the board, however the question left: answered, decided by the lead, closed by a later report or turn, or the task ended. The keeper checks on each of its rounds, and on a hub that says it clears notifications silently it takes the notification off the phone at once, showing nothing; on an older hub it goes with the next notification.
 - A question or prompt asked again in the same words does not ring again until you answered it; new words are a new question.
 - A device never hears of what it did itself, such as an item it started.
 - A notification the hub cannot take at that moment is sent again on the keeper's next rounds, for up to an hour.
