@@ -142,7 +142,7 @@ pub(super) fn hold(state: &Path, queued: &Intent, log: &[Message]) -> Option<Hol
     if let Some(red) = crate::ci::holding(state, &queued.repo, &queued.address) {
         return Some(Hold::Red(Box::new(red)));
     }
-    let first = if queued.by.is_user() { Vec::new() } else { open_before(queued, log) };
+    let first = if queued.by.is_user() { Vec::new() } else { open_before(state, queued, log) };
     (!first.is_empty()).then_some(Hold::First(first))
 }
 
@@ -332,7 +332,7 @@ fn turn(state: &Path, head: &Intent, log: &[Message], now: u64, read: Read, work
             Next::Drop(why) => return Turn::Out(why),
         }
     }
-    let skipped = if head.by.is_user() { open_before(head, log) } else { Vec::new() };
+    let skipped = if head.by.is_user() { open_before(state, head, log) } else { Vec::new() };
     match push(head, &slot) {
         Ok(Sent::Pushed(said)) => {
             intent::forget(state, &head.address);
@@ -362,15 +362,18 @@ fn turn(state: &Path, head: &Intent, log: &[Message], now: u64, read: Read, work
     }
 }
 
-// The tasks a ready report names to go out first that are still open; one whose repo kebbie cannot find counts as landed.
-fn open_before(head: &Intent, log: &[Message]) -> Vec<String> {
+// The tasks a ready report names to go out first that are not out yet; one whose repo kebbie cannot find counts as landed.
+fn open_before(state: &Path, head: &Intent, log: &[Message]) -> Vec<String> {
     let reports = messages::latest_reports(log);
     let Some(after) = reports.get(&head.address).and_then(|message| message.report.as_ref()).filter(|report| report.state == "ready").map(|report| report.after.clone()) else { return Vec::new() };
     after.into_iter().filter(|address| {
         let Some((task, place)) = address.split_once('@') else { return false };
         let beside = if place == name_of(&head.repo) { head.repo.clone() } else { head.repo.with_file_name(place) };
         let repo = if beside.join(".git").exists() { Some(beside) } else { crate::repo::pooled_checkouts().into_iter().find(|repo| name_of(repo) == place) };
-        repo.is_some_and(|repo| find_task(&repo, Some(task), &repo).is_ok())
+        repo.and_then(|repo| find_task(&repo, Some(task), &repo).ok().map(|slot| (repo, slot))).is_some_and(|(repo, slot)| {
+            let ahead = default_branch(&repo).and_then(|upstream| crate::repo::ahead_behind(&slot.path, &upstream));
+            !ahead.is_ok_and(|(ahead, _)| super::after::out_but_for_a_check(state, address, ahead))
+        })
     }).collect()
 }
 
@@ -606,6 +609,57 @@ mod tests {
         complete_in(&state, &ready, 300, &|_, _| None, &|_| false, &mut |intent, _| { landed.push(intent.task.clone()); Ok(Sent::Pushed(done.clone())) });
         assert_eq!(landed, ["billing"], "once the task it follows has landed, the lead's push goes out");
         git(&api_slot.path, &["switch", "--quiet", "payload"]).unwrap();
+        cleanup(api, api_origin, &api_slot);
+        cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn a_push_named_to_follow_a_task_that_is_out_and_only_waits_for_a_check_goes_out_while_that_task_is_still_open() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let (api, api_origin, api_slot, api_upstream) = task_in_another_repo("payload");
+        let state = state_of(&dir);
+        let address = format!("billing@{}", crate::repo::name_of(&dir));
+        let first = format!("payload@{}", crate::repo::name_of(&api));
+        let ready = { let mut message = report("r1", 200, "ready"); message.from = address.clone(); message.report.as_mut().unwrap().after = vec![first.clone()]; vec![message] };
+        save(&state, &Intent { work: Work::Turn, queued: Some(100), ..intent(By::Keeper, &dir, &fingerprint(&slot.path, &upstream).unwrap()) }).unwrap();
+        let held = || intent::pending_in(&state, &address, &ready).unwrap().held.is_some();
+        let waits_for_the_user = || {
+            crate::verify_after::name(&state, &first, "the machine picker opens").unwrap();
+            crate::verify_after::needs_user(&state, &first, None, "only your phone shows it");
+            assert!(crate::verify_after::hold(&state, &first, Some("abc Pick a machine")).is_some() && crate::verify_after::waiting(&state, &first));
+        };
+        waits_for_the_user();
+        assert!(held(), "its own commit is not out, so the push still waits for it");
+        let land = || git(&api, &["update-ref", &format!("refs/remotes/{api_upstream}"), &git(&api_slot.path, &["rev-parse", "HEAD"]).unwrap()]).unwrap();
+        land();
+        assert!(find_task(&api, Some("payload"), &api).is_ok() && !held(), "its whole branch is out and only the user's check is left");
+        assert_eq!(heads(&state, &ready), std::slice::from_ref(&address));
+        crate::verify_after::reopen(&state, &first);
+        assert!(held(), "the user saw it fail, so its fix is still to go out first");
+        waits_for_the_user();
+        commit(&api_slot.path, "fix", "a fix on the way");
+        assert!(held(), "a commit still to push holds it");
+        land();
+        assert!(!held(), "the fix is out too");
+        crate::verify_after::forget(&state, &first);
+        assert!(held(), "open with no check left to wait for, as one started on more work");
+        let watch = |close: bool, asked: Option<u64>| {
+            let check = crate::ci::Check { asked, ..crate::ci::Check::new("the endpoint answers 200") };
+            let pushed = crate::ci::Pushed { target: "main".to_string(), check: Some(check), ..crate::ci::Pushed::default() };
+            crate::ci::save(&state, &crate::ci::Watch { address: first.clone(), repo: api.clone(), slug: "acme/api".to_string(), sha: "abc".to_string(), started_at: 0, checked_at: None, close, runs: Vec::new(), state: crate::ci::State::Running, error: None, erring_since: None, following: None, pushed }).unwrap();
+        };
+        watch(true, None);
+        assert!(held(), "its CI still runs");
+        watch(false, Some(250));
+        assert!(held(), "only its first commits went out");
+        watch(true, Some(250));
+        assert!(!held(), "its CI is green and it runs its own check");
+        crate::ci::forget(&state, &first);
+        assert!(held(), "a check reported as failed ends its watch, so its fix goes first");
+        watch(true, Some(260));
+        let mut pushed = Vec::new();
+        let notes = complete_in(&state, &ready, 300, &|_, _| None, &|_| false, &mut |intent, _| { pushed.push(intent.task.clone()); Ok(Sent::Pushed(String::new())) });
+        assert_eq!(pushed, ["billing"], "{notes:?}");
         cleanup(api, api_origin, &api_slot);
         cleanup(dir, origin, &slot);
     }

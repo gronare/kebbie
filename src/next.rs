@@ -146,8 +146,12 @@ fn declared_after(item: &Item) -> &[String] {
     item.report.as_ref().and_then(|message| message.report.as_ref()).filter(|report| report.state == "ready").map_or(&[], |report| report.after.as_slice())
 }
 
-fn waits_for(item: &Item, dep: &str) -> bool {
-    item.queued.as_ref().is_some_and(|queued| queued.after.iter().any(|(after, state)| after == dep && state != "done")) || declared_after(item).iter().any(|after| after == dep)
+fn is_out(items: &[Item], dep: &str) -> bool {
+    items.iter().any(|item| item.out_but_for_a_check && address(item) == dep)
+}
+
+fn waits_for(items: &[Item], item: &Item, dep: &str) -> bool {
+    item.queued.as_ref().is_some_and(|queued| queued.after.iter().any(|(after, state)| after == dep && state != "done")) || (declared_after(item).iter().any(|after| after == dep) && !is_out(items, dep))
 }
 
 // The tasks that wait on this one, queued or ready to push after it, through the tasks that wait on those, in any repo.
@@ -157,7 +161,7 @@ fn waiting_on(items: &[Item], on: &str) -> Vec<String> {
     while let Some(dep) = frontier.pop() {
         for item in items.iter().filter(|item| item.is_task()) {
             let me = address(item);
-            if me != on && !found.contains(&me) && waits_for(item, &dep) {
+            if me != on && !found.contains(&me) && waits_for(items, item, &dep) {
                 found.push(me.clone());
                 frontier.push(me);
             }
@@ -166,10 +170,10 @@ fn waiting_on(items: &[Item], on: &str) -> Vec<String> {
     items.iter().filter(|item| found.contains(&address(item))).map(Item::titled).collect()
 }
 
-// The tasks still open that this one is to be pushed after.
+// The tasks not out yet that this one is to be pushed after.
 fn open_before(items: &[Item], item: &Item) -> Vec<String> {
     let after = declared_after(item);
-    items.iter().filter(|other| other.is_task() && after.contains(&address(other))).map(|other| if other.place == item.place { other.titled() } else { address(other) }).collect()
+    items.iter().filter(|other| other.is_task() && !other.out_but_for_a_check && after.contains(&address(other))).map(|other| if other.place == item.place { other.titled() } else { address(other) }).collect()
 }
 
 fn plural(count: usize, noun: &str) -> String {
@@ -736,6 +740,12 @@ pub(crate) mod tests {
         let alone = [ready_after("payload-v2", "web", 300, &["payload-v2@api"]), ready("copy-typo", "web", 200)];
         let next = of(&alone);
         assert!(next.rows.iter().all(|row| row.after.is_empty()) && next.rows[0].address == "payload-v2@web", "once the api half has gone, the wait is over: {:?}", next.rows);
+        let mut api = ready("payload-v2", "api", 10);
+        api.git.as_mut().unwrap().ahead = 0;
+        api.phase.as_mut().unwrap().phase = Phase::NeedsYou(Why::Verify);
+        api.out_but_for_a_check = true;
+        let next = of(&[ready_after("payload-v2", "web", 300, &["payload-v2@api"]), api]);
+        assert!(next.rows.len() == 1 && next.rows[0].after.is_empty() && next.rows[0].said == "push", "the api half is out and only your check of it is left: {:?}", next.rows);
     }
 
     #[test]

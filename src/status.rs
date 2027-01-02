@@ -203,6 +203,7 @@ pub struct Item {
     pub recover: Option<crate::recover::Record>,
     pub routine: Option<String>,
     pub push_waits: Option<tasks::PendingPush>,
+    pub out_but_for_a_check: bool,
     pub queued: Option<Queued>,
     pub held_by_draft: Option<String>,
     pub held_messages: usize,
@@ -274,7 +275,7 @@ impl Item {
         Item {
             review: None, verdict: None, second: None, rules: None, permit: None, follows: false, bypass: false, profile: Some(crate::profiles::chosen(wait.profile.as_deref(), None, configured).to_string()), server: false, worker: false, url: None, test_url: None,
             name: wait.task.clone(), title, place: name_of(&wait.repo), repo: Some(wait.repo.clone()), path: None, workspace: None, agent: None, git: None,
-            report: None, question: None, unanswered: false, asked: String::new(), ci: None, recover: None, routine: None, push_waits: None,
+            report: None, question: None, unanswered: false, asked: String::new(), ci: None, recover: None, routine: None, push_waits: None, out_but_for_a_check: false,
             queued: Some(Queued { after, blocked: wait.blocked.clone(), waiting, names, base, at, backlog: wait.backlog.is_some(), notes: wait.notes.clone() }),
             held_by_draft: None, held_messages: 0, queued_from_you: Vec::new(), side_answers: Vec::new(), unsent_start: false, phase: None, landed: None, ci_outside: None, check: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, push_stopped: None, push_spent: false, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, assessing: false, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(), mock: None,
         }
@@ -1400,6 +1401,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 (Some(state), Some(upstream), Some(head)) => tasks::subtasks_read(state, &slot.path, &address, &tasks::SubtaskTips { upstream: upstream.clone(), head: head.clone() }, working),
                 _ => tasks::Subtasks::default(),
             };
+            let counted = error.is_none();
             let mut item = Item {
                 review: shas.as_ref().and_then(|shas| review_progress(&slot.path, shas, read_files.as_deref())),
                 verdict: shas.as_ref().and_then(|shas| crate::review::shown_at(&address, &slot.path, &shas.tips)),
@@ -1427,6 +1429,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 recover: state.as_deref().and_then(|state| crate::recover::load(state, &address)),
                 routine: state.as_deref().and_then(|state| crate::routines::run_of(state, &address)).map(|(id, _)| id),
                 push_waits: state.as_deref().and_then(|state| tasks::pending_push_in(state, &address, &log)),
+                out_but_for_a_check: counted && state.as_deref().is_some_and(|state| tasks::out_but_for_a_check(state, &address, ahead)),
                 queued: None,
                 held_by_draft: held_by_draft(&log, &task, &address),
                 held_messages: held_messages(&log, &address),
@@ -1521,6 +1524,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
             recover: None,
             routine: None,
             push_waits: None,
+            out_but_for_a_check: false,
             queued: None,
             held_by_draft: None,
             held_messages: 0,
@@ -1648,6 +1652,7 @@ pub(crate) mod tests {
             recover: None,
             routine: None,
             push_waits: None,
+            out_but_for_a_check: false,
             queued: None,
             held_by_draft: None,
             held_messages: 0,
@@ -2614,7 +2619,7 @@ pub(crate) mod tests {
         let first = |address: &str| PushFirst { address: address.to_string(), title: None, waits: None };
         let mut api = task(Some("idle"), Some("ready"), 0);
         (api.name, api.place, api.title, api.repo) = ("payload".to_string(), "api".to_string(), Some("New payload".to_string()), Some(PathBuf::from("/repos/api")));
-        in_phase(&mut api, Phase::NeedsYou(Why::Verify));
+        in_phase(&mut api, Phase::CiRunning { sha: "abc".to_string() });
         let mut item = task(Some("idle"), Some("ready"), 1);
         item.place = "web".to_string();
         item.repo = Some(PathBuf::from("/repos/web"));
@@ -2626,7 +2631,7 @@ pub(crate) mod tests {
         in_phase(&mut item, Phase::Pushing { ahead: 0 });
         let mut items = [api, item, behind];
         name_push_fronts(&mut items);
-        assert_eq!(items[1].push_note().unwrap(), "pushing under your permission · held until New payload in api (waits for your check) lands");
+        assert_eq!(items[1].push_note().unwrap(), "pushing under your permission · held until New payload in api (ci running) lands");
         assert_eq!(items[2].push_note().unwrap().split(" · ").last().unwrap(), "held until billing (waits for payload@api) and gone@web land");
         let item = &mut items[1];
         item.report.as_mut().unwrap().at = 20;

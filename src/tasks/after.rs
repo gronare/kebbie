@@ -256,6 +256,11 @@ pub(crate) fn out_for_the_users_check(state: &Path, address: &str) -> bool {
     crate::verify_after::waiting(state, address) || crate::verify_after::trying(state, address) || super::rollout::out_but_verified(state, address)
 }
 
+// A task whose whole branch is out, kept open only for a check after its push, the user's or its own: a push named to follow it goes out. ahead is its commits still to push, as the fix of a failed check.
+pub(crate) fn out_but_for_a_check(state: &Path, address: &str, ahead: usize) -> bool {
+    ahead == 0 && (out_for_the_users_check(state, address) || crate::ci::load(state, address).is_some_and(|watch| watch.close && watch.checking().is_some()))
+}
+
 #[derive(Default)]
 pub(crate) struct Facts {
     pub ends: HashMap<String, Message>,
