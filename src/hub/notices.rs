@@ -270,12 +270,23 @@ pub struct Ledger {
     pub told: BTreeMap<String, Told>,
 }
 
-// When a tag's notice last reached a device, and what it was about.
+// When a tag's notice last reached a device, what it was about, and a digest of what it said.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Told {
     pub at: u64,
     #[serde(default)]
+    pub print: String,
+    #[serde(default)]
     pub name: String,
+}
+
+fn print(about: &About) -> String {
+    let digest = Sha256::digest(serde_json::to_vec(about).unwrap_or_default());
+    digest[..12].iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn asks(subject: Subject) -> bool {
+    matches!(subject, Subject::Question | Subject::Prompt)
 }
 
 // A notice the hub could not take this time, sent again on the keeper's next hub round until it is an hour old.
@@ -302,17 +313,18 @@ fn change<T>(dir: &Path, change: impl FnOnce(&mut Ledger) -> Result<T>) -> Resul
     Ok(done)
 }
 
-// A subject settled elsewhere: a notice of it still waiting to be sent again is let go, and each device that got its notice has the tag retracted with the next notice it gets, never with a push of its own.
+// A subject settled elsewhere, as by an answer: what it told is forgotten, so the same words ring again; a notice of it still waiting to be sent again is let go, and each device that got its notice has the tag retracted with the next notice it gets, never with a push of its own.
 pub fn settle_in(dir: &Path, subject: Subject, name: &str) -> Result<()> {
     let Some(identity) = identity::load_at(dir)? else { return Ok(()) };
     let tag = tag(&identity.machine, subject, name);
     let settled = |later: &Later| later.about.subject() == (subject, name.to_string());
     let held = ledger(dir);
-    if !held.sent.contains_key(&tag) && !held.later.iter().any(settled) {
+    if !held.sent.contains_key(&tag) && !held.later.iter().any(settled) && !held.told.contains_key(&tag) {
         return Ok(());
     }
     change(dir, |ledger| {
         ledger.later.retain(|later| !settled(later));
+        ledger.told.remove(&tag);
         withdraw(ledger, &tag);
         Ok(())
     })
@@ -401,7 +413,12 @@ fn deliver_from(dir: &Path, identity: &Identity, account: &AccountKey, about: &A
     }
     let (subject, name) = about.subject();
     let tag = tag(&identity.machine, subject, &name);
-    let outstanding = ledger(dir).outstanding;
+    let held = ledger(dir);
+    let print = print(about);
+    if asks(subject) && held.told.get(&tag).is_some_and(|told| told.print == print) {
+        return Ok(Delivered::default());
+    }
+    let outstanding = held.outstanding;
     let mut groups: BTreeMap<Vec<String>, Vec<(Id, PublicKeys)>> = BTreeMap::new();
     for (device, keys) in to {
         let retract: Vec<String> = outstanding.get(&device).into_iter().flatten().filter(|old| **old != tag).take(MAX_RETRACTS).cloned().collect();
@@ -443,7 +460,7 @@ fn deliver_from(dir: &Path, identity: &Identity, account: &AccountKey, about: &A
             for device in group {
                 if *reached && subject != Subject::Started {
                     ledger.sent.entry(tag.clone()).or_default().insert(device.clone());
-                    ledger.told.insert(tag.clone(), Told { at: now, name: name.clone() });
+                    ledger.told.insert(tag.clone(), Told { at: now, print: print.clone(), name: name.clone() });
                 }
                 if let Some(outstanding) = ledger.outstanding.get_mut(device) {
                     outstanding.retain(|old| !retract.contains(old) && (!reached || *old != tag));
@@ -647,7 +664,7 @@ pub fn items_in(dir: &Path, board: &Board, attachments: &[Attachment]) -> Result
     Ok(told)
 }
 
-// The board is what the phone should ask about a task: a question notice whose task shows no question there, or a prompt notice whose task's agent no longer waits, is withdrawn, however it left; one told since the board was gathered waits for the next round, and a notice about anything but a task is left to its own settle.
+// The board is what the phone should ask about a task: a question notice whose task shows no question there, or a prompt notice whose task's agent no longer waits, is withdrawn, however it left, keeping what it told so the same words asked again do not ring; one told since the board was gathered waits for the next round, and a notice about anything but a task is left to its own settle.
 pub fn questions_in(dir: &Path, board: &Board, gathered: u64) -> Result<()> {
     let asking = |subject: Subject, name: &str| {
         let item = board.items.iter().find(|item| crate::projects::from_phone(&item.address) == name);
@@ -656,7 +673,7 @@ pub fn questions_in(dir: &Path, board: &Board, gathered: u64) -> Result<()> {
             _ => item.is_some_and(|item| item.question.is_some() || item.kebbie_questions.as_ref().is_some_and(|questions| !questions.is_empty())),
         }
     };
-    let gone = |subject: Subject, name: &str| matches!(subject, Subject::Question | Subject::Prompt) && of_task(name) && !asking(subject, name);
+    let gone = |subject: Subject, name: &str| asks(subject) && of_task(name) && !asking(subject, name);
     let held = ledger(dir);
     let withdrawn: Vec<String> = held.told.iter()
         .filter(|(tag, told)| held.sent.contains_key(*tag) && told.at < gathered && subject_of(tag).is_some_and(|subject| gone(subject, &told.name)))
@@ -916,7 +933,7 @@ mod tests {
         assert_eq!(machine.opened(&phone, &sent).iter().map(|notice| notice.retract.clone()).collect::<Vec<_>>(), [vec![asked.clone()]]);
         assert_eq!(machine.opened(&tablet, &sent).iter().map(|notice| notice.retract.clone()).collect::<Vec<_>>(), [Vec::<String>::new()], "a device that never had it retracts nothing");
         assert!(ledger(&machine.dir).outstanding.is_empty(), "a retract goes once");
-        let again = machine.deliver(&both, &question("search@web"), None);
+        let again = machine.deliver(&both, &About::Question { address: "search@web".to_string(), text: "Which index?".to_string(), recommended: None }, None);
         assert_eq!(again.len(), 1, "a newer notice on the same subject replaces the older under one tag");
         assert_eq!(again[0].header.collapse, sent[0].header.collapse);
 
@@ -1126,6 +1143,28 @@ mod tests {
         change(&machine.dir, |ledger| { ledger.later.push(Later { about: question("closed@web"), except: None, at: 2_500 }); ledger.later.push(Later { about: question(&asking), except: None, at: 2_500 }); Ok(()) }).unwrap();
         questions_in(&machine.dir, &board, 3_000).unwrap();
         assert_eq!(ledger(&machine.dir).later.iter().map(|later| later.about.subject().1).collect::<Vec<_>>(), [asking], "a notice waiting to go again goes only while its question is on the board");
+    }
+
+    #[test]
+    fn a_question_asked_again_in_the_same_words_rings_once_until_it_is_answered() {
+        let machine = Machine::new();
+        let phone = machine.phone("iPhone 16", Some(State::Approved));
+        let all = [listed(&phone, Some(&NoticeCategory::ALL))];
+        let board = crate::hub::shape::tests::to_check();
+        assert_eq!(machine.deliver(&all, &question("plan@web"), None).len(), 1);
+        assert!(machine.deliver(&all, &question("plan@web"), None).is_empty(), "the fault: the same question asked again rang again");
+        questions_in(&machine.dir, &board, 3_000).unwrap();
+        assert!(!ledger(&machine.dir).sent.contains_key(&tag(&machine.identity.machine, Subject::Question, "plan@web")), "closed without an answer, its notice is withdrawn");
+        assert!(machine.deliver(&all, &question("plan@web"), None).is_empty(), "a plan closed by a report and asked again unchanged does not ring");
+        let rewritten = About::Question { address: "plan@web".to_string(), text: "Approve the rewritten plan?".to_string(), recommended: None };
+        assert_eq!(machine.deliver(&all, &rewritten, None).len(), 1, "new words are a new question");
+        settle_in(&machine.dir, Subject::Question, "plan@web").unwrap();
+        assert_eq!(machine.deliver(&all, &rewritten, None).len(), 1, "once answered, the same words asked later are a new question");
+        let prompt = About::Prompt { address: "plan@web".to_string(), said: "Claude asks to run cargo test. Yes or No.".to_string() };
+        assert_eq!(machine.deliver(&all, &prompt, None).len(), 1);
+        assert!(machine.deliver(&all, &prompt, None).is_empty(), "an agent's prompt rings once too");
+        let ready = About::Ready { address: "plan@web".to_string(), does: "Caches".to_string(), commits: 1, review: None, to_accept: None };
+        assert_eq!((machine.deliver(&all, &ready, None).len(), machine.deliver(&all, &ready, None).len()), (1, 1), "only questions and prompts are held back");
     }
 
     fn items_in_about(key: &ItemKey) -> About {
