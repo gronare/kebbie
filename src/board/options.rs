@@ -205,7 +205,10 @@ impl App {
                     let after = choices.iter().position(|choice| choice.act == Some(Act::Push)).map_or(choices.len(), |at| at + 1);
                     choices.insert(after, staging);
                 }
-                if let Some(url) = item.and_then(Item::mock_url) {
+                if let Some(discussion) = item.and_then(|item| item.discussion.as_ref()) {
+                    choices.retain(|choice| choice.act != Some(Act::Go));
+                    choices.splice(0..0, discussion_choices(discussion));
+                } else if let Some(url) = item.and_then(Item::mock_url) {
                     choices.splice(0..0, mock_choices(url));
                 } else if item.is_some_and(|item| self.s_question(item).is_some()) {
                     choices.insert(0, choice(Act::Card, "Answer its question", "the questions window, at this task's question"));
@@ -242,6 +245,13 @@ pub(super) fn mock_choices(url: &str) -> Vec<Choice> {
     vec![
         Choice { key: 'o', act: Some(Act::Card), label: "Open the mock".to_string(), about: format!("comment in it; its Claude gets each new thread · {url}"), link: Some(url.to_string()), run: None },
         Choice { key: crate::mock::DONE_KEY, act: Some(Act::Card), label: "The mock is done".to_string(), about: "tells its Claude, as your answer, to write its plan from the mock".to_string(), link: None, run: Some(Run::MockDone) },
+    ]
+}
+
+pub(super) fn discussion_choices(discussion: &crate::discussion::Discussion) -> Vec<Choice> {
+    vec![
+        choice(Act::Go, "Go to its Space", &format!("talk it through with its Claude · {}", discussion.topic)),
+        Choice { key: crate::mock::DONE_KEY, act: Some(Act::Card), label: "End the discussion".to_string(), about: "closes it with no line agreed; say you are done in its Space to keep what you agreed".to_string(), link: None, run: Some(Run::EndDiscussion) },
     ]
 }
 
@@ -288,6 +298,7 @@ impl App {
         match (&chosen.link, chosen.act, chosen.run) {
             (Some(url), _, _) => self.open_link(url),
             (None, _, Some(Run::MockDone)) => self.mock_done(),
+            (None, _, Some(Run::EndDiscussion)) => self.end_discussion(),
             (None, Some(act), _) => self.act(act),
             (None, None, Some(Run::WriteOut)) => {
                 if let Some(entry) = self.selected_entry() {
@@ -314,6 +325,12 @@ impl App {
             Ok(how) => self.say(format!("{}: {url}", super::comments::copied("the address", how))),
             Err(error) => self.say(format!("Could not copy the address ({error}): {url}")),
         }
+    }
+
+    fn end_discussion(&mut self) {
+        let Some(item) = self.selected_task().filter(|item| item.discussion.is_some()) else { return };
+        let (name, address) = (item.name.clone(), crate::peers::address(&item.name, &item.place));
+        self.in_background(format!("Ending the discussion with {name}"), move || crate::discussion::end_from_board(&address));
     }
 
     fn mock_done(&mut self) {
@@ -758,6 +775,28 @@ mod tests {
         assert_eq!(copied.lock().unwrap().as_slice(), ["https://github.com/acme/web/pull/7"], "over ssh the whole address goes to the clipboard of the machine the user sits at");
         assert!(app.notice.as_ref().is_some_and(|(text, _)| text == "Sent the address to your terminal's clipboard: https://github.com/acme/web/pull/7"), "{:?}", app.notice);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_task_in_a_discussion_shows_it_under_needs_you_and_its_menu_goes_to_its_space_first() {
+        let mut item = crate::status::tests::task(Some("idle"), Some("working"), 0);
+        (item.name, item.place) = ("specs".to_string(), "web".to_string());
+        item.discussion = Some(crate::discussion::Discussion { topic: "The OpenSpec proposal".to_string(), at: 1, by: "specs@web".to_string() });
+        assert_eq!(item.group(), crate::status::Group::NeedsYou, "an idle task in a discussion waits on the user, whatever it last reported");
+        let mut answering = item.clone();
+        answering.agent.as_mut().unwrap().status = "working".to_string();
+        assert_ne!(answering.group(), crate::status::Group::NeedsYou, "while it answers, the turn is its own");
+        let mut landed = item.clone();
+        landed.landed = Some(crate::tasks::LandedUnsure::Talking);
+        assert_eq!((landed.group(), landed.wanted("g")), (crate::status::Group::NeedsYou, Some("discussing with you in its Space · The OpenSpec proposal".to_string())), "a landed task in a discussion says so, never that kebbie closes it soon");
+        let mut app = test_app(vec![item]);
+        let (rows, _) = render(&mut app, 120, 30);
+        let screen = rows.join("\n");
+        assert!(screen.contains("NEEDS YOU") && screen.contains("discussing with you in its Space · The OpenSpec proposal") && !screen.contains("answer a question"), "{screen}");
+        let choices = app.choices();
+        assert_eq!((choices[0].act, choices[0].label.as_str()), (Some(Act::Go), "Go to its Space"));
+        assert_eq!((choices[1].key, choices[1].label.as_str(), choices[1].run), ('y', "End the discussion", Some(Run::EndDiscussion)));
+        assert_eq!(choices.iter().filter(|choice| choice.act == Some(Act::Go)).count(), 1, "one way to its Space");
     }
 
     fn mocked(read: Option<crate::mock::Read>) -> Item {

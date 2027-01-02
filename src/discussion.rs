@@ -44,6 +44,10 @@ pub fn holds(address: &str) -> Result<()> {
     crate::lead::state_dir().map_or(Ok(()), |state| holds_in(&state, address))
 }
 
+pub fn row(discussion: &Discussion) -> String {
+    format!("discussing with you in its Space · {}", discussion.topic)
+}
+
 // The ways a discussion reaches the lead and the task, injected so a test sees each word said.
 pub struct Effects<'a> {
     pub tell_lead: &'a mut dyn FnMut(&str, &str),
@@ -166,6 +170,13 @@ pub fn command(cwd: &Path, close: bool, task: Option<&str>, text: &str) -> Resul
     } else {
         open_in(&state, Who { caller: &caller, me: me.as_deref(), task }, text, now, &resolve, effects)
     })
+}
+
+// The board's end of a discussion, the user's own.
+pub fn end_from_board(address: &str) -> Result<String> {
+    let state = crate::lead::state_dir()?;
+    let resolve = |named: &str| Ok(named.to_string());
+    live_effects(|effects| close_in(&state, Who { caller: &Caller::User, me: None, task: Some(address) }, "", crate::messages::now(), &resolve, effects))
 }
 
 #[cfg(test)]

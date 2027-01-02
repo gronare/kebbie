@@ -234,6 +234,7 @@ pub struct Item {
     pub waits_on: Option<tasks::WaitsOn>,
     pub blocks: Vec<String>,
     pub mock: Option<crate::mock::Read>,
+    pub discussion: Option<crate::discussion::Discussion>,
 }
 
 // The files a task's commits change and when its first commit was made, which orders two pushes of the same files.
@@ -277,7 +278,7 @@ impl Item {
             name: wait.task.clone(), title, place: name_of(&wait.repo), repo: Some(wait.repo.clone()), path: None, workspace: None, agent: None, git: None,
             report: None, question: None, unanswered: false, asked: String::new(), ci: None, recover: None, routine: None, push_waits: None, out_but_for_a_check: false,
             queued: Some(Queued { after, blocked: wait.blocked.clone(), waiting, names, base, at, backlog: wait.backlog.is_some(), notes: wait.notes.clone() }),
-            held_by_draft: None, held_messages: 0, queued_from_you: Vec::new(), side_answers: Vec::new(), unsent_start: false, phase: None, landed: None, ci_outside: None, check: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, push_stopped: None, push_spent: false, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, assessing: false, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(), mock: None,
+            held_by_draft: None, held_messages: 0, queued_from_you: Vec::new(), side_answers: Vec::new(), unsent_start: false, phase: None, landed: None, ci_outside: None, check: None, ci_dismissed: Vec::new(), unrecorded: None, push_left: None, left_times: 0, push_stopped: None, push_spent: false, staged: false, subtasks: tasks::Subtasks::default(), to_accept: None, parked: None, assessment: None, assessing: false, recipe: None, project: None, obstacle: None, built: Built::default(), build_wait: None, waits_on: None, blocks: Vec::new(), mock: None, discussion: None,
         }
     }
 
@@ -600,6 +601,9 @@ impl Item {
         if self.unsent_start {
             return Group::NeedsYou;
         }
+        if self.discussion.is_some() && self.agent.as_ref().is_none_or(|agent| agent.status != "working") {
+            return Group::NeedsYou;
+        }
         let Some(phase) = self.phase() else {
             return match self.agent.as_ref().map(|agent| agent.status.as_str()) {
                 Some("blocked" | "done") => Group::NeedsYou,
@@ -753,6 +757,9 @@ impl Item {
         }
         if let Some(error) = self.git_error() {
             return Some(format!("git cannot read its worktree: {error}"));
+        }
+        if let Some(discussion) = &self.discussion {
+            return Some(crate::discussion::row(discussion));
         }
         if let Some(landed) = self.landed_note() {
             return Some(landed);
@@ -1465,6 +1472,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 waits_on: None,
                 blocks: Vec::new(),
                 mock: None,
+                discussion: None,
                 phase: None,
                 title: state.as_deref().and_then(|state| title_of(state, &address, agent_title.as_deref(), &name_of(repo), &task, &name_of(&slot.path))),
                 name: task,
@@ -1473,6 +1481,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
                 Some(state) => crate::phase::current(state, &address, || item.derive_legacy()),
                 None => crate::phase::Record { phase: item.derive_legacy(), since: messages::now(), by: "migration".to_string(), from: None },
             });
+            item.discussion = state.as_deref().and_then(|state| crate::discussion::load_in(state, &address));
             item.mock = state.as_deref().zip(item.question.as_ref().filter(|question| question.question.as_ref().is_some_and(|asked| asked.mock.is_some()))).and_then(|(state, question)| crate::mock::load(state, &question.id));
             item.drop_settled_confirmation();
             item.push_spent &= item.reported_ready();
@@ -1560,6 +1569,7 @@ fn gather_in(workspaces: &[Value], agents: Vec<Value>, repos: BTreeSet<PathBuf>,
             waits_on: None,
             blocks: Vec::new(),
             mock: None,
+            discussion: None,
         });
     }
     // A task's halves in different repos sit together within a group, after what needs you most.
@@ -1688,6 +1698,7 @@ pub(crate) mod tests {
             waits_on: None,
             blocks: Vec::new(),
             mock: None,
+            discussion: None,
         };
         rederive(&mut item);
         item

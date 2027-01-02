@@ -41,6 +41,7 @@ pub enum Run {
     WriteOut,
     OpenCard,
     MockDone,
+    EndDiscussion,
 }
 
 pub fn choice(act: Act, label: &str, about: &str) -> Choice {
