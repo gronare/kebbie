@@ -357,6 +357,7 @@ pub(super) fn forget(state: &Path, address: &str) {
 
 // Keeps the permission the user's word gave, which the push's own check still reads.
 pub(super) fn unfile(state: &Path, address: &str) {
+    super::held::forget(state, address);
     let _ = std::fs::remove_file(file(state, address));
 }
 

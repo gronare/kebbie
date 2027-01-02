@@ -407,6 +407,11 @@ impl Item {
         self.push_waits.as_ref().is_some_and(|pending| matches!(pending.work, tasks::PushWork::Tests | tasks::PushWork::Conflict) && !self.reported_since(pending.at, "ready"))
     }
 
+    // In the push line behind a task that goes first: nothing of it is going out until that one is.
+    pub(crate) fn held_behind_another(&self) -> bool {
+        matches!(self.phase(), Some(Phase::Pushing { .. })) && self.push_waits.as_ref().is_some_and(|pending| matches!(pending.held, Some(tasks::PushHeld::First(_))))
+    }
+
     // Sent to review and not passed yet: push waits with it.
     pub fn awaiting_review(&self) -> bool {
         self.git.as_ref().is_some_and(|git| git.ahead > 0) && self.verdict.as_ref().is_some_and(|shown| shown.held && shown.pending())
@@ -544,7 +549,7 @@ impl Item {
             (Group::NeedsYou, ..) if self.question.is_some() => "waits for your answer".to_string(),
             (Group::NeedsYou, ..) => "waits for you".to_string(),
             (Group::WaitingOn, Some(waits), _) => format!("waits for {}", tasks::and_list(&waits.names)),
-            (Group::GoingOut, _, Some(tasks::PushHeld::First(first))) => format!("waits for {}", tasks::and_list(&first.iter().map(|one| one.name().to_string()).collect::<Vec<_>>())),
+            (Group::WaitingOn | Group::GoingOut, _, Some(tasks::PushHeld::First(first))) => format!("waits for {}", tasks::and_list(&first.iter().map(|one| one.name().to_string()).collect::<Vec<_>>())),
             (group, ..) => group.title().to_lowercase(),
         }
     }
@@ -631,6 +636,7 @@ impl Item {
             Phase::Ready { .. } | Phase::Staged { .. } if self.fixing_findings() => Group::Working,
             Phase::Ready { .. } | Phase::Staged { .. } if self.to_accept.is_some() => Group::NeedsYou,
             Phase::Pushing { .. } if self.push_fixing() => Group::Working,
+            Phase::Pushing { .. } if self.held_behind_another() => Group::WaitingOn,
             Phase::Pushing { .. } => Group::GoingOut,
             Phase::Ready { .. } if self.lead_pushes() && self.push_stall().is_some() => Group::NeedsYou,
             Phase::Ready { .. } if self.lead_pushes() => Group::GoingOut,
@@ -900,7 +906,7 @@ impl Item {
     }
 
     fn work(&self, git: &Git, surface: Surface) -> String {
-        if self.group() == Group::GoingOut {
+        if self.group() == Group::GoingOut || self.held_behind_another() {
             let note = self.push_note().unwrap_or_else(|| {
                 let pushes = self.push_refusal().map_or_else(|| PERMIT_PUSHES.to_string(), |stop| format!("not pushed under your permission yet: {}", stop.why));
                 self.phase_note().map_or_else(|| pushes.clone(), |why| format!("{why} · {pushes}"))
@@ -2632,6 +2638,8 @@ pub(crate) mod tests {
         let mut items = [api, item, behind];
         name_push_fronts(&mut items);
         assert_eq!(items[1].push_note().unwrap(), "pushing under your permission · held until New payload in api (ci running) lands");
+        assert_eq!((items[1].group(), items[1].summary()), (Group::WaitingOn, format!("1 commit · {}", items[1].push_note().unwrap())), "nothing of it goes out meanwhile, so it never stands under Going out");
+        assert_eq!(items[1].next_for_you(), None, "and nothing of it waits on the user");
         assert_eq!(items[2].push_note().unwrap().split(" · ").last().unwrap(), "held until billing (waits for payload@api) and gone@web land");
         let item = &mut items[1];
         item.report.as_mut().unwrap().at = 20;

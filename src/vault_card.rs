@@ -45,6 +45,11 @@ impl Push {
         }
     }
 
+    // A push held behind another task stands under Waiting on, as ready as before it joined the line.
+    fn of_item(item: &Item) -> Push {
+        if item.held_behind_another() { Push::Ready } else { Push::of(item.group()) }
+    }
+
     pub fn of(group: Group) -> Push {
         match group {
             Group::ReadyToPush | Group::GoingOut => Push::Ready,
@@ -226,7 +231,7 @@ fn once(state: &Path, address: &str, line: String) -> Option<String> {
 
 fn wanted_for(item: &Item, state: &Path, note: &str, card: impl Fn(&str) -> Option<String>) -> Option<(Kept, bool)> {
     let address = crate::peers::address(&item.name, &item.place);
-    let push = Push::of(item.group());
+    let push = Push::of_item(item);
     if load(state, &address).is_some_and(|kept| kept.up != note) {
         retire(state, &address);
     }
@@ -256,7 +261,7 @@ fn writes(cli: &Cli) -> bool {
 fn due(items: &[Item], state: &Path) -> bool {
     items.iter().any(|item| {
         let address = crate::peers::address(&item.name, &item.place);
-        crate::task_note::linked(state, &address).is_some() && (Push::of(item.group()) == Push::Ready || load(state, &address).is_some())
+        crate::task_note::linked(state, &address).is_some() && (Push::of_item(item) == Push::Ready || load(state, &address).is_some())
     })
 }
 

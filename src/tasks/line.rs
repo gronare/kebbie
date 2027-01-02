@@ -156,6 +156,7 @@ pub(crate) fn heads(state: &Path, log: &[Message]) -> Vec<String> {
 pub(super) fn drive(state: &Path, repo: &Path, mine: Option<&str>, log: &[Message], now: u64, read: Read, working: Working, push: Push) -> Driven {
     let mut driven = Driven::default();
     let Some(_turnstile) = Turnstile::try_take(state, repo) else { return driven };
+    driven.notes.extend(held_for_long(state, repo, log, now));
     let mut seen = Vec::new();
     let mut held: Vec<String> = Vec::new();
     loop {
@@ -216,6 +217,20 @@ pub(super) fn drive(state: &Path, repo: &Path, mine: Option<&str>, log: &[Messag
     }
     restamp(state, repo);
     driven
+}
+
+// The lead hears once of each push that has waited long for a task that goes first, as only they or the user can change that order.
+fn held_for_long(state: &Path, repo: &Path, log: &[Message], now: u64) -> Vec<String> {
+    intent::line(state, repo).iter().filter_map(|queued| {
+        let Some(Hold::First(first)) = hold(state, queued, log) else {
+            super::held::forget(state, &queued.address);
+            return None;
+        };
+        let waited = crate::keeper::span(super::held::overdue(state, &queued.address, queued.queued.unwrap_or(queued.at), now)?);
+        let first = first.join(", ");
+        tell_lead(&queued.address, &crate::status::with_titles_in(state, &format!("The push of {} has waited {waited} in the push line for {first}, which its ready report says goes out first. It stands under Waiting on. Find what keeps {first} from going out and clear it; when the order no longer matters, ask {} to report ready again without --after. The user's own push of it goes out at once.", queued.address, queued.address)));
+        Some(format!("push: {}: told the lead it has waited {waited} for {first}", queued.address))
+    }).collect()
 }
 
 // A push its Claude works on counts its ceiling only as the head; stamped before the head's turn, so the one that takes over in the same round starts fresh.
@@ -662,6 +677,32 @@ mod tests {
         assert_eq!(pushed, ["billing"], "{notes:?}");
         cleanup(api, api_origin, &api_slot);
         cleanup(dir, origin, &slot);
+    }
+
+    #[test]
+    fn the_lead_hears_once_of_a_push_held_for_long_behind_a_task_that_is_not_out() {
+        let (dir, origin, slot, upstream) = task_with_a_commit("billing");
+        let first = another_task(&dir, "payload", "x");
+        let state = state_of(&dir);
+        let place = crate::repo::name_of(&dir);
+        let address = format!("billing@{place}");
+        let ready = { let mut message = report("r1", 200, "ready"); message.from = address.clone(); message.report.as_mut().unwrap().after = vec![format!("payload@{place}")]; vec![message] };
+        let queue = |at: u64| save(&state, &Intent { work: Work::Turn, queued: Some(at), ..intent(By::Keeper, &dir, &fingerprint(&slot.path, &upstream).unwrap()) }).unwrap();
+        let told = |now: u64| complete_in(&state, &ready, now, &|_, _| None, &|_| false, &mut pushed).iter().filter(|note| note.contains("told the lead it has waited")).count();
+        let long = crate::tasks::stopped::STALLS_AFTER;
+        queue(100);
+        assert_eq!([300, 299 + long, 300 + long, 315 + long, 300 + 9 * long].map(told), [0, 0, 1, 0, 0], "once, when it has waited that long");
+        forget(&state, &address);
+        queue(300 + 10 * long);
+        assert_eq!([301 + 10 * long, 301 + 11 * long].map(told), [0, 1], "a later push counts its own wait");
+        complete_in(&state, &[], 302 + 11 * long, &|_, _| None, &|_| false, &mut |_, _| Ok(Sent::Handed(String::new())));
+        assert!(load(&state, &address).is_some() && !state.join("push-held").join(&address).exists(), "nothing holds it any longer, so its wait is forgotten");
+        cleanup_slot(&dir, &first);
+        cleanup(dir, origin, &slot);
+    }
+
+    fn cleanup_slot(dir: &Path, slot: &Slot) {
+        git(dir, &["worktree", "remove", "--force", &slot.path.to_string_lossy()]).unwrap();
     }
 
     #[test]
